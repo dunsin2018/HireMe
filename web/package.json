@@ -81,7 +81,7 @@
     "posthog-js": "^1.456.5",
     "satori": "^0.67.1",
     "satori-html": "^0.3.2",
-    "simple-icons": "^16.38.1",
+    "simple-icons": "^16.41.0",
     "svelte-dnd-action": "^0.9.82",
     "three": "^0.187.0"
   },
