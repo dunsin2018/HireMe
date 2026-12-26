@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { api } from '$lib/api';
-  import { TALENT_FACETS } from '$lib/facets';
-  import type { TalentFilterStore } from '$lib/talentFilters';
-  import { YEAR_THRESHOLDS } from '$lib/talentFacetModel';
-  import { StagedTalentFilters } from '$lib/stagedTalentFilters.svelte';
-  import { TALENT_RAIL_GROUPS, type RailEntry, type RailSection } from '$lib/filterSections';
-  import type { FacetCounts } from '$lib/types';
-  import { Chip } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import { TALENT_FACETS } from '#lib/directoryFacets.js';
+  import { railFacetSearchItems, type FilterSearchHit } from '#lib/filterSearch.js';
+  import type { TalentFilterStore } from '#lib/talentFilters.js';
+  import { YEAR_THRESHOLDS } from '#lib/talentFacetModel.js';
+  import { StagedTalentFilters } from '#lib/stagedTalentFilters.svelte.js';
+  import { TALENT_RAIL_GROUPS, type RailEntry, type RailSection } from '#lib/filterSections.js';
+  import type { FacetCounts } from '#lib/types.js';
+  import { Chip } from '#lib/ui/index.js';
   import FacetSection from '../facets/FacetSection.svelte';
   import FilterModalShell from './FilterModalShell.svelte';
 
@@ -20,11 +21,7 @@
   // `dynamic` in TALENT_FACETS, so the shell's live counts drive them: they arrive
   // searchable, with the number of members behind each value, which is the whole reason
   // this modal exists rather than another row of pills.
-  let {
-    store,
-    open = false,
-    onClose,
-  }: { store: TalentFilterStore; open?: boolean; onClose: () => void } = $props();
+  let { store, open = false, onClose }: { store: TalentFilterStore; open?: boolean; onClose: () => void } = $props();
 
   const staged = new StagedTalentFilters();
 
@@ -64,6 +61,45 @@
   async function countsFetch(params: URLSearchParams): Promise<FacetCounts> {
     return api.talentFacets(params.toString());
   }
+
+  const searchItems = $derived<FilterSearchHit[]>([
+    ...railFacetSearchItems(TALENT_FACETS, TALENT_RAIL_GROUPS, { skills: true }),
+    ...YEAR_THRESHOLDS.map((years) => ({
+      id: `action:years:${years}`,
+      label: `${years}+ years`,
+      group: 'Experience',
+      railKey: 'seniorities',
+      railLabel: 'Grade',
+      action: `years:${years}`,
+    })),
+  ]);
+
+  function yearsFromAction(action: string | undefined): number | undefined {
+    if (!action?.startsWith('years:')) return undefined;
+    return Number(action.slice('years:'.length));
+  }
+
+  function searchSelection(hit: FilterSearchHit) {
+    const years = yearsFromAction(hit.action);
+    if (years !== undefined) {
+      return { included: staged.value.minYears === years, excluded: false, excludable: false };
+    }
+    if (!hit.param || hit.value == null) return { included: false, excluded: false, excludable: false };
+    return {
+      included: staged.facet(hit.param).include.includes(hit.value),
+      excluded: false,
+      excludable: false,
+    };
+  }
+
+  function onSearchToggle(hit: FilterSearchHit) {
+    const years = yearsFromAction(hit.action);
+    if (years !== undefined) {
+      staged.setMinYears(staged.value.minYears === years ? undefined : years);
+      return;
+    }
+    if (hit.param && hit.value != null) staged.pick(hit.param, hit.value);
+  }
 </script>
 
 <FilterModalShell
@@ -79,6 +115,9 @@
   {countsFetch}
   applyLabel="Show candidates"
   {pane}
+  {searchItems}
+  {onSearchToggle}
+  {searchSelection}
 />
 
 {#snippet pane(entry: RailEntry, live: FacetCounts | null)}

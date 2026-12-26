@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // Why a provider key may not be scheduled. Both are reported and skipped, never launched:

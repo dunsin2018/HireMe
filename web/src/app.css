@@ -4,7 +4,7 @@
 /* Tokens, the design-system source scan, and the Tailwind theme bridge. Owned
    by the package (design-system/src/theme.css) so Storybook and the app render
    from one definition — see design-system/AGENTS.md. */
-@import "hireme-design-system/theme.css";
+@import "HireMe-design-system/theme.css";
 
 /* Typography plugin: the `prose` classes style the mdsvex-rendered blog post body
    (web/src/routes/blog/[slug]). Opt-in, so no other page is affected. */
@@ -12,7 +12,14 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* Tailwind's preflight greys placeholders out to half the text colour, which measured
+     3.8:1 against the page. A placeholder is text a reader has to make out, so it takes
+     the muted token like any other secondary text. */
+  input::placeholder,
+  textarea::placeholder {
+    @apply text-muted-foreground;
   }
   html,
   body {
@@ -33,6 +40,16 @@
   html.dark {
     color-scheme: dark;
   }
+  /* `color-scheme` is not enough on its own. Chrome on Windows paints an open menu
+     with the SELECT's background and text colour, and a select styled
+     `bg-transparent` hands it no background at all, so the menu falls back to white
+     while the options keep the page's light dark-mode text: white on white. Giving
+     the options an opaque surface of their own fixes every such select at once,
+     rather than asking each call site to remember an opaque background. */
+  option,
+  optgroup {
+    @apply bg-popover text-popover-foreground;
+  }
   body {
     @apply bg-background text-foreground font-sans antialiased;
   }
@@ -51,6 +68,72 @@
    covers the bottom of whatever it overlays. This hides the rail only — the element
    still scrolls, so it goes alongside an `overflow-*`, never instead of one. The two
    declarations are the same rule for two engines, not a fallback pair. */
+/* Bottom padding for a bar pinned to the screen's bottom edge: 0.75rem, or more where
+   the phone's home indicator needs it. Needs `viewport-fit=cover` (app.html) for the
+   inset to be non-zero. One name for the rule the job page's apply bar and the filter
+   modal's footer both follow. */
+@utility pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* The top twin of pb-safe, for a full-screen overlay's header: clear of the status bar. */
+@utility pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* Offset for a toast or banner fixed to the screen's bottom edge: 1rem (bottom-4), or
+   clear of the phone's home indicator where that is taller. Same viewport-fit=cover
+   dependency as pb-safe. */
+@utility bottom-safe {
+  bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+/* Padding for a full-height sheet pinned to the screen's LEFT edge (the account
+   drawer): 0.5rem (p-2), or clear of the home indicator below, the status bar above
+   and, in landscape, the notch beside it. Same viewport-fit=cover dependency as
+   pb-safe. */
+@utility sheet-left-safe {
+  padding: max(0.5rem, env(safe-area-inset-top)) 0.5rem max(0.5rem, env(safe-area-inset-bottom))
+    max(0.5rem, env(safe-area-inset-left));
+}
+
+/* How much of the top edge the site header covers right now: its own h-14, or 0 while
+   it is slid away (TopBar sets `data-header-hidden` on <html> when the visitor scrolls
+   down). Everything pinned under the header reads this one value, so a sticky rail
+   moves up with the header instead of leaving a 56px hole where it used to be. */
+:root {
+  --header-offset: 3.5rem;
+  --header-top: 0px;
+}
+/* Hidden, the header sits at -(3.5rem + 1px): its h-14 plus the 1px bottom border, so no hairline is left. */
+:root[data-header-hidden] {
+  --header-offset: 0rem;
+  --header-top: calc(-3.5rem - 1px);
+}
+/* The header itself, then what is pinned flush under it (a sticky bar) and pinned with
+   1.5rem of air (a side rail or card). All slide together on one transition. */
+@utility top-site-header {
+  top: var(--header-top);
+  transition: top 250ms ease;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+@utility top-header {
+  top: var(--header-offset);
+  transition: top 250ms ease;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+@utility top-header-air {
+  top: calc(var(--header-offset) + 1.5rem);
+  transition: top 250ms ease;
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
 @utility no-scrollbar {
   scrollbar-width: none;
   &::-webkit-scrollbar {
@@ -113,11 +196,11 @@
   mask-image: radial-gradient(ellipse 90% 75% at 50% 0%, #000 18%, transparent 80%);
 }
 
-/* CLI promo strip: hidden before first paint for a visitor who already closed it.
+/* CLI promo strip: hidden before first paint for a visitor who closed it this session.
    The banner is server-rendered on purpose — it lives in the document flow, so
    mounting it after hydration would shove the page down under someone mid-read. The
-   no-flash script in app.html sets this class from localStorage; the component then
-   catches up on mount and drops the node. See $lib/cliPromo.ts. */
+   no-flash script in app.html sets this class from a session cookie; the component then
+   catches up on mount and drops the node. See #lib/cliPromo.ts. */
 .cli-banner-dismissed [data-cli-banner] {
   display: none;
 }
@@ -128,7 +211,7 @@
    home page, with 31% of visits in "poor", while lab Lighthouse saw only 0.066
    because it never replays a returning visitor's localStorage. Server-rendered
    now; this class hides it before first paint for anyone who already dismissed or
-   completed it, and JobsView drops the node on mount. See $lib/onboarding.ts. */
+   completed it, and JobsView drops the node on mount. See #lib/onboarding.ts. */
 .onboarding-seen [data-onboarding-banner] {
   display: none;
 }

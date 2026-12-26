@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/socialdigest"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
+	"github.com/strelov1/freehire/internal/engage/socialdigest"
+	"github.com/strelov1/freehire/internal/platform/config"
 )
 
 // stubTokens stands in for the LinkedIn credential store. The publisher list is built before

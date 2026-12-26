@@ -46,12 +46,6 @@ const paycorInactiveHTML = `<html><body>
 <div id="gnewtonConfirmation">Sorry, this job is no longer active.</div>
 </body></html>`
 
-func TestPaycorProvider(t *testing.T) {
-	if got := NewPaycor(nil).Provider(); got != "paycor" {
-		t.Errorf("Provider() = %q, want %q", got, "paycor")
-	}
-}
-
 func TestPaycorPostingID(t *testing.T) {
 	cases := []struct {
 		href string
@@ -161,5 +155,25 @@ func TestPaycorListingFailureFailsTheBoard(t *testing.T) {
 	if _, err := NewPaycor(&routedHTTP{}).Fetch(context.Background(),
 		CompanyEntry{Company: "Afiniti", Board: paycorBoard}); err == nil {
 		t.Fatal("Fetch: want an error when the listing cannot be read")
+	}
+}
+
+// A board named only by its clientId is shown under the neutral label but keyed on the id, so
+// the postings of different boards do not merge into one company.
+func TestPaycorHexBoardGetsNeutralLabelAndKey(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("JobIntroduction.action", paycorDetailHTML).
+		route("CareerHome.action", paycorListingHTML)
+	jobs, err := NewPaycor(fake).Fetch(context.Background(), CompanyEntry{
+		Company: paycorBoard, Provider: "paycor", Board: paycorBoard,
+	})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Fetch: %v, %d jobs", err, len(jobs))
+	}
+	if jobs[0].Company != "Employer via Paycor" || jobs[0].CompanyKey != paycorBoard {
+		t.Errorf("Company = %q, CompanyKey = %q", jobs[0].Company, jobs[0].CompanyKey)
+	}
+	if PlaceholderLabel("paycor", "Afiniti") != "" || PlaceholderLabel("lever", paycorBoard) != "" {
+		t.Error("a named board or another provider must get no label")
 	}
 }

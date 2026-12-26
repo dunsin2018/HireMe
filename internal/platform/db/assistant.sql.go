@@ -13,6 +13,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceAssistantNarratedEvent = `-- name: AdvanceAssistantNarratedEvent :execrows
+UPDATE assistant_sessions
+SET narrated_event_id = $1
+WHERE id = $2 AND user_id = $3
+  AND narrated_event_id IS NOT DISTINCT FROM $4
+`
+
+type AdvanceAssistantNarratedEventParams struct {
+	NarratedEventID pgtype.Int8 `json:"narrated_event_id"`
+	ID              uuid.UUID   `json:"id"`
+	UserID          int64       `json:"user_id"`
+	Previous        pgtype.Int8 `json:"previous"`
+}
+
+// Move the narrated-event cursor, but only from the value the caller read: two syncs racing
+// over the same events both narrate, and only the first to finish moves the cursor, so the
+// second neither rewinds it nor skips past an event it never saw.
+func (q *Queries) AdvanceAssistantNarratedEvent(ctx context.Context, arg AdvanceAssistantNarratedEventParams) (int64, error) {
+	result, err := q.db.Exec(ctx, advanceAssistantNarratedEvent,
+		arg.NarratedEventID,
+		arg.ID,
+		arg.UserID,
+		arg.Previous,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const appendAssistantMessage = `-- name: AppendAssistantMessage :one
 INSERT INTO assistant_messages (session_id, seq, role, content)
 VALUES (
@@ -46,10 +76,97 @@ func (q *Queries) AppendAssistantMessage(ctx context.Context, arg AppendAssistan
 	return i, err
 }
 
+const claimSupportEscalation = `-- name: ClaimSupportEscalation :execrows
+UPDATE assistant_sessions
+SET escalated_at = now()
+WHERE id = $1 AND user_id = $2 AND preset = 'support' AND escalated_at IS NULL
+`
+
+type ClaimSupportEscalationParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+// The claim for the one handover email a support session may send: stamps escalated_at only
+// while it is unset, for the owner's own support session. 0 rows means somebody else already
+// holds the claim (or the session is not the caller's).
+func (q *Queries) ClaimSupportEscalation(ctx context.Context, arg ClaimSupportEscalationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimSupportEscalation, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countSupportEscalationsSince = `-- name: CountSupportEscalationsSince :one
+SELECT count(*)
+FROM assistant_sessions
+WHERE user_id = $1 AND escalated_at >= $2
+`
+
+type CountSupportEscalationsSinceParams struct {
+	UserID      int64              `json:"user_id"`
+	EscalatedAt pgtype.Timestamptz `json:"escalated_at"`
+}
+
+// How many handovers this account has made since the given instant, for the daily cap.
+func (q *Queries) CountSupportEscalationsSince(ctx context.Context, arg CountSupportEscalationsSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countSupportEscalationsSince, arg.UserID, arg.EscalatedAt)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createAssistantSearchSession = `-- name: CreateAssistantSearchSession :one
+INSERT INTO assistant_sessions (id, user_id, preset, search_query)
+VALUES ($1, $2, 'chat', $3)
+ON CONFLICT (id) DO NOTHING
+RETURNING id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
+`
+
+type CreateAssistantSearchSessionParams struct {
+	ID          uuid.UUID   `json:"id"`
+	UserID      int64       `json:"user_id"`
+	SearchQuery pgtype.Text `json:"search_query"`
+}
+
+type CreateAssistantSearchSessionRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
+}
+
+// A client-generated request id makes retrying session creation idempotent. A conflict
+// never overwrites the owner or initial search; the caller reads and compares instead.
+func (q *Queries) CreateAssistantSearchSession(ctx context.Context, arg CreateAssistantSearchSessionParams) (CreateAssistantSearchSessionRow, error) {
+	row := q.db.QueryRow(ctx, createAssistantSearchSession, arg.ID, arg.UserID, arg.SearchQuery)
+	var i CreateAssistantSearchSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Preset,
+		&i.Label,
+		&i.CvID,
+		&i.JobID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SearchQuery,
+		&i.SelectionBrief,
+	)
+	return i, err
+}
+
 const createAssistantSession = `-- name: CreateAssistantSession :one
 INSERT INTO assistant_sessions (user_id, preset, cv_id, job_id)
 VALUES ($1, $2, $3, $4)
-RETURNING id, user_id, preset, label, cv_id, job_id, created_at, updated_at
+RETURNING id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
 `
 
 type CreateAssistantSessionParams struct {
@@ -60,14 +177,16 @@ type CreateAssistantSessionParams struct {
 }
 
 type CreateAssistantSessionRow struct {
-	ID        uuid.UUID          `json:"id"`
-	UserID    int64              `json:"user_id"`
-	Preset    string             `json:"preset"`
-	Label     pgtype.Text        `json:"label"`
-	CvID      *uuid.UUID         `json:"cv_id"`
-	JobID     *int64             `json:"job_id"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
 }
 
 // Start a conversation for a user. preset selects the prompt and tool set ('chat' or
@@ -90,6 +209,8 @@ func (q *Queries) CreateAssistantSession(ctx context.Context, arg CreateAssistan
 		&i.JobID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SearchQuery,
+		&i.SelectionBrief,
 	)
 	return i, err
 }
@@ -114,8 +235,50 @@ func (q *Queries) DeleteAssistantSession(ctx context.Context, arg DeleteAssistan
 	return result.RowsAffected(), nil
 }
 
+const getAssistantInterviewReport = `-- name: GetAssistantInterviewReport :one
+SELECT r.report
+FROM assistant_interview_reports r JOIN assistant_sessions s ON s.id = r.session_id
+WHERE s.id = $1 AND s.user_id = $2
+AND NOT EXISTS (
+    SELECT 1 FROM assistant_messages m
+    WHERE m.session_id = s.id AND m.role = 'user' AND m.seq > r.through_seq
+)
+`
+
+type GetAssistantInterviewReportParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+func (q *Queries) GetAssistantInterviewReport(ctx context.Context, arg GetAssistantInterviewReportParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getAssistantInterviewReport, arg.ID, arg.UserID)
+	var report []byte
+	err := row.Scan(&report)
+	return report, err
+}
+
+const getAssistantNarratedEvent = `-- name: GetAssistantNarratedEvent :one
+SELECT narrated_event_id
+FROM assistant_sessions
+WHERE id = $1 AND user_id = $2
+`
+
+type GetAssistantNarratedEventParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+// The last auto_apply_events id an apply conversation has narrated; NULL when it has
+// narrated nothing. Owner-scoped like every other session read.
+func (q *Queries) GetAssistantNarratedEvent(ctx context.Context, arg GetAssistantNarratedEventParams) (pgtype.Int8, error) {
+	row := q.db.QueryRow(ctx, getAssistantNarratedEvent, arg.ID, arg.UserID)
+	var narrated_event_id pgtype.Int8
+	err := row.Scan(&narrated_event_id)
+	return narrated_event_id, err
+}
+
 const getAssistantSession = `-- name: GetAssistantSession :one
-SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at
+SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
 FROM assistant_sessions
 WHERE id = $1 AND user_id = $2
 `
@@ -126,14 +289,16 @@ type GetAssistantSessionParams struct {
 }
 
 type GetAssistantSessionRow struct {
-	ID        uuid.UUID          `json:"id"`
-	UserID    int64              `json:"user_id"`
-	Preset    string             `json:"preset"`
-	Label     pgtype.Text        `json:"label"`
-	CvID      *uuid.UUID         `json:"cv_id"`
-	JobID     *int64             `json:"job_id"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
 }
 
 // One session owned by the caller. Owner-scoped: a foreign or missing id returns no row,
@@ -150,26 +315,126 @@ func (q *Queries) GetAssistantSession(ctx context.Context, arg GetAssistantSessi
 		&i.JobID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SearchQuery,
+		&i.SelectionBrief,
+	)
+	return i, err
+}
+
+const getAssistantSessionForJob = `-- name: GetAssistantSessionForJob :one
+SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
+FROM assistant_sessions
+WHERE user_id = $1 AND preset = $2 AND job_id = $3
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type GetAssistantSessionForJobParams struct {
+	UserID int64  `json:"user_id"`
+	Preset string `json:"preset"`
+	JobID  *int64 `json:"job_id"`
+}
+
+type GetAssistantSessionForJobRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
+}
+
+// The caller's most recent session of one preset bound to one vacancy. Used to reopen the
+// one conversation an application holds instead of minting a second beside it. Owner-scoped:
+// another user's session for the same vacancy is never returned.
+func (q *Queries) GetAssistantSessionForJob(ctx context.Context, arg GetAssistantSessionForJobParams) (GetAssistantSessionForJobRow, error) {
+	row := q.db.QueryRow(ctx, getAssistantSessionForJob, arg.UserID, arg.Preset, arg.JobID)
+	var i GetAssistantSessionForJobRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Preset,
+		&i.Label,
+		&i.CvID,
+		&i.JobID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SearchQuery,
+		&i.SelectionBrief,
+	)
+	return i, err
+}
+
+const getEmptyAssistantSession = `-- name: GetEmptyAssistantSession :one
+SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
+FROM assistant_sessions s
+WHERE s.user_id = $1 AND s.preset = $2
+  AND NOT EXISTS (SELECT 1 FROM assistant_messages m WHERE m.session_id = s.id AND m.role = 'user')
+ORDER BY s.created_at DESC
+LIMIT 1
+`
+
+type GetEmptyAssistantSessionParams struct {
+	UserID int64  `json:"user_id"`
+	Preset string `json:"preset"`
+}
+
+type GetEmptyAssistantSessionRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
+}
+
+// The caller's newest session of one preset that has not received a message yet. The support
+// panel reuses it instead of minting another, which bounds the sessions an account can create
+// by the messages it actually sent. Owner-scoped like every other read in this file.
+func (q *Queries) GetEmptyAssistantSession(ctx context.Context, arg GetEmptyAssistantSessionParams) (GetEmptyAssistantSessionRow, error) {
+	row := q.db.QueryRow(ctx, getEmptyAssistantSession, arg.UserID, arg.Preset)
+	var i GetEmptyAssistantSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Preset,
+		&i.Label,
+		&i.CvID,
+		&i.JobID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SearchQuery,
+		&i.SelectionBrief,
 	)
 	return i, err
 }
 
 const listAssistantChatSessions = `-- name: ListAssistantChatSessions :many
-SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at
+SELECT id, user_id, preset, label, cv_id, job_id, created_at, updated_at, search_query, selection_brief
 FROM assistant_sessions
 WHERE user_id = $1 AND preset IN ('chat', 'profile', 'interview', 'debrief')
 ORDER BY updated_at DESC, id DESC
 `
 
 type ListAssistantChatSessionsRow struct {
-	ID        uuid.UUID          `json:"id"`
-	UserID    int64              `json:"user_id"`
-	Preset    string             `json:"preset"`
-	Label     pgtype.Text        `json:"label"`
-	CvID      *uuid.UUID         `json:"cv_id"`
-	JobID     *int64             `json:"job_id"`
-	CreatedAt pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         int64              `json:"user_id"`
+	Preset         string             `json:"preset"`
+	Label          pgtype.Text        `json:"label"`
+	CvID           *uuid.UUID         `json:"cv_id"`
+	JobID          *int64             `json:"job_id"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	SearchQuery    pgtype.Text        `json:"search_query"`
+	SelectionBrief string             `json:"selection_brief"`
 }
 
 // The caller's session rail: their unbound conversations, most recently active first.
@@ -210,6 +475,8 @@ func (q *Queries) ListAssistantChatSessions(ctx context.Context, userID int64) (
 			&i.JobID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SearchQuery,
+			&i.SelectionBrief,
 		); err != nil {
 			return nil, err
 		}
@@ -310,6 +577,123 @@ func (q *Queries) ListRecentAssistantMessages(ctx context.Context, arg ListRecen
 	return items, nil
 }
 
+const lockAssistantSessionCreation = `-- name: LockAssistantSessionCreation :exec
+SELECT pg_advisory_xact_lock(hashtextextended('assistant_session_create:' || $1::bigint::text, 0))
+`
+
+// Serializes one user's get-or-create of a blank session for the transaction, so two parallel calls cannot both find none and both insert.
+func (q *Queries) LockAssistantSessionCreation(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, lockAssistantSessionCreation, userID)
+	return err
+}
+
+const rateSupportSession = `-- name: RateSupportSession :execrows
+UPDATE assistant_sessions
+SET helpful = $3
+WHERE id = $1 AND user_id = $2 AND preset = 'support'
+  AND EXISTS (SELECT 1 FROM assistant_messages m WHERE m.session_id = $1 AND m.role = 'assistant')
+`
+
+type RateSupportSessionParams struct {
+	ID      uuid.UUID   `json:"id"`
+	UserID  int64       `json:"user_id"`
+	Helpful pgtype.Bool `json:"helpful"`
+}
+
+// The owner's verdict on their own support conversation, only once it holds a reply: a blank
+// session is handed back on the next create, so a vote on it would land on a conversation not
+// yet had. 0 rows means not theirs, not support, or nothing answered yet.
+func (q *Queries) RateSupportSession(ctx context.Context, arg RateSupportSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rateSupportSession, arg.ID, arg.UserID, arg.Helpful)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseSupportEscalation = `-- name: ReleaseSupportEscalation :exec
+UPDATE assistant_sessions
+SET escalated_at = NULL
+WHERE id = $1 AND user_id = $2 AND preset = 'support'
+`
+
+type ReleaseSupportEscalationParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+// Gives the claim back when the email could not be sent, so a retry can take it.
+func (q *Queries) ReleaseSupportEscalation(ctx context.Context, arg ReleaseSupportEscalationParams) error {
+	_, err := q.db.Exec(ctx, releaseSupportEscalation, arg.ID, arg.UserID)
+	return err
+}
+
+const repeatAssistantInterviewQuestion = `-- name: RepeatAssistantInterviewQuestion :one
+WITH rehearsal AS (
+    SELECT s.user_id, s.preset, s.job_id, s.label, r.report->>'question' AS question
+    FROM assistant_sessions s JOIN assistant_interview_reports r ON r.session_id = s.id
+    JOIN user_jobs u ON u.user_id = s.user_id AND u.job_id = s.job_id
+    WHERE s.id = $1 AND s.user_id = $2 AND s.preset = 'interview'
+    AND NOT EXISTS (
+        SELECT 1 FROM assistant_messages m
+        WHERE m.session_id = s.id AND m.role = 'user' AND m.seq > r.through_seq
+    )
+), new_session AS (
+    INSERT INTO assistant_sessions (user_id, preset, job_id, label)
+    SELECT user_id, preset, job_id, label FROM rehearsal
+    RETURNING id
+)
+INSERT INTO assistant_messages (session_id, seq, role, content)
+SELECT new_session.id, 1, 'assistant', jsonb_build_object('text', rehearsal.question)
+FROM new_session CROSS JOIN rehearsal
+RETURNING session_id
+`
+
+type RepeatAssistantInterviewQuestionParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+func (q *Queries) RepeatAssistantInterviewQuestion(ctx context.Context, arg RepeatAssistantInterviewQuestionParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, repeatAssistantInterviewQuestion, arg.ID, arg.UserID)
+	var session_id uuid.UUID
+	err := row.Scan(&session_id)
+	return session_id, err
+}
+
+const saveAssistantInterviewReport = `-- name: SaveAssistantInterviewReport :execrows
+INSERT INTO assistant_interview_reports (session_id, through_seq, report)
+SELECT id, $1::bigint, $2::jsonb FROM assistant_sessions s
+WHERE id = $3 AND user_id = $4 AND preset = 'interview'
+AND NOT EXISTS (
+    SELECT 1 FROM assistant_messages m
+    WHERE m.session_id = s.id AND m.role = 'user' AND m.seq > $1::bigint
+)
+ON CONFLICT ON CONSTRAINT assistant_interview_reports_pkey DO UPDATE
+SET through_seq = EXCLUDED.through_seq, report = EXCLUDED.report
+WHERE assistant_interview_reports.through_seq < EXCLUDED.through_seq
+`
+
+type SaveAssistantInterviewReportParams struct {
+	ThroughSeq int64     `json:"through_seq"`
+	Report     []byte    `json:"report"`
+	SessionID  uuid.UUID `json:"session_id"`
+	UserID     int64     `json:"user_id"`
+}
+
+func (q *Queries) SaveAssistantInterviewReport(ctx context.Context, arg SaveAssistantInterviewReportParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveAssistantInterviewReport,
+		arg.ThroughSeq,
+		arg.Report,
+		arg.SessionID,
+		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setAssistantSessionLabel = `-- name: SetAssistantSessionLabel :exec
 UPDATE assistant_sessions
 SET label = $3
@@ -349,4 +733,25 @@ type TouchAssistantSessionParams struct {
 func (q *Queries) TouchAssistantSession(ctx context.Context, arg TouchAssistantSessionParams) error {
 	_, err := q.db.Exec(ctx, touchAssistantSession, arg.ID, arg.UserID)
 	return err
+}
+
+const updateAssistantSelectionBrief = `-- name: UpdateAssistantSelectionBrief :execrows
+UPDATE assistant_sessions
+SET selection_brief = $3, updated_at = now()
+WHERE id = $1 AND user_id = $2 AND search_query IS NOT NULL
+`
+
+type UpdateAssistantSelectionBriefParams struct {
+	ID             uuid.UUID `json:"id"`
+	UserID         int64     `json:"user_id"`
+	SelectionBrief string    `json:"selection_brief"`
+}
+
+// Only the owner can update preferences, and never the immutable initial search.
+func (q *Queries) UpdateAssistantSelectionBrief(ctx context.Context, arg UpdateAssistantSelectionBriefParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateAssistantSelectionBrief, arg.ID, arg.UserID, arg.SelectionBrief)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

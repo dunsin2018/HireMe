@@ -1,42 +1,30 @@
-// FAQ for the /agents landing — the single source for both the visible section
-// (AgentsLandingView.svelte) and the FAQPage JSON-LD. Google drops the rich result
-// when the two disagree, so they share this array. Mirrors homeFaq.ts.
-//
-// Answers stay honest to what the surfaces actually do: public reads need no key,
-// anything touching an account needs one, and the ranking of the three tracks is a
-// consequence of what each host can run — not a preference.
-
+// Shared by the visible /agents FAQ and its FAQPage JSON-LD.
 import type { FaqItem } from './seo';
 
 export const AGENTS_FAQ: FaqItem[] = [
   {
-    question: 'Do I need an API key to let an agent search hireme?',
+    question: 'Which option should I choose?',
     answer:
-      'No. Job search, company data and facets are public and need no authentication, so an agent can search the whole catalogue the moment it is installed. A key is only needed for the parts that belong to your account: saving, applying, application stages, notes, CV tailoring and application mail.',
+      'Choose HireMeToday Assistant to work directly on the site with Pro. Choose MCP to connect an assistant you already use, such as Claude, ChatGPT, Codex or Grok Build. Choose CLI to work from your terminal or give a local agent access to HireMeToday alongside your files. Choose API to build on the catalogue: the read API is free for personal and non-commercial use, and a Jobs API plan licenses the data for your product.',
   },
   {
-    question: 'Which kind of agent works best with hireme?',
+    question: 'Do I need Pro or an account to get started?',
     answer:
-      'A local harness — Claude Code, Codex, Cursor, Cline and the like — driving the hireme CLI. It gets the whole surface, including CV edits and PDF rendering, it can read and write files on your machine, and nothing caps how many tool calls one task may make. Hosted assistants come next: an MCP host such as Claude Desktop runs the same tools over the Model Context Protocol.',
+      'The built-in HireMeToday Assistant is included in Pro and uses your signed-in account. Public job search, employer data and market figures through the CLI need no HireMeToday account. The hosted MCP asks you to sign in to HireMeToday when you connect it, and the same connection then saves jobs, updates application stages and uses your profile. Your external assistant may have its own subscription requirements.',
   },
   {
-    question: 'How do I connect hireme to Claude?',
+    question: 'How do I connect my account?',
     answer:
-      'Two ways. In Claude Code, install the CLI and its agent skills, or add the plugin marketplace. In Claude Desktop, add the hireme MCP server — it runs via npx, needs no global install, and reuses the CLI credentials if you have already signed in.',
+      'For MCP, add the server address and approve OAuth in your browser when your assistant asks; the hosted MCP needs a HireMeToday account. Codex uses codex mcp login HireMeToday; Claude Code uses its /mcp authentication control. For the CLI, run HireMeToday auth login. The built-in assistant uses your existing HireMeToday sign-in.',
   },
   {
-    question: 'Can ChatGPT use hireme?',
+    question: 'Can my assistant submit applications for me?',
     answer:
-      'Yes. There is a published custom GPT wired to the hireme API, and searching in it needs no setup. To save, apply and track, paste your own API key into the GPT authentication field. You can also import the OpenAPI schema into an Action of your own.',
+      'Saving a job or marking it applied updates your tracking board and does not submit anything to an employer. For automatic applications, connect with OAuth and enable “Let connected agents apply for me” under Account → Integrations → API keys. Then explicitly ask the assistant to prepare an application on a supported employer form. You review the prepared application before approving submission. Availability depends on your plan and allowance. The browser extension can also fill a form for you to review and send.',
   },
   {
-    question: 'Can my agent apply to jobs for me?',
+    question: 'Does each option use the same tracking board?',
     answer:
-      'No, and that is deliberate. Applications are submitted on the employer’s own site by you; hireme records that you applied, moves the application through its stages and reads the replies. The browser extension can fill an application form for you to review, but it never submits one on its own.',
-  },
-  {
-    question: 'Is there a rate limit for agents?',
-    answer:
-      'Yes, and every response reports where you stand in the X-RateLimit-Remaining header. Ordinary reads get 600 requests per minute and the agent search endpoint gets 300. Read the header and pace yourself rather than waiting for a 429.',
+      'Yes. When connected to the same HireMeToday account, the built-in assistant, MCP and CLI save jobs and update stages on the same board you see on the website.',
   },
 ];

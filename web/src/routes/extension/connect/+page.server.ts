@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit';
-import { signinUrl } from '$lib/signin';
+import { signinUrl } from '#lib/signin.js';
 import type { PageServerLoad } from './$types';
 
 // The sign-in stop on the browser-extension connect flow.
@@ -18,7 +18,7 @@ export const load: PageServerLoad = async ({ parent, url }) => {
   const state = url.searchParams.get('state') ?? '';
   // Reached without the extension's parameters — nothing to connect.
   if (!redirectUri) {
-    error(400, 'This page is opened by the hireme browser extension.');
+    error(400, 'This page is opened by the HireMeToday browser extension.');
   }
 
   const { user } = await parent();

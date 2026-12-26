@@ -2,9 +2,9 @@
   // The dedicated credential page: register, sign in, and password recovery, all in
   // one place — every "sign in" entry point in the app funnels here rather than
   // opening a dialog over whatever page it was clicked from. Reached via `signinUrl()`
-  // ($lib/signin), which every caller uses so the query params below can't drift:
-  // /onboarding's own gate (an anonymous visitor there is bounced straight here,
-  // `returnTo` carrying the onboarding URL); every guarded route's server-side load
+  // (#lib/signin), which every caller uses so the query params below can't drift:
+  // the onboarding flow's "Save my matches" (`returnTo` /onboarding, which carries the
+  // visitor's draft into the new account); every guarded route's server-side load
   // (`redirect(302, ...)` when signed out); TopBar's global handler for a failed OAuth
   // callback (`?error=oauth`, appended by the backend to whatever `returnTo` an OAuth
   // attempt started with — see below); and explicit "Sign in" links/buttons.
@@ -16,18 +16,20 @@
   // URL instead of only reachable by clicking through from #login.
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { gotoPath } from '#lib/gotoPath.js';
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { X } from '@lucide/svelte';
-  import { api, ApiError } from '$lib/api';
-  import { credentialErrorMessage } from '$lib/credentialErrorMessage';
-  import { login, register } from '$lib/auth.svelte';
-  import { loadOAuthProviders, PROVIDER_LABELS } from '$lib/oauthProviders';
-  import { safeRedirect } from '$lib/safeRedirect';
-  import { focusTrap } from '$lib/actions/focusTrap';
-  import AuthBrandPanel from '$lib/components/AuthBrandPanel.svelte';
-  import BrandMark from '$lib/components/BrandMark.svelte';
-  import { Button, ProviderIcon } from '$lib/ui';
+  import { api, ApiError, isCrossSiteRefusal } from '#lib/api.js';
+  import { credentialErrorMessage } from '#lib/credentialErrorMessage.js';
+  import { login, register } from '#lib/auth.svelte.js';
+  import { loadOAuthProviders, PROVIDER_LABELS } from '#lib/oauthProviders.js';
+  import { safeRedirect } from '#lib/safeRedirect.js';
+  import { focusTrap } from '#lib/actions/focusTrap.js';
+  import AuthBrandPanel from '#lib/components/AuthBrandPanel.svelte';
+  import EmailCodeSignIn from '#lib/components/EmailCodeSignIn.svelte';
+  import BrandMark from '#lib/components/BrandMark.svelte';
+  import { Button, ProviderIcon, buttonVariants, cn } from '#lib/ui/index.js';
 
   // Validated the same way every other returnTo in the app is (safeRedirect:
   // same-origin relative path only), since it arrives as a query param a visitor's
@@ -35,12 +37,9 @@
   const returnTo = $derived(safeRedirect(page.url.searchParams.get('returnTo')) ?? '/');
 
   // Where the close button (and Escape) go — deliberately a SEPARATE param from
-  // `returnTo`. When /onboarding sends a visitor here, `returnTo` is /onboarding's
-  // own URL (so a successful sign-in/register lands back there and the wizard
-  // continues); closing without authenticating must NOT reuse that, or it bounces
-  // back to /onboarding, which immediately redirects here again — a loop. Falls
-  // back to `returnTo` for any caller that only ever had one destination to begin
-  // with (nothing else to skip past).
+  // `returnTo`, for a caller whose success destination is not where a visitor who gives
+  // up should land. Falls back to `returnTo` for any caller that only ever had one
+  // destination (closing the page from the onboarding flow returns to its results).
   const cancelTo = $derived(safeRedirect(page.url.searchParams.get('cancelTo')) ?? returnTo);
 
   type Mode = 'register' | 'login' | 'forgot' | 'reset';
@@ -67,13 +66,17 @@
     return page.url.searchParams.get('error') === 'oauth' ? 'login' : 'register';
   }
   let mode = $state<Mode>(initialMode());
+  // Register and sign-in default to a mailed code (one field, no password); the password
+  // form stays one click away for the accounts that have one.
+  let byCode = $state(true);
+  const codeForm = $derived((mode === 'register' || mode === 'login') && byCode);
 
   // Keeps the URL's hash pointing at whatever screen is actually showing —
-  // `replaceState` so switching modes doesn't spam browser history, `noScroll`
+  // `replaceState` so switching modes doesn't spam browser history, `reset: false`
   // since the hash names a screen, not an in-page anchor to jump to.
   function syncHash(next: Mode) {
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- a hash-only change on this same page, not a route
-    void goto(`#${next}`, { replaceState: true, noScroll: true, keepFocus: true });
+    void goto(`#${next}`, { replaceState: true, reset: false });
   }
 
   // Canonicalizes the URL on arrival too: a visit with no hash (or a stray one)
@@ -105,7 +108,7 @@
   const isRecovery = $derived(mode === 'forgot' || mode === 'reset');
 
   function subtitleFor(m: Mode): string {
-    if (m === 'register') return "We'll ask for your CV and a few details next.";
+    if (m === 'register') return 'Free. Your CV, matches and alerts in one place.';
     if (m === 'login') return 'Welcome back.';
     if (m === 'reset') return notice ?? 'Enter the code we sent and a new password.';
     return "We'll email you a code to reset your password.";
@@ -118,6 +121,13 @@
       if (e.status === 429) return 'A code was just sent — check your inbox.';
       if (e.status === 503) return 'Email delivery is unavailable right now.';
       if (isRecovery && e.status === 400) return 'That code is not valid or has expired, or the password is too short.';
+      // The server refuses any sign-in that names another site in Origin/Referer — or
+      // whose own Sec-Fetch-Site header says cross-site — before it reads the
+      // credentials (login-CSRF defence). A person can only hit this from a stale tab
+      // on a foreign origin or a blocked privacy extension, so say where to sign in
+      // from instead of apologizing for a fault.
+      if (isCrossSiteRefusal(e))
+        return 'For safety, authentication requests from other sites are refused. Open HireMeToday in its own tab and try again.';
     }
     return credentialErrorMessage(e) ?? 'Something went wrong. Please try again.';
   }
@@ -147,8 +157,7 @@
     try {
       await api.resetPassword(email, code.trim(), password);
       await login(email, password);
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- returnTo is a validated same-origin path (safeRedirect), not a typed route
-      void goto(returnTo);
+      void gotoPath(returnTo);
     } catch (err) {
       error = messageFor(err);
     } finally {
@@ -164,8 +173,7 @@
     submitting = true;
     try {
       await (mode === 'register' ? register : login)(email, password);
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- returnTo is a validated same-origin path (safeRedirect), not a typed route
-      void goto(returnTo);
+      void gotoPath(returnTo);
     } catch (err) {
       error = messageFor(err);
     } finally {
@@ -183,8 +191,7 @@
   }
 
   function leave() {
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- cancelTo is a validated same-origin path (safeRedirect), not a typed route
-    void goto(cancelTo);
+    void gotoPath(cancelTo);
   }
 
   function onKeydown(e: KeyboardEvent) {
@@ -206,13 +213,13 @@
      buttons below are what it follows next. Measured 2026-09-20: 127,799 fetches of
      this page across 41,180 URLs, and 11,032 bot-initiated redirects into Google,
      LinkedIn, Apple and GitHub authorization.
-     $lib/robots disallows /signin as well, and this tag is NOT a duplicate of it:
+     #lib/robots disallows /signin as well, and this tag is NOT a duplicate of it:
      the crawler that did most of the above never once fetched robots.txt in five
      days of 120k-200k requests a day, while it does fetch and parse this HTML.
      Written into the existing head rather than through <Seo>, which would also emit
      a canonical and an Open Graph card — the opposite of what this page wants. -->
 <svelte:head>
-  <title>{titles[mode]} · hireme</title>
+  <title>{titles[mode]} · HireMeToday</title>
   <meta name="robots" content="noindex, nofollow" />
 </svelte:head>
 
@@ -241,7 +248,7 @@
       <div class="lg:hidden">
         <a href={resolve('/')} class="flex items-center gap-2 text-sm font-semibold tracking-tight">
           <BrandMark />
-          hireme
+          HireMeToday
         </a>
       </div>
 
@@ -253,10 +260,13 @@
       {#if providers.length > 0 && !isRecovery}
         <div class="flex flex-col gap-3">
           {#each providers as provider (provider)}
+            <!-- An API address, not a page: without the reload flag the router reports a 404 before it
+                 lets the browser go there. -->
             <Button
               variant="outline"
               class={buttonSizeClass}
               href={`/api/v1/auth/oauth/${provider}/start?returnTo=${encodeURIComponent(returnTo)}`}
+              data-sveltekit-reload
             >
               <ProviderIcon {provider} class="size-5" />
               Continue with {providerLabels[provider]}
@@ -270,65 +280,85 @@
         </div>
       {/if}
 
-      <form class="flex flex-col gap-3" onsubmit={submit}>
-        <label class="flex flex-col gap-1 text-sm">
-          <span class="text-muted-foreground">Email</span>
-          <input
-            type="email"
-            bind:value={email}
-            required
-            autocomplete="email"
-            class={inputClass}
-          />
-        </label>
-
-        {#if mode === 'reset'}
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">Code from the email</span>
-            <input
-              bind:value={code}
-              inputmode="numeric"
-              autocomplete="one-time-code"
-              maxlength={6}
-              required
-              class={[inputClass, 'tracking-widest']}
-            />
-          </label>
-        {/if}
-
-        {#if mode !== 'forgot'}
-          <label class="flex flex-col gap-1 text-sm">
-            <span class="text-muted-foreground">{mode === 'reset' ? 'New password' : 'Password'}</span>
-            <input
-              type="password"
-              bind:value={password}
-              required
-              minlength={mode === 'login' ? undefined : 8}
-              autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
-              class={inputClass}
-            />
-          </label>
-        {/if}
-
+      {#if codeForm}
+        <EmailCodeSignIn
+          submitLabel={mode === 'register' ? 'Create account with email' : 'Sign in with email'}
+          onsignedin={() => void gotoPath(returnTo)}
+        />
         {#if error}
           <p class="text-sm text-destructive">{error}</p>
         {/if}
+      {:else}
+        <form class="flex flex-col gap-3" onsubmit={submit}>
+          <label class="flex flex-col gap-1 text-sm">
+            <span class="text-muted-foreground">Email</span>
+            <input type="email" bind:value={email} required autocomplete="email" class={inputClass} />
+          </label>
 
-        <button
-          type="submit"
-          disabled={submitting}
-          class={[
-            buttonSizeClass,
-            'mt-1 inline-flex items-center justify-center bg-brand font-semibold text-brand-foreground transition-opacity hover:opacity-90 disabled:opacity-60',
-          ]}
-        >
-          {submitting ? 'Please wait…' : titles[mode]}
-        </button>
-      </form>
+          {#if mode === 'reset'}
+            <label class="flex flex-col gap-1 text-sm">
+              <span class="text-muted-foreground">Code from the email</span>
+              <input
+                bind:value={code}
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength={6}
+                required
+                class={[inputClass, 'tracking-widest']}
+              />
+            </label>
+          {/if}
 
-      {#if mode === 'login'}
+          {#if mode !== 'forgot'}
+            <label class="flex flex-col gap-1 text-sm">
+              <span class="text-muted-foreground">{mode === 'reset' ? 'New password' : 'Password'}</span>
+              <input
+                type="password"
+                bind:value={password}
+                required
+                minlength={mode === 'login' ? undefined : 8}
+                autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+                class={inputClass}
+              />
+            </label>
+          {/if}
+
+          {#if error}
+            <p class="text-sm text-destructive">{error}</p>
+          {/if}
+
+          <button
+            type="submit"
+            disabled={submitting}
+            class={cn(buttonVariants({ variant: 'cta' }), buttonSizeClass, 'mt-1 font-semibold disabled:opacity-60')}
+          >
+            {submitting ? 'Please wait…' : titles[mode]}
+          </button>
+        </form>
+      {/if}
+
+      {#if mode === 'register' || mode === 'login'}
+        <p class="-mt-3 text-center text-sm">
+          <button
+            type="button"
+            onclick={() => {
+              byCode = !byCode;
+              error = null;
+            }}
+            class="text-muted-foreground underline-offset-4 hover:underline"
+          >
+            {byCode ? 'Use a password instead' : 'Email me a code instead'}
+          </button>
+        </p>
+      {/if}
+
+      {#if mode === 'login' && !byCode}
         <p class="text-center text-sm">
-          <button type="button" onclick={() => switchMode('forgot')} class="text-muted-foreground underline-offset-4 hover:underline">
+          <button
+            type="button"
+            onclick={() => switchMode('forgot')}
+            class="text-muted-foreground underline-offset-4 hover:underline"
+          >
             Forgot your password?
           </button>
         </p>

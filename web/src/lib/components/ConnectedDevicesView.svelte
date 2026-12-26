@@ -1,16 +1,18 @@
 <script lang="ts">
-  import { api } from '$lib/api';
-  import { AsyncData } from '$lib/asyncData.svelte';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { consumeReauthDraft } from '$lib/recentAuth';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import type { OAuthGrant } from '$lib/types';
-  import { Button, ConfirmDialog } from '$lib/ui';
-  import { timeAgo } from '$lib/utils';
+  import { invalidateAll } from '$app/navigation';
+  import { api } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { consumeReauthDraft } from '#lib/recentAuth.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import type { OAuthGrant } from '#lib/types.js';
+  import { Button, ConfirmDialog } from '#lib/ui/index.js';
+  import { timeAgo } from '#lib/utils.js';
   import { messages } from './ConnectedDevicesView.messages';
   import ConfirmIdentity from './ConfirmIdentity.svelte';
   import States from './States.svelte';
+  import ToggleSwitch from './ToggleSwitch.svelte';
 
   // A list and one dialog, mirroring ApiKeysView: each MCP client a member approved
   // via the OAuth consent screen, with a revoke action gated by the same identity
@@ -23,6 +25,34 @@
   });
   const status = $derived(grantsData.status);
   const grants = $derived(grantsData.value);
+
+  // Whether connected clients may act on auto-apply (openspec/changes/auto-apply-over-mcp).
+  // Account-wide rather than per connection, and settable only from here: the server takes
+  // the write from the browser session alone, so no client can grant itself this.
+  let agentsMayApply = $state<boolean | null>(null);
+  let permissionSaving = $state(false);
+  let permissionError = $state<string | null>(null);
+  $effect(() => {
+    if (!isAuthenticated()) return;
+    api.getAgentPermissions().then(
+      (p) => (agentsMayApply = p.agents_may_apply),
+      () => (permissionError = s.errors.permissionLoad),
+    );
+  });
+
+  async function toggleAgentsMayApply(): Promise<void> {
+    if (agentsMayApply === null || permissionSaving) return;
+    const next = !agentsMayApply;
+    permissionSaving = true;
+    permissionError = null;
+    try {
+      agentsMayApply = (await api.setAgentPermissions({ agents_may_apply: next })).agents_may_apply;
+    } catch {
+      permissionError = s.errors.permissionSave;
+    } finally {
+      permissionSaving = false;
+    }
+  }
 
   let revokeTarget = $state<OAuthGrant | null>(null);
   let confirmRevokeOpen = $state(false);
@@ -61,6 +91,7 @@
       await api.revokeOAuthGrant(grant.id);
       grantsData.value = grantsData.value.filter((g) => g.id !== grant.id);
       revokePassword = '';
+      await invalidateAll();
     } catch (error) {
       throw new Error(revokeIdentity?.handleRefusal(error) ?? s.errors.revokeFailed, {
         cause: error,
@@ -74,6 +105,32 @@
     <div class="flex flex-col gap-1">
       <h2 class="text-lg font-semibold tracking-tight">{s.title}</h2>
       <p class="text-sm text-muted-foreground">{s.intro}</p>
+    </div>
+
+    <div class="flex flex-col gap-1.5 rounded-lg border border-border px-4 py-3">
+      <span class="text-sm font-medium">{s.ask.title}</span>
+      <span class="text-xs text-muted-foreground">{s.ask.intro}</span>
+      <ul class="flex list-disc flex-col gap-0.5 pl-5 text-sm">
+        {#each s.ask.examples as example (example)}
+          <li>{example}</li>
+        {/each}
+      </ul>
+    </div>
+
+    <div class="flex items-start justify-between gap-4 rounded-lg border border-border px-4 py-3">
+      <div class="flex min-w-0 flex-col gap-0.5">
+        <span class="text-sm font-medium">{s.agentsMayApply.label}</span>
+        <span class="text-xs text-muted-foreground">{s.agentsMayApply.detail}</span>
+        {#if permissionError}
+          <span class="text-xs text-destructive">{permissionError}</span>
+        {/if}
+      </div>
+      <ToggleSwitch
+        on={agentsMayApply ?? false}
+        label={s.agentsMayApply.label}
+        disabled={agentsMayApply === null || permissionSaving}
+        onToggle={toggleAgentsMayApply}
+      />
     </div>
 
     {#if status === 'loading'}
@@ -116,7 +173,7 @@
     <ConfirmIdentity
       bind:this={revokeIdentity}
       bind:password={revokePassword}
-      returnTo="/my/api-keys"
+      returnTo="/my/integrations/api-keys"
       prompt={s.revokeDialog.confirmPrompt}
       draft={() => ({ surface: 'revoke-oauth-grant', grantId: revokeTarget?.id ?? 0 })}
       active={confirmRevokeOpen}

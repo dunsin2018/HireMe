@@ -43,16 +43,16 @@ func TestPausedRunsWhenNoKeyIsSet(t *testing.T) {
 
 func TestPausedHoldsOnTheFleetKey(t *testing.T) {
 	mr, url := newPauseRedis(t)
-	hold(t, mr, "hireme:pause:all")
+	hold(t, mr, "HireMe:pause:all")
 
 	if !Paused(context.Background(), url, "ingest") {
-		t.Error("Paused = false while hireme:pause:all is set, want true")
+		t.Error("Paused = false while HireMe:pause:all is set, want true")
 	}
 }
 
 func TestPausedPerBinaryKeyHoldsOnlyThatBinary(t *testing.T) {
 	mr, url := newPauseRedis(t)
-	hold(t, mr, "hireme:pause:ingest")
+	hold(t, mr, "HireMe:pause:ingest")
 
 	if !Paused(context.Background(), url, "ingest") {
 		t.Error("ingest: Paused = false while its own key is set, want true")
@@ -64,7 +64,7 @@ func TestPausedPerBinaryKeyHoldsOnlyThatBinary(t *testing.T) {
 
 func TestPausedOverrideAdmitsAHandStartedRun(t *testing.T) {
 	mr, url := newPauseRedis(t)
-	hold(t, mr, "hireme:pause:all")
+	hold(t, mr, "HireMe:pause:all")
 	t.Setenv(IgnorePauseEnv, "1")
 
 	if Paused(context.Background(), url, "backfill-derive") {
@@ -73,11 +73,11 @@ func TestPausedOverrideAdmitsAHandStartedRun(t *testing.T) {
 }
 
 // A falsy value must not read as "bypass". Under pressure an operator who typed
-// HIREME_IGNORE_PAUSE=0 means the opposite of a bypass, and presence-alone
+// FREEHIRE_IGNORE_PAUSE=0 means the opposite of a bypass, and presence-alone
 // semantics here would silently run the fleet they just held.
 func TestPausedOverrideRejectsAFalsyValue(t *testing.T) {
 	mr, url := newPauseRedis(t)
-	hold(t, mr, "hireme:pause:all")
+	hold(t, mr, "HireMe:pause:all")
 	t.Setenv(IgnorePauseEnv, "0")
 
 	if !Paused(context.Background(), url, "backfill-derive") {
@@ -177,9 +177,21 @@ func TestPausedGivesUpOnASilentRedis(t *testing.T) {
 func TestWorkerJobIgnoresInvocationArguments(t *testing.T) {
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/ingest", "sources/greenhouse.yml"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/ingest", "sources/greenhouse.yml"}
 
 	if got := workerJob(); got != "ingest" {
 		t.Errorf("workerJob() = %q, want %q", got, "ingest")
+	}
+}
+
+func TestPausedHoldsOnAnExtraKey(t *testing.T) {
+	mr, url := newPauseRedis(t)
+	hold(t, mr, "HireMe:pause:mail:lifecycle")
+
+	if !Paused(context.Background(), url, "onboarding", "HireMe:pause:mail:lifecycle") {
+		t.Error("Paused = false while a caller-supplied key is set, want true")
+	}
+	if Paused(context.Background(), url, "ingest") {
+		t.Error("a worker not given the key must not be held by it")
 	}
 }

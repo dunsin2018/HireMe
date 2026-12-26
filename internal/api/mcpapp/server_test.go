@@ -2,15 +2,18 @@ package mcpapp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // The whole server, driven through the SDK's in-memory transport — the same thing ChatGPT
@@ -21,7 +24,7 @@ func connect(t *testing.T, r Reader) *mcp.ClientSession {
 	ctx := context.Background()
 
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
-	server, err := newServer(r).Connect(ctx, serverTransport, nil)
+	server, err := newServer(nil, 42, "", r, false).Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
@@ -73,6 +76,9 @@ func readerThatFinds(t *testing.T) fakeReader {
 		marketStats: func(_ context.Context, in SearchInput) (MarketStatsResult, error) {
 			return MarketStatsResult{Total: 1, IgnoredParams: in.Unsupported()}, nil
 		},
+		facetCounts: func(context.Context) (map[string]map[string]int64, error) {
+			return map[string]map[string]int64{"skills": {"go": 8522, "golang-migrate": 3, "rust": 900}}, nil
+		},
 	}
 }
 
@@ -97,6 +103,7 @@ func TestEveryAdvertisedToolCanActuallyBeCalled(t *testing.T) {
 		toolSimilarJobs:     {"slug": "senior-go-engineer-acme-abc123"},
 		toolSalaryStats:     {"category": "backend"},
 		toolMarketStats:     {"skills": []string{"go"}},
+		toolFilterValues:    {"filter": "skills"},
 	}
 
 	listed, err := session.ListTools(ctx, nil)
@@ -168,10 +175,11 @@ func TestEveryToolDeclaresWhatItDoesAndWhatItDoesNotTouch(t *testing.T) {
 func TestTheServersInstructionsFitTheBudget(t *testing.T) {
 	// 512 characters is what the Apps SDK guidance asks for, and a limit nobody re-checks
 	// by eye is one that drifts on the next edit.
-	if got := utf8.RuneCountInString(serverInstructions); got > 512 {
+	instructions := connect(t, readerThatFinds(t)).InitializeResult().Instructions
+	if got := utf8.RuneCountInString(instructions); got > 512 {
 		t.Errorf("instructions are %d characters, want at most 512", got)
 	}
-	if strings.TrimSpace(serverInstructions) == "" {
+	if strings.TrimSpace(instructions) == "" {
 		t.Error("the server offers no instructions at all")
 	}
 }
@@ -261,7 +269,7 @@ func TestNoToolDescriptionDirectsTheModelToAnotherTool(t *testing.T) {
 		t.Fatalf("tools/list: %v", err)
 	}
 	names := []string{toolSearchJobs, toolGetJob, toolSearchCompanies, toolGetCompany, toolCheckJobsOpen, toolFetch,
-		toolSimilarJobs, toolSalaryStats, toolMarketStats}
+		toolSimilarJobs, toolSalaryStats, toolMarketStats, toolFilterValues}
 
 	for _, tool := range listed.Tools {
 		raw, err := json.Marshal(struct {
@@ -276,5 +284,124 @@ func TestNoToolDescriptionDirectsTheModelToAnotherTool(t *testing.T) {
 				t.Errorf("%s's description or schema names %s", tool.Name, name)
 			}
 		}
+	}
+}
+
+// The search engine understands OR, title:, quotes and -word in the query, but a model
+// only writes them if the tool schema it reads says so. Read the PUBLISHED schema, the
+// thing the model sees, not the struct tag.
+func TestSearchJobsQueryAdvertisesTheOperators(t *testing.T) {
+	session := connect(t, readerThatFinds(t))
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name != toolSearchJobs {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		desc := schema.Properties["query"].Description
+		for _, want := range []string{" OR ", "title:", "-word", "quote"} {
+			if !strings.Contains(desc, want) {
+				t.Errorf("query description %q does not mention %q", desc, want)
+			}
+		}
+		return
+	}
+	t.Fatalf("%s is not registered", toolSearchJobs)
+}
+
+// A client shows a server's logo and website beside it in its list of connections, from
+// what the server introduces itself with. Built from the origin, so a deployment with none
+// introduces itself by name alone rather than with icon paths no client can fetch.
+func TestIdentityCarriesTheLogoWhenTheOriginIsKnown(t *testing.T) {
+	id := Identity("HireMeToday", Version, "https://HireMe.example/")
+	if id.WebsiteURL != "https://HireMe.example" {
+		t.Errorf("WebsiteURL = %q, want the origin without its trailing slash", id.WebsiteURL)
+	}
+	if len(id.Icons) == 0 {
+		t.Fatal("no icons")
+	}
+	for _, icon := range id.Icons {
+		if !strings.HasPrefix(icon.Source, "https://HireMe.example/") {
+			t.Errorf("icon %q is not an absolute URL on the origin", icon.Source)
+		}
+	}
+
+	bare := Identity("HireMeToday", Version, "")
+	if bare.WebsiteURL != "" || len(bare.Icons) != 0 {
+		t.Errorf("with no origin: WebsiteURL = %q, icons = %v; want neither", bare.WebsiteURL, bare.Icons)
+	}
+}
+
+// Models routinely send a one-item list filter as a bare string (work_mode: "remote"); on
+// 2026-11-04 every such search_jobs call was refused by schema validation. A bare value must
+// read as a one-item list, and a list must still work.
+func TestListFilterAcceptsASingleValue(t *testing.T) {
+	var got SearchInput
+	r := readerThatFinds(t)
+	r.searchJobs = func(_ context.Context, in SearchInput) (SearchJobsResult, error) {
+		got = in
+		return SearchJobsResult{}, nil
+	}
+	session := connect(t, r)
+
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: toolSearchJobs,
+		Arguments: map[string]any{"work_mode": "remote", "countries": []string{"DE", "PL"}, "cities": nil}})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("a bare string was refused: %v", res.Content)
+	}
+	if !slices.Equal(got.WorkMode, []string{"remote"}) || !slices.Equal(got.Countries, []string{"DE", "PL"}) {
+		t.Errorf("work_mode = %v, countries = %v", got.WorkMode, got.Countries)
+	}
+	// null is no filter, not a one-item list holding "".
+	if got.Cities != nil {
+		t.Errorf("cities = %q, want nil for null", got.Cities)
+	}
+}
+
+// A query with more OR alternatives than the engine takes is the caller's to fix, so the agent
+// is told what to change; it used to read "HireMeToday could not answer this request".
+func TestTooManyAlternativesTellsTheAgentWhatToChange(t *testing.T) {
+	records := captureToolLogs(t)
+	r := readerThatFinds(t)
+	r.searchJobs = func(context.Context, SearchInput) (SearchJobsResult, error) {
+		return SearchJobsResult{}, fmt.Errorf("search: %w", search.ErrTooManyAlternatives)
+	}
+	res, err := connect(t, r).CallTool(context.Background(), &mcp.CallToolParams{Name: toolSearchJobs, Arguments: map[string]any{"query": "a OR b OR c OR d OR e OR f"}})
+	if err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	if !res.IsError || !strings.Contains(text, "5 OR alternatives") || !strings.Contains(text, "combine the results") {
+		t.Errorf("result = %v %q", res.IsError, text)
+	}
+	if code := resultErrorCode(res); code != "invalid_request" {
+		t.Errorf("error_code = %q, want invalid_request", code)
+	}
+	// The log names the argument the model got wrong; the response does not carry it.
+	nextToolLog(t, records)
+	finish := nextToolLog(t, records)
+	if finish["bad_args"] != "query" {
+		raw, _ := json.Marshal(finish)
+		t.Errorf("bad_args = %v, want query; log: %s", finish["bad_args"], raw)
+	}
+	if diag, _ := res.Meta[diagnosticsMetaKey].(map[string]any); diag[badArgsKey] != nil {
+		t.Errorf("bad_args leaked into the response diagnostics: %v", diag)
 	}
 }

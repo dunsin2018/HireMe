@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // scriptedDrafter answers per skill slug, so a test can make one skill fail while its

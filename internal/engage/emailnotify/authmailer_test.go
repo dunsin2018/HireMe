@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
 )
 
 // recordingSender captures the last rendered message instead of touching SES.
@@ -30,7 +30,7 @@ func (r *recordingSender) Send(_ context.Context, m Message) error {
 
 func TestAuthMailer_SendsTheVerificationCode(t *testing.T) {
 	sender := &recordingSender{}
-	m := NewAuthMailer(sender, "no-reply@hiremetoday.ca", "https://hiremetoday.ca")
+	m := NewAuthMailer(sender, "team@hiremetoday.ca", "https://hiremetoday.ca")
 
 	if err := m.SendVerificationCode(context.Background(), "user@example.test", "123456"); err != nil {
 		t.Fatalf("SendVerificationCode: %v", err)
@@ -43,7 +43,7 @@ func TestAuthMailer_SendsTheVerificationCode(t *testing.T) {
 	}
 	// The header carries a display name over the configured address: a message list
 	// showing a bare address renders it as "no-reply", which identifies nobody.
-	if !strings.Contains(sender.from, "no-reply@hiremetoday.ca") || !strings.Contains(sender.from, "hireme") {
+	if !strings.Contains(sender.from, "team@hiremetoday.ca") || !strings.Contains(sender.from, "HireMeToday") {
 		t.Errorf("from = %q, want the configured address behind a readable name", sender.from)
 	}
 	if !strings.Contains(sender.text, "123456") {
@@ -59,7 +59,7 @@ func TestAuthMailer_SendsTheVerificationCode(t *testing.T) {
 
 func TestAuthMailer_SendsTheResetCode(t *testing.T) {
 	sender := &recordingSender{}
-	m := NewAuthMailer(sender, "no-reply@hiremetoday.ca", "https://hiremetoday.ca")
+	m := NewAuthMailer(sender, "team@hiremetoday.ca", "https://hiremetoday.ca")
 
 	if err := m.SendPasswordResetCode(context.Background(), "user@example.test", "654321"); err != nil {
 		t.Fatalf("SendPasswordResetCode: %v", err)
@@ -72,9 +72,24 @@ func TestAuthMailer_SendsTheResetCode(t *testing.T) {
 	}
 }
 
+func TestAuthMailer_SendsTheSignInCode(t *testing.T) {
+	sender := &recordingSender{}
+	m := NewAuthMailer(sender, "team@hiremetoday.ca", "https://hiremetoday.ca")
+
+	if err := m.SendSignInCode(context.Background(), "user@example.test", "418205"); err != nil {
+		t.Fatalf("SendSignInCode: %v", err)
+	}
+	if !strings.Contains(sender.text, "418205") || !strings.Contains(sender.html, "418205") {
+		t.Error("the sign-in mail does not carry the code in both bodies")
+	}
+	if sender.subject == "" {
+		t.Error("the sign-in mail has no subject")
+	}
+}
+
 func TestAuthMailer_SendsTheEmployerClaimCode(t *testing.T) {
 	sender := &recordingSender{}
-	m := NewAuthMailer(sender, "no-reply@hiremetoday.ca", "https://hiremetoday.ca")
+	m := NewAuthMailer(sender, "team@hiremetoday.ca", "https://hiremetoday.ca")
 
 	if err := m.SendClaimVerificationCode(context.Background(), "hr@acme.test", "789012"); err != nil {
 		t.Fatalf("SendClaimVerificationCode: %v", err)

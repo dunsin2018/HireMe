@@ -1,4 +1,4 @@
-import { defineMessages, plurals } from '$lib/i18n/t';
+import { defineMessages, plurals } from '#lib/i18n/t.js';
 
 // `m.from_name`/`m.subject`/`m.snippet`/`m.linked_company` and everything inside the
 // reading pane's own body are mail content, not catalog text. `Gmail` (the brand name)
@@ -6,6 +6,9 @@ import { defineMessages, plurals } from '$lib/i18n/t';
 export const messages = defineMessages(
   {
     loading: 'Loading…',
+    sent: 'Sent',
+    to: 'To',
+    cc: 'Cc',
     tabs: {
       inbox: 'Inbox',
       settings: 'Settings',
@@ -23,13 +26,13 @@ export const messages = defineMessages(
     filterByLabelAria: 'Filter by label',
     allLabels: 'All labels',
     searchPlaceholder: 'Search subject, sender, or body…',
+    searchAria: 'Search mail',
     unreadOnly: 'Unread only',
     markAllRead: 'Mark all read',
     refresh: 'Refresh',
     // `{subject}` is substituted via `format()`. Curly quotes match the original
     // literal exactly; the Russian translation uses «», that language's own
-    // quoting convention, not a copy of the English glyphs (see
-    // JobListsView.messages.ts).
+    // quoting convention, not a copy of the English glyphs.
     deletedToast: 'Deleted “{subject}”',
     undo: 'Undo',
     // The count renders inline with the noun (unlike the stat-tile pattern in
@@ -59,6 +62,7 @@ export const messages = defineMessages(
     unlinked: 'Unlinked',
     openInGmail: 'Open in Gmail',
     messageBodyTitle: 'Message body',
+    dismissError: 'Dismiss error',
     errors: {
       loadInbox: 'Failed to load the inbox.',
       refresh: 'Refresh failed.',
@@ -77,6 +81,9 @@ export const messages = defineMessages(
   {
     ru: {
       loading: 'Загрузка…',
+      sent: 'Отправлено',
+      to: 'Кому',
+      cc: 'Копия',
       tabs: {
         inbox: 'Входящие',
         settings: 'Настройки',
@@ -94,6 +101,7 @@ export const messages = defineMessages(
       filterByLabelAria: 'Фильтр по метке',
       allLabels: 'Все метки',
       searchPlaceholder: 'Поиск по теме, отправителю или тексту…',
+      searchAria: 'Поиск по письмам',
       unreadOnly: 'Только непрочитанные',
       markAllRead: 'Отметить все как прочитанные',
       refresh: 'Обновить',
@@ -128,6 +136,7 @@ export const messages = defineMessages(
       unlinked: 'Отвязано',
       openInGmail: 'Открыть в Gmail',
       messageBodyTitle: 'Текст письма',
+      dismissError: 'Скрыть ошибку',
       errors: {
         loadInbox: 'Не удалось загрузить почту.',
         refresh: 'Не удалось обновить.',

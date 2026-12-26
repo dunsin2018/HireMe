@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,15 +11,16 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/autofillagent"
-	"github.com/dunsin2018/HireMe/internal/ai/browsertools"
-	"github.com/dunsin2018/HireMe/internal/api/candidateprofile"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/ingest/screeninganswers"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/autofillagent"
+	"github.com/strelov1/freehire/internal/ai/browsertools"
+	"github.com/strelov1/freehire/internal/api/candidateprofile"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ingest/screeninganswers"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // stubValidKey authenticates exactly one full-scope key; any other hash is unknown,
@@ -43,7 +43,7 @@ func (s stubValidKey) AuthenticateAPIKey(_ context.Context, hash string) (auth.A
 func autofillRunApp(iss *auth.Issuer, keys auth.APIKeyAuthenticator) *fiber.App {
 	app := fiber.New()
 	h := &autofillHandlers{}
-	app.Post("/api/v1/me/autofill/run", auth.RequireAuthOrKey(iss, testVersions, keys), markPaidAI(unmeteredAI), h.RunAgentAutofill)
+	app.Post("/api/v1/me/autofill/run", auth.RequireAuthOrKey(iss, testVersions, keys), markPaidAI(unmeteredAI), newContract(contractHandlers{autofillHandlers: h}))
 	return app
 }
 
@@ -144,7 +144,7 @@ func (s extensionSocket) Send(frame []byte) error {
 // two live model calls, so that answer told a candidate whose gateway had 5xx'd, or whose
 // call hit our own 90-second deadline, that they had a state conflict — printed the
 // internals verbatim in the extension's panel, and kept every one of those faults out of
-// Sentry, since RenderError only reports what it classifies as a fault.
+// the exception log, since RenderError only reports what it classifies as a fault.
 func TestRunAgentAutofillAnswersEachFailureAsWhatItIs(t *testing.T) {
 	const userID = int64(7)
 	iss := auth.NewIssuer("test-secret", time.Hour)
@@ -165,7 +165,7 @@ func TestRunAgentAutofillAnswersEachFailureAsWhatItIs(t *testing.T) {
 		}
 		app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 		app.Post("/api/v1/me/autofill/run",
-			auth.RequireAuthOrKey(iss, testVersions, stubValidKey{}), markPaidAI(unmeteredAI), h.RunAgentAutofill)
+			auth.RequireAuthOrKey(iss, testVersions, stubValidKey{}), markPaidAI(unmeteredAI), newContract(contractHandlers{autofillHandlers: h}))
 
 		req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPost, "/api/v1/me/autofill/run", nil)
 		req.Header.Set("Authorization", "Bearer "+token) // a session bearer: the extension's own connection

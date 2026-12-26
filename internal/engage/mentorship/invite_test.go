@@ -184,10 +184,10 @@ func TestTheInviteNamesBothParties(t *testing.T) {
 	booking.SeekerEmail = "seeker@example.test"
 	ics := Invite(booking, InviteOptions{
 		Organizer:     "mentors@example.test",
-		OrganizerName: "hireme mentorship",
+		OrganizerName: "HireMeToday mentorship",
 	})
 
-	if !strings.Contains(strings.ReplaceAll(ics, "\r\n ", ""), "ORGANIZER;CN=hireme mentorship:mailto:mentors@example.test") {
+	if !strings.Contains(strings.ReplaceAll(ics, "\r\n ", ""), "ORGANIZER;CN=HireMeToday mentorship:mailto:mentors@example.test") {
 		t.Error("the invitation does not name its organizer")
 	}
 	if !strings.Contains(strings.ReplaceAll(ics, "\r\n ", ""), "ATTENDEE") {

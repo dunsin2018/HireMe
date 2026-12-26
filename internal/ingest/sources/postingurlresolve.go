@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // PostingURLResolver canonicalises a posting link the way CanonicalPostingURL does, plus

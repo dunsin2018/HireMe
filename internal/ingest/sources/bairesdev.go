@@ -3,10 +3,11 @@ package sources
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // bairesdev adapts BairesDev, a Latin-American software-outsourcing company. It has no crawlable
@@ -64,11 +65,9 @@ func NewBairesDev(c bairesDevHTTP, referral string) Source {
 // referral dashboard by hand, and a malformed one is a misconfiguration to notice.
 var bairesDevReferrerCodePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// applyURL hangs the configured referrer code off the apply link, which is all BairesDev needs:
-// its apply flow keeps the parameter across the hop to the login/register step (verified live —
-// clicking Apply on a job carrying ?referrer=<code> lands on
-// /login?careerId=…&jobId=…&referrer=<code>), so a candidate who signs up from our link is
-// attributed. An unset code leaves the plain apply link alone.
+// applyURL hangs the configured referrer code off the apply link. BairesDev's apply flow keeps
+// the parameter across the hop to the login/register step, so a candidate who signs up from our
+// link is attributed. An unset code leaves the plain apply link alone.
 func (b bairesdev) applyURL(applyLink string) string {
 	if b.referral == "" {
 		return applyLink
@@ -79,7 +78,7 @@ func (b bairesdev) applyURL(applyLink string) string {
 func (bairesdev) Provider() string { return "bairesdev" }
 
 // bairesdev has one global talent listing, so its config entry carries no board.
-func (bairesdev) boardless() {}
+func (bairesdev) Boardless() {}
 
 // bairesDevRef is one distinct posting to hydrate: the career-site id and the job id parsed from a
 // listing row's apply link, plus the locations aggregated from every row that shares this job id
@@ -229,7 +228,7 @@ func (b bairesdev) detail(ctx context.Context, r bairesDevRef) (Job, bool) {
 		company = "BairesDev"
 	}
 	mode := ""
-	if strings.EqualFold(p.JobLocationType, "TELECOMMUTE") {
+	if IsTelecommute(p.JobLocationType) {
 		mode = "remote"
 	}
 	return Job{

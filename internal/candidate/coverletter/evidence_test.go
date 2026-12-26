@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/experience"
 )
 
 func atom(p experience.Provenance) experience.Atom {

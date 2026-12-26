@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,9 +11,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // errUniqueViolationStub is what the fake store returns to stand in for another account
@@ -94,8 +94,7 @@ func talentNetworkApp(t *testing.T, store *fakeTalentNetworkStore) (*fiber.App, 
 	h := newTalentNetworkHandlers(store)
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	g := auth.RequireAuth(iss, testVersions)
-	app.Get("/me/talent-network", g, h.GetVisibility)
-	app.Put("/me/talent-network", g, h.PutVisibility)
+	h.register(app.Group("/api/v1"), middleware{key: g, cookie: g}, newContract(contractHandlers{talentNetworkHandlers: h}))
 	return app, token
 }
 
@@ -103,9 +102,9 @@ func doTalentNetwork(t *testing.T, app *fiber.App, method, body, token string) *
 	t.Helper()
 	var r *http.Request
 	if body == "" {
-		r = httptest.NewRequestWithContext(context.Background(), method, "/me/talent-network", nil)
+		r = httptest.NewRequestWithContext(context.Background(), method, "/api/v1/me/talent-network", nil)
 	} else {
-		r = httptest.NewRequestWithContext(context.Background(), method, "/me/talent-network", strings.NewReader(body))
+		r = httptest.NewRequestWithContext(context.Background(), method, "/api/v1/me/talent-network", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
@@ -209,7 +208,7 @@ func TestPutTalentNetwork_RejectsInvalidValue(t *testing.T) {
 // predictable. The employer is present precisely so the tests can assert it never
 // reaches the handle.
 const backendResumeJSON = `{
-  "full_name": "Jane Doe",
+  "full_name": "Ivan Strelov",
   "experience": [
     {"title": "QA Engineer", "company": "Contoso", "start": {"year": 2020}, "end": {"year": 2023}},
     {"title": "Senior Backend Engineer", "company": "Umbrella", "start": {"year": 2024}, "current": true}
@@ -308,7 +307,7 @@ func TestPutTalentNetwork_HandleNeverCarriesTheName(t *testing.T) {
 	app, token := talentNetworkApp(t, store)
 
 	got := putTalentNetworkOK(t, app, token, "anonymous")
-	for _, forbidden := range []string{"jane", "doe", "umbrella", "contoso"} {
+	for _, forbidden := range []string{"ivan", "strelov", "umbrella", "contoso"} {
 		if strings.Contains(strings.ToLower(got.Handle), forbidden) {
 			t.Errorf("handle %q contains %q", got.Handle, forbidden)
 		}
@@ -354,6 +353,13 @@ func TestPutTalentNetwork_LeavingDoesNotMint(t *testing.T) {
 	if got.Handle != "" || store.claimCalls != 0 {
 		t.Errorf("handle = %q after %d claims, want none of either", got.Handle, store.claimCalls)
 	}
+}
+
+// talentNetworkResponse is the wire shape the tests decode.
+type talentNetworkResponse struct {
+	Visibility string `json:"talent_network_visibility"`
+	Handle     string `json:"talent_handle"`
+	Listed     bool   `json:"listed"`
 }
 
 // putTalentNetworkOK PUTs the given visibility and decodes a 200 response.

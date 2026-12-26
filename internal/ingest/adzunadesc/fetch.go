@@ -9,8 +9,8 @@ import (
 
 	xhtml "golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
 )
 
 // errNoJobPosting means the page carried no schema.org JobPosting block — the shape Adzuna's

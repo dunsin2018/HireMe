@@ -1,22 +1,23 @@
-import { defineMessages, plurals } from '$lib/i18n/t';
+import { defineMessages, plurals } from '#lib/i18n/t.js';
 
 // `plan.allowances[].feature` and the invoice/subscription statuses are stable API
-// identifiers, so both are MAPPED here rather than printed — an untranslated map
-// entry falls through to the raw token, which is the same behaviour the English
-// source already had for a feature it did not know.
+// identifiers, so both are MAPPED here rather than printed. A feature the map does not
+// know yet is humanised by PlanView ("cover-letter" → "Cover letter") rather than printed
+// raw; PlanView.test.ts holds the map to every feature the backend declares.
 export const messages = defineMessages(
   {
-    headTitle: 'Your plan — hireme',
+    headTitle: 'Your plan — HireMeToday',
     signedOut: 'Sign in to view your plan.',
     title: 'Your plan',
     description:
-      'Every AI feature is available on every plan. What changes is how much of each you can do in a day — and it starts over every night.',
+      'Free covers reading your CV and AI search. Pro unlocks every AI feature for your job search, each with a daily allowance that starts over every night. An API plan is a separate product: it licenses our job data for use in your own software and does not need Pro.',
     planStrip: {
       pro: 'Pro',
       ultra: 'Ultra',
       free: 'Free',
       runsUntilPrefix: 'Runs until',
       freeSubtitle: 'Same features, daily limits',
+      freeWithApi: 'Pro is for AI job-search features. Your API plan does not need it.',
       upgrade: 'Upgrade to Pro',
       upgradeUltra: 'Upgrade to Ultra',
       // The provider's portal is where a subscription is changed AND cancelled, so the label
@@ -25,11 +26,19 @@ export const messages = defineMessages(
       // money.
       manageSubscription: 'Manage or cancel',
     },
+    apiStrip: {
+      tiers: { api: 'API plan', api_data: 'Data plan' },
+      separate: 'Billed separately from Pro',
+      keys: 'Open API workspace',
+      loadError: "Couldn't check your API plan. Reload the page to try again.",
+    },
     subscription: {
       heading: 'Subscription',
       // "$5.00 / month" — the interval comes from the provider as `month`/`year`.
       interval: {
+        week: 'week',
         month: 'month',
+        quarter: '3 months',
         year: 'year',
       },
       status: {
@@ -55,11 +64,18 @@ export const messages = defineMessages(
       heading: 'Today',
       resetsAtPrefix: 'Resets at',
       unlimited: 'Unlimited',
+      // A feature whose daily allowance on this plan is zero. "0 / 0" would read as a
+      // spent allowance, which is a different thing from one the plan does not include.
+      notOnPlan: 'Not on {plan}',
       features: {
         tailor: 'CV editing sessions',
         match: 'Job analyses',
         assistant: 'Assistant messages',
         dictation: 'Dictation',
+        'cover-letter': 'Cover letters',
+        'auto-apply': 'Automatic applications',
+        'mail-reply': 'Reply drafts',
+        'recruiter-contact': 'Recruiter contacts',
       },
     },
     usage: {
@@ -79,25 +95,34 @@ export const messages = defineMessages(
   },
   {
     ru: {
-      headTitle: 'Тариф — hireme',
+      headTitle: 'Тариф — HireMeToday',
       signedOut: 'Войдите, чтобы посмотреть свой тариф.',
       title: 'Ваш тариф',
       description:
-        'Все AI-функции доступны на любом тарифе. Отличается только то, сколько каждой можно сделать за день — и каждую ночь счётчик обнуляется.',
+        'На Free доступны разбор CV и AI-поиск. Pro открывает все AI-функции для поиска работы — у каждой свой дневной лимит, и каждую ночь он обнуляется. API-тариф — отдельный продукт: он даёт лицензию на наши данные о вакансиях для вашего софта, и Pro для него не нужен.',
       planStrip: {
         pro: 'Pro',
         ultra: 'Ultra',
         free: 'Free',
         runsUntilPrefix: 'Действует до',
         freeSubtitle: 'Те же функции, дневные лимиты',
+        freeWithApi: 'Pro — это AI-функции для поиска работы. Вашему API-тарифу он не нужен.',
         upgrade: 'Перейти на Pro',
         upgradeUltra: 'Перейти на Ultra',
         manageSubscription: 'Изменить или отменить',
       },
+      apiStrip: {
+        tiers: { api: 'API-тариф', api_data: 'Тариф Data' },
+        separate: 'Оплачивается отдельно от Pro',
+        keys: 'Открыть раздел API',
+        loadError: 'Не удалось проверить API-тариф. Обновите страницу, чтобы попробовать ещё раз.',
+      },
       subscription: {
         heading: 'Подписка',
         interval: {
+          week: 'неделя',
           month: 'месяц',
+          quarter: '3 месяца',
           year: 'год',
         },
         status: {
@@ -117,11 +142,16 @@ export const messages = defineMessages(
         heading: 'Сегодня',
         resetsAtPrefix: 'Обнуляется в',
         unlimited: 'Без ограничений',
+        notOnPlan: 'Нет в тарифе {plan}',
         features: {
           tailor: 'Сессии редактирования CV',
           match: 'Анализы вакансий',
           assistant: 'Сообщения ассистенту',
           dictation: 'Диктовка',
+          'cover-letter': 'Сопроводительные письма',
+          'auto-apply': 'Автоматические отклики',
+          'mail-reply': 'Черновики ответов',
+          'recruiter-contact': 'Контакты рекрутеров',
         },
       },
       usage: {

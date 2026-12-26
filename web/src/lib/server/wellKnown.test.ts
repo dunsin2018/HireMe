@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('$env/dynamic/private', () => ({ env: { API_INTERNAL_URL: 'http://api' } }));
-vi.mock('$lib/server/api', () => ({ ssrTimeoutMs: () => 1000 }));
+vi.mock('$app/env/private', () => ({ API_INTERNAL_URL: 'http://api', SSR_API_TIMEOUT_MS: undefined }));
+vi.mock('#lib/server/api.js', () => ({ ssrTimeoutMs: () => 1000 }));
 
 const { proxyDiscoveryDocument } = await import('./wellKnown');
 
@@ -26,6 +26,24 @@ describe('proxyDiscoveryDocument', () => {
     const res = await proxyDiscoveryDocument(upstream(404), '/api/v1/ojcp/keys', 'application/jwk-set+json');
 
     expect(res.status).toBe(404);
+  });
+
+  // The OAuth metadata routes, which the deleted wellKnownProxy.ts used to serve: the same
+  // JSON content type it hard-coded, and the same 404 pass-through as every other document
+  // rather than the 503 it answered.
+  it('serves the OAuth metadata as JSON and passes its 404 through too', async () => {
+    const type = 'application/json; charset=utf-8';
+    const served = await proxyDiscoveryDocument(
+      upstream(200, '{"issuer":"https://x"}'),
+      '/api/v1/oauth/metadata/protected-resource',
+      type,
+    );
+    expect(served.headers.get('content-type')).toBe(type);
+    expect(served.headers.get('cache-control')).toBe('public, max-age=3600');
+
+    const missing = await proxyDiscoveryDocument(upstream(404), '/api/v1/oauth/metadata/protected-resource', type);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get('access-control-allow-origin')).toBe('*');
   });
 
   it('refuses with 503 when the backend fails', async () => {

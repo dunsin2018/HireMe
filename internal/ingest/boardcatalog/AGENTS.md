@@ -7,7 +7,7 @@ absorbed the recognized half of `internal/ingest/contribution`'s lifecycle.
 
 ## Always true
 - **The catalog is the schedule and the crawl list.** `cmd/ingest <provider>` reads
-  `status IN ('pending','active')` for that provider; `hireme-ops' provision/host2/gen-ingest-timers.sh`
+  `status IN ('pending','active')` for that provider; `freehire-ops' provision/host2/gen-ingest-timers.sh`
   reads the distinct providers of the same set. A board is crawled because it has a live
   row, and a provider is scheduled because it has one — neither depends on a file.
 - **Nothing writes a row directly.** Every insert goes through `Insert`, which validates,
@@ -22,6 +22,14 @@ absorbed the recognized half of `internal/ingest/contribution`'s lifecycle.
   place, and does not occupy the identity — so re-adding a board that was retired by
   mistake is never blocked by its own retirement. Same for `rejected`: a corrected
   resubmission after a validation failure is never blocked by the earlier typo.
+- **Retiring a board closes its open postings** (`closed_reason = 'board_retired'`), because
+  nothing else ever will: no crawl runs for it, `Retire` deletes its `board_health` row
+  (the only evidence `cmd/close-chronic-boards` closes from), and its source is still a
+  registered provider, which `cmd/liveness` leaves to the sweep. aijobs kept 2,569 open
+  postings for eight weeks after its 2026-09-07 retirement that way (HireMe#3796).
+  Retiring an already-retired board closes what an earlier retirement left open. The close
+  refuses while the same board name is live in another region — `external_id` carries no
+  region, so the two regions' postings cannot be told apart.
 
 ## Duplicate identity is TWO checks, and only one of them is the index
 `boards_identity_key` is `UNIQUE (provider, lower(board), region) WHERE status IN
@@ -30,8 +38,13 @@ absorbed the recognized half of `internal/ingest/contribution`'s lifecycle.
 It cannot fold the FORM of a board id, because the fold is Go: iCIMS writes one board as
 both `vet` and `careers-vet.icims.com`; Dayforce's optional culture segment names one site
 twice; Gusto resolves an old and a new employer slug to one uuid; UKG Ready serves one
-tenant from several pod hosts. `sources.BoardDedupeKey` folds all four, and `Insert`
-compares it against the provider's live boards before writing.
+tenant from several pod hosts; Njoyn's `clients.njoyn.com` serves every client by clid,
+so `clients/corp/<clid>` is the client's own `<tenant>/corp/<clid>`. `sources.BoardDedupeKey`
+folds them all, and `Insert` compares it against the provider's live boards before writing —
+BEFORE validation, because a spelling valid only as another board's second name (Njoyn's
+generic host, refused by its adapter's `validateBoard`) is a duplicate when that board is
+live and rejected only when it is not. `Entry` answers a lookup by such a spelling with the
+live board, so a link import writes the posting under the namespace a crawl stores it in.
 
 The cost of missing it is not a wasted crawl. The pipeline namespaces `external_id` with
 the LITERAL board string, so two spellings store the same postings twice under one

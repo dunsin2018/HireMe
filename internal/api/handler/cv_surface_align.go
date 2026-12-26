@@ -6,9 +6,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // commitSurfaceAlign rewrites the tailored CV so skill wording matches the vacancy's

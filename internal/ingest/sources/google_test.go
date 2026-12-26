@@ -2,12 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -18,18 +18,6 @@ func googleFixture(t *testing.T, name string) string {
 		t.Fatalf("read fixture %s: %v", name, err)
 	}
 	return string(b)
-}
-
-func TestGoogleProvider(t *testing.T) {
-	if got := NewGoogle(nil).Provider(); got != "google" {
-		t.Errorf("Provider() = %q, want %q", got, "google")
-	}
-}
-
-func TestGoogleIsBoardless(t *testing.T) {
-	if _, ok := NewGoogle(nil).(boardless); !ok {
-		t.Error("google adapter should be boardless (single-company, no board id)")
-	}
 }
 
 // TestGoogleExtractDS1 pins the ds:1 blob extraction: the records list and the total

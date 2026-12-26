@@ -1,14 +1,14 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import ContributeLandingView from '$lib/components/ContributeLandingView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
+  import ContributeLandingView from '#lib/components/ContributeLandingView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
 
   const canonical = $derived(`${page.url.origin}/contribute`);
 </script>
 
 <Seo
-  title="Contribute a board — help hireme cover the whole market"
-  description="hireme is an open, free search engine for tech jobs — and it's only as good as its coverage. Spot a company we don't track yet? Paste its link on hireme or send it to the bot: if the board is new, we crawl all its jobs and reward you with points."
+  title="Contribute a board — help HireMeToday cover the whole market"
+  description="HireMeToday is an open, free search engine for tech jobs — and it's only as good as its coverage. Spot a company we don't track yet? Paste its link on HireMeToday or send it to the bot: if the board is new, we crawl all its jobs and reward you with points."
   {canonical}
 />
 

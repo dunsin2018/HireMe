@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -28,21 +28,21 @@ func NewGeekjob(c HTMLGetter) Source { return geekjob{http: c} }
 
 func (geekjob) Provider() string { return "geekjob" }
 
-func (geekjob) boardless() {}
+func (geekjob) Boardless() {}
 
-func (geekjob) aggregator() {}
+func (geekjob) Aggregator() {}
 
 // geekjob lists its whole catalogue each run (one global /vacancies/N walk to the tail), so the
 // post-run sweep may close unseen jobs by source — retiring a company that dropped out of the feed
 // entirely, which the crawled-company scope cannot reach. Sound only because a truncated walk
 // errors (Fetch uses crawlAllPagedLinks): a partial listing must not be mistaken for a shrunken one.
-func (geekjob) fullCatalog() {}
+func (geekjob) FullCatalog() {}
 
 const (
 	// geekjobBaseURL is the site root the listing's relative /vacancy/<id> links resolve against.
 	geekjobBaseURL = "https://geekjob.ru/"
 	// geekjobMaxPages caps the /vacancies/N walk so a listing that never yields an empty page
-	// cannot loop forever. The public feed is ~13 pages; this is ample headroom.
+	// cannot loop forever. Real feeds are far shorter.
 	geekjobMaxPages = 100
 )
 
@@ -145,7 +145,7 @@ const (
 )
 
 // geekjobArrangement reads the work arrangement from a detail page's "jobinfo" chip block. A
-// posting that offers remote is treated as remote — hireme is remote-first and the remote is
+// posting that offers remote is treated as remote — HireMeToday is remote-first and the remote is
 // genuinely available — so the remote chip wins even when an office chip is co-listed; an
 // office-only posting maps to onsite; neither leaves the mode unset for the pipeline/LLM to
 // resolve. The bool reports whether the remote chip is present, for the Job.Remote flag.

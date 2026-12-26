@@ -2,10 +2,10 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"regexp"
 
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -31,10 +31,9 @@ func (geekhunter) Provider() string { return "geekhunter" }
 const geekhunterBase = "https://www.geekhunter.com/pt"
 
 // fullBoardListing: the board's /jobs page inlines every open posting in one ItemList ld+json
-// block (verified live against boards up to 10 postings, matching numberOfItems exactly; no
-// pagination observed), so a listing failure aborts the whole Fetch rather than silently
+// block (matching numberOfItems; no pagination), so a listing failure aborts the whole Fetch rather than silently
 // returning a partial board.
-func (geekhunter) fullBoardListing() {}
+func (geekhunter) FullBoardListing() {}
 
 func (s geekhunter) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	root, err := s.http.GetHTML(ctx, fmt.Sprintf("%s/%s/jobs", geekhunterBase, e.Board))
@@ -69,8 +68,7 @@ func (s geekhunter) detail(ctx context.Context, e CompanyEntry, loc string) (Job
 		location = p.JobLocation[0].Address.Location()
 	}
 	// GeekHunter carries no structured remote flag: a fully remote posting simply omits
-	// jobLocation entirely (verified live against a "REMOTO" posting, which had no jobLocation
-	// at all), so that absence is the structured signal here. isRemote(location) only ever
+	// jobLocation entirely (a "REMOTO" posting has none), so that absence is the structured signal here. isRemote(location) only ever
 	// fires for the rare posting whose location string itself mentions "remote" in English —
 	// GeekHunter's own wording is Portuguese ("remoto"), which it does not match.
 	remote := len(p.JobLocation) == 0

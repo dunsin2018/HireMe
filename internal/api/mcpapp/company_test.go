@@ -5,8 +5,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func TestACompanySearchResultCarriesItsPageAndItsOpenCount(t *testing.T) {
@@ -16,8 +16,8 @@ func TestACompanySearchResultCarriesItsPageAndItsOpenCount(t *testing.T) {
 		Slug: "acme", Name: "Acme", Tagline: "We make things", JobCount: 12,
 	})
 
-	if got.URL != "https://hiremetoday.ca/companies/acme" {
-		t.Errorf("url = %q, want the employer's page on hireme", got.URL)
+	if got.URL != "https://hiremetoday.ca/companies/acme?utm_source=mcp&utm_medium=agent" {
+		t.Errorf("url = %q, want the employer's page on HireMeToday", got.URL)
 	}
 	if got.OpenJobs != 12 {
 		t.Errorf("open_jobs = %d, want 12", got.OpenJobs)
@@ -27,7 +27,7 @@ func TestACompanySearchResultCarriesItsPageAndItsOpenCount(t *testing.T) {
 	}
 }
 
-func TestACompanysHomeCountryIsPublishedUppercased(t *testing.T) {
+func TestACompanyHomeCountryIsPublishedUppercased(t *testing.T) {
 	// Every geography facet is stored lowercase here while the published codes are ISO
 	// 3166-1 alpha-2 — the same trap the OJCP surface documents for a posting's country.
 	got := NewProjector(testOrigin).CompanyDetail(db.Company{

@@ -2,16 +2,16 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
-// kuper adapts Kuper's public vacancy API (vacancies-api.sbermarket.ru), a single-company
-// source with no per-tenant board id (boardless). The list endpoint paginates by page and
-// carries the description inline, so no detail fan-out is needed. Each page's result is a
-// list of category blocks; the pagination block carries the page count and the vacancies
-// block carries the postings.
+// kuper adapts Kuper's public vacancy API (vacancies-api.sbermarket.ru), a single-company source
+// with no per-tenant board id (boardless). The list endpoint paginates by page and carries the
+// description inline. Each page's result is a list of category blocks: the pagination block holds
+// the page count, the vacancies block the postings.
 type kuper struct {
 	http JSONGetter
 }
@@ -27,7 +27,7 @@ func NewKuper(c JSONGetter) Source { return kuper{http: c} }
 func (kuper) Provider() string { return "kuper" }
 
 // kuper is single-company, so its config entries carry no board.
-func (kuper) boardless() {}
+func (kuper) Boardless() {}
 
 // kuperVacancy is one posting from the vacancies block (description inline).
 type kuperVacancyItem struct {

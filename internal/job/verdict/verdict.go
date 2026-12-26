@@ -13,7 +13,7 @@ import (
 	"math"
 	"sort"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skillbundle"
+	"github.com/strelov1/freehire/internal/dict/skillbundle"
 )
 
 // MaxGaps caps how many gap skills the verdict carries — the biggest wins, not an

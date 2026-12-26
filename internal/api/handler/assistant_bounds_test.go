@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/assistant"
 )
 
 func TestTurnBoundsRaisesTailorCeilings(t *testing.T) {

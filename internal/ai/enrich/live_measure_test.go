@@ -8,12 +8,12 @@ package enrich
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 const samplePosting = `Senior Backend Engineer (Go) — Acme Robotics

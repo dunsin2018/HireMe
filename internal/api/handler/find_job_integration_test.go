@@ -9,18 +9,46 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
+
+func TestFindJobPreservesVerifiedDestinationIdentity(t *testing.T) {
+	pool := startPostgres(t)
+	ctx := context.Background()
+	_, err := pool.Exec(ctx, `INSERT INTO jobs (source, external_id, url, title, public_slug, application_url) VALUES
+	 ('linkedin', 'board:7', 'https://www.linkedin.com/jobs/view/7/', 'Engineer', 'query-seven', 'https://careers.example.org/application?id=7'),
+	 ('linkedin', 'board:8', 'https://www.linkedin.com/jobs/view/8/', 'Engineer', 'query-eight', 'https://careers.example.org/application?id=8'),
+	 ('linkedin', 'board:9', 'https://www.linkedin.com/jobs/view/9/', 'Engineer', 'lever-form', 'https://jobs.lever.co/acme/6ce0e52b-e7bc-462f-ac9e-1d31c8c0e037/apply')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &jobsHandlers{queries: db.New(pool), postings: sources.NewPostingURLResolver(nil)}
+	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
+	mountJobsContract(app, h, middleware{})
+	for _, tc := range []struct{ address, slug string }{
+		{"https://careers.example.org/application?id=7&utm_source=hiremetoday.ca", "query-seven"},
+		{"https://careers.example.org/application?id=8", "query-eight"},
+		{"https://careers.example.org/application?id=9", ""},
+		{"https://jobs.lever.co/acme/6ce0e52b-e7bc-462f-ac9e-1d31c8c0e037/apply?utm_source=hiremetoday.ca", "lever-form"},
+	} {
+		t.Run(tc.slug+tc.address, func(t *testing.T) {
+			if got := findSlug(t, app, url.QueryEscape(tc.address)); got != tc.slug {
+				t.Fatalf("find = %q, want %q", got, tc.slug)
+			}
+		})
+	}
+}
 
 // stubPostingAPI serves one canned JSON body per URL, standing in for the ATS the
 // posting-URL resolver asks. An unlisted URL is an error, so a test that expects no call
@@ -37,6 +65,14 @@ func (s stubPostingAPI) GetJSON(_ context.Context, url string, v any) error {
 
 // findSlug calls the endpoint and returns the resolved slug, or "" for {"data": null}.
 func findSlug(t *testing.T, app *fiber.App, url string) string {
+	t.Helper()
+	slug, _ := find(t, app, url)
+	return slug
+}
+
+// find calls the endpoint and returns the resolved slug and, on a miss, the meta.ats_board
+// verdict (nil when the response carries none).
+func find(t *testing.T, app *fiber.App, url string) (string, *bool) {
 	t.Helper()
 	req := httptest.NewRequest(fiber.MethodGet, "/api/v1/jobs/find?url="+url, nil)
 	resp, err := app.Test(req)
@@ -55,14 +91,21 @@ func findSlug(t *testing.T, app *fiber.App, url string) string {
 		Data *struct {
 			PublicSlug string `json:"public_slug"`
 		} `json:"data"`
+		Meta *struct {
+			ATSBoard *bool `json:"ats_board"`
+		} `json:"meta"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode %s: %v", body, err)
 	}
-	if out.Data == nil {
-		return ""
+	var atsBoard *bool
+	if out.Meta != nil {
+		atsBoard = out.Meta.ATSBoard
 	}
-	return out.Data.PublicSlug
+	if out.Data == nil {
+		return "", atsBoard
+	}
+	return out.Data.PublicSlug, atsBoard
 }
 
 func TestFindJobResolvesByIdentityAndByURL(t *testing.T) {
@@ -92,7 +135,7 @@ func TestFindJobResolvesByIdentityAndByURL(t *testing.T) {
 		}),
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/jobs/find", h.FindJob)
+	mountJobsContract(app, h, middleware{})
 
 	t.Run("greenhouse URL resolves by identity", func(t *testing.T) {
 		if slug := findSlug(t, app, "https%3A%2F%2Fjob-boards.greenhouse.io%2Fvgw-eu%2Fjobs%2F8617539002"); slug != "engineer-vgw-eu" {
@@ -101,8 +144,8 @@ func TestFindJobResolvesByIdentityAndByURL(t *testing.T) {
 	})
 
 	t.Run("aggregator page resolves by its stored URL", func(t *testing.T) {
-		// Carrying the tracking tag hireme stamps on its own outbound links.
-		const page = "https%3A%2F%2Fhimalayas.app%2Fcompanies%2Fmindera%2Fjobs%2Fstaff-java-backend-developer%3Futm_source%3Dhiremetoday.ca"
+		// Carrying the tracking tag HireMeToday stamps on its own outbound links.
+		const page = "https%3A%2F%2Fhimalayas.app%2Fcompanies%2Fmindera%2Fjobs%2Fstaff-java-backend-developer%3Futm_source%3Dfreehire.me"
 		if slug := findSlug(t, app, page); slug != "staff-java-mindera" {
 			t.Errorf("slug = %q, want staff-java-mindera", slug)
 		}
@@ -110,16 +153,16 @@ func TestFindJobResolvesByIdentityAndByURL(t *testing.T) {
 
 	// The form is where a candidate stands when they ask about a vacancy, and it is a
 	// different URL from the one the catalog stores. Without collapsing it the panel
-	// tells them hireme does not have the posting it is showing on the page behind.
+	// tells them HireMeToday does not have the posting it is showing on the page behind.
 	t.Run("an apply form resolves to its posting", func(t *testing.T) {
-		const form = "https%3A%2F%2Fjobs.ashbyhq.com%2Ftruelogic%2Fc6d2719d-3935-4e59-8446-26135d01957a%2Fapplication%3Futm_source%3Dhiremetoday.ca"
+		const form = "https%3A%2F%2Fjobs.ashbyhq.com%2Ftruelogic%2Fc6d2719d-3935-4e59-8446-26135d01957a%2Fapplication%3Futm_source%3Dfreehire.me"
 		if slug := findSlug(t, app, form); slug != "senior-go-truelogic" {
 			t.Errorf("slug = %q, want senior-go-truelogic", slug)
 		}
 	})
 
 	// One in five open postings is a duplicate of another. The candidate is standing
-	// on a page we know perfectly well; answering "hireme does not have this" because
+	// on a page we know perfectly well; answering "HireMeToday does not have this" because
 	// the dedup passes preferred a twin is wrong from where they are sitting.
 	t.Run("a duplicate page resolves to the posting it duplicates", func(t *testing.T) {
 		if _, err := pool.Exec(ctx,
@@ -160,6 +203,36 @@ func TestFindJobResolvesByIdentityAndByURL(t *testing.T) {
 	t.Run("recognised identity with no posting falls through to the URL lookup", func(t *testing.T) {
 		if slug := findSlug(t, app, "https%3A%2F%2Fjob-boards.greenhouse.io%2Fnobody%2Fjobs%2F1"); slug != "" {
 			t.Errorf("slug = %q, want no match", slug)
+		}
+	})
+
+	// The extension offers "add this job" on a miss only where the URL is a board we could
+	// crawl (or the page marks itself up as a posting), so a miss has to say which it is.
+	t.Run("a miss reports whether the url is a recognised ATS board", func(t *testing.T) {
+		cases := []struct {
+			name, url string
+			want      bool
+		}{
+			{"ATS board we do not carry", "https%3A%2F%2Fjobs.lever.co%2Fnobody%2F1b2c3d", true},
+			{"LinkedIn feed", "https%3A%2F%2Fwww.linkedin.com%2Ffeed%2F", false},
+			{"chat app", "https%3A%2F%2Fchatgpt.com%2Fc%2Fabc", false},
+			{"localhost", "http%3A%2F%2Flocalhost%3A5174%2Fjobs", false},
+		}
+		for _, tc := range cases {
+			slug, atsBoard := find(t, app, tc.url)
+			if slug != "" {
+				t.Errorf("%s: slug = %q, want no match", tc.name, slug)
+			}
+			if atsBoard == nil || *atsBoard != tc.want {
+				t.Errorf("%s: meta.ats_board = %v, want %v", tc.name, atsBoard, tc.want)
+			}
+		}
+	})
+
+	t.Run("a hit carries no meta", func(t *testing.T) {
+		slug, atsBoard := find(t, app, "https%3A%2F%2Fjob-boards.greenhouse.io%2Fvgw-eu%2Fjobs%2F8617539002")
+		if slug != "engineer-vgw-eu" || atsBoard != nil {
+			t.Errorf("got (%q, %v), want (engineer-vgw-eu, nil)", slug, atsBoard)
 		}
 	})
 

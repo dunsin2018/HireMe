@@ -3,20 +3,17 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
+	"log"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
 // energyjobline adapts EnergyJobline (www.energyjobline.com), an energy-sector job-portal
-// aggregator (oil & gas is one of its categories). It is boardless — one sitemap index
-// covers the whole site, no per-tenant board id — and an aggregator: each posting's
-// employer comes from its own schema.org JobPosting hiringOrganization, the same
-// resolution bayt.go/gulftalent.go use. For agency/recruiter-submitted postings that
-// value is the agency's own brand (e.g. "Energy Jobline ZR") rather than a confidential
-// end client — verified against the live site's own human-visible company link, not just
-// its ld+json, so it is stored as-is rather than filtered or guessed around.
+// aggregator. Boardless: one sitemap index covers the site. Each posting's employer comes from its
+// schema.org JobPosting hiringOrganization, as in bayt.go/gulftalent.go. For agency-submitted
+// postings that is the agency's own brand, not a confidential end client, and is stored as-is.
 //
 // The sitemap and the detail pages need different transports (see crawlerUserAgent and
 // energyjoblineRequestInterval), so, like clinch, the two are separate parameters rather
@@ -24,9 +21,18 @@ import (
 type energyjobline struct {
 	sitemap XMLGetter  // the top-level sitemap index + per-page urlsets (4 requests/run)
 	pages   HTMLGetter // per-posting detail pages: Googlebot UA, rate-paced
+	// maxNewPerRun bounds how many new postings one run hydrates; non-positive takes
+	// energyjoblineMaxNewPerRun. The rest are deferred — not yielded, so not stored — to a
+	// later run.
+	maxNewPerRun int
 }
 
 const energyjoblineSitemapIndexURL = "https://www.energyjobline.com/sitemap.xml"
+
+// energyjoblineMaxNewPerRun is the hydration budget per run. At the pacer's 1.5 s a detail
+// page, 1200 is ~30 minutes, inside the 50-minute unit timeout with room for the sitemap walk.
+// The sitemap lists more postings than are stored, so the backlog drains over several runs.
+const energyjoblineMaxNewPerRun = 1200
 
 // NewEnergyJobline builds the EnergyJobline adapter: sitemap fetches the site's sitemap
 // index, pages fetches each job-detail page (see crawlerUserAgent, pacedHTMLGetter).
@@ -37,20 +43,48 @@ func NewEnergyJobline(sitemap XMLGetter, pages HTMLGetter) Source {
 func (energyjobline) Provider() string { return "energyjobline" }
 
 // energyjobline is single-sitemap, so its config entry carries no board.
-func (energyjobline) boardless() {}
+func (energyjobline) Boardless() {}
 
 // aggregator documents that one crawl aggregates postings from many companies (the
 // employer comes from each posting, not the configured entry).
-func (energyjobline) aggregator() {}
+func (energyjobline) Aggregator() {}
 
 func (e energyjobline) Fetch(ctx context.Context, ce CompanyEntry) ([]Job, error) {
+	return e.FetchNew(ctx, ce, func(string) bool { return false })
+}
+
+// FetchNew fetches detail only for a posting the catalogue does not already have, at most
+// maxNewPerRun of them; a stored posting yields a liveness-refresh job with no detail
+// request. Re-reading every page never finished inside a 50-minute run.
+func (e energyjobline) FetchNew(ctx context.Context, ce CompanyEntry, seen func(externalID string) bool) ([]Job, error) {
 	urls, err := e.jobURLs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("energyjobline: sitemap: %w", err)
 	}
-	return fetchDetails(urls, defaultDetailWorkers, func(u string) (Job, bool) {
+	budget := e.maxNewPerRun
+	if budget <= 0 {
+		budget = energyjoblineMaxNewPerRun
+	}
+	var jobs []Job
+	var fresh []string
+	deferred := 0
+	for _, u := range urls {
+		id := energyjoblineJobID(u)
+		switch {
+		case seen(id):
+			jobs = append(jobs, Job{ExternalID: id, URL: u, Company: ce.Company, SeenRefresh: true})
+		case len(fresh) < budget:
+			fresh = append(fresh, u)
+		default:
+			deferred++
+		}
+	}
+	if deferred > 0 {
+		log.Printf("energyjobline: hydration budget %d reached; %d new postings deferred to a later run", budget, deferred)
+	}
+	return append(jobs, fetchDetails(fresh, defaultDetailWorkers, func(u string) (Job, bool) {
 		return e.detail(ctx, ce, u)
-	}), nil
+	})...), nil
 }
 
 // jobURLs resolves the top-level sitemap index to its paginated sub-sitemaps (each a flat
@@ -107,10 +141,8 @@ func (e energyjobline) detail(ctx context.Context, ce CompanyEntry, link string)
 		Title:      strings.TrimSpace(p.Title),
 		Company:    company,
 		Location:   location,
-		// EnergyJobline's description carries HTML-entity-encoded markup (e.g. literal
-		// "&amp;" inside the JSON string, confirmed on a live posting), so it needs
-		// unescaping before sanitizeHTML — unlike bayt.go/gulftalent.go, whose descriptions
-		// arrive already decoded.
+		// The description carries HTML-entity-encoded markup (literal "&amp;" inside the JSON
+		// string), so it needs unescaping before sanitizeHTML, unlike bayt.go/gulftalent.go.
 		Description: sanitizeHTML(html.UnescapeString(p.Description)),
 		Remote:      isRemote(location),
 		PostedAt:    parseDate(p.DatePosted),

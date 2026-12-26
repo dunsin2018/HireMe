@@ -1,43 +1,9 @@
-import { env } from '$env/dynamic/public';
-import * as Sentry from '@sentry/sveltekit';
-import { isTransientNoise } from '$lib/sentryNoise';
-import { startTrackersIfAllowed } from '$lib/trackers';
-
-// Error tracking is opt-in and env-gated: without PUBLIC_SENTRY_DSN Sentry stays
-// uninitialized and the app runs unchanged (mirrors the backend integration).
-// Errors-only — no performance tracing, no session replay; sendDefaultPii is off
-// so URLs/inputs/headers are not shipped.
-if (env.PUBLIC_SENTRY_DSN) {
-  Sentry.init({
-    dsn: env.PUBLIC_SENTRY_DSN,
-    environment: env.PUBLIC_SENTRY_ENVIRONMENT || 'development',
-    tracesSampleRate: 0,
-    // v11 replaced the single `sendDefaultPii: false` switch with per-category
-    // defaults that collect by default (cookies, headers, query params, user info
-    // all `true` out of the box) — denying each by name is what `sendDefaultPii:
-    // false` used to do in one flag. `stackFrameVariables` is denied too: a local
-    // variable can hold exactly the kind of value (a token, an email) PII-off was
-    // for, and v11 added it as its own always-on category.
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      urlQueryParams: false,
-      stackFrameVariables: false,
-    },
-    // A Safari extension reads our JSON-LD and throws on a block that carries no
-    // "@context" — inline, so the frame points at our own document and neither
-    // denyUrls nor the third-party filter sees it as foreign. Nothing on the
-    // client reads "@context" (seo.ts only serializes it server-side), so the
-    // key alone identifies the injected script. Errors-only on a 5k/month quota
-    // means noise like this is paid for in dropped real errors.
-    ignoreErrors: [/\[['"]@context['"]\]\.toLowerCase/],
-    // A condition is not a defect — see $lib/sentryNoise for the rule and what ignoring it
-    // cost. `ignoreErrors` above cannot serve: it matches the message only, and two of the
-    // conditions (an ApiError's status, an AbortError's name) are not in one.
-    beforeSend: (event, hint) => (isTransientNoise(hint?.originalException) ? null : event),
-  });
-}
+import { fromForeignCodeOnly, installErrorListeners } from '#lib/errorTelemetry.js';
+import { webErrorTelemetry as telemetry } from '#lib/webErrorTelemetry.js';
+import { startTrackersIfAllowed } from '#lib/trackers.js';
+import { claimModuleReload, claimModuleReport } from '#lib/moduleReload.js';
+import { isModuleLoadFailure, isUnparsedModule } from '#lib/transientNoise.js';
+import type { HandleClientError } from '@sveltejs/kit/hooks';
 
 // Non-essential trackers (PostHog + Google Analytics) are gated on cookie consent:
 // this starts them at boot only for visitors who are not consent-required or who
@@ -46,5 +12,47 @@ if (env.PUBLIC_SENTRY_DSN) {
 // Still env-gated end to end — inert when PUBLIC_POSTHOG_KEY is absent.
 startTrackersIfAllowed();
 
-// Reports uncaught client-side errors to Sentry; inert when init was skipped above.
-export const handleError = Sentry.handleErrorWithSentry();
+// Reports uncaught client-side errors to the OTLP endpoint; inert without one.
+if (telemetry) {
+  installErrorListeners(window, telemetry);
+  // The SDK flushes on document hide too; pagehide covers navigation/bfcache.
+  window.addEventListener('pagehide', () => {
+    void telemetry?.flush();
+  });
+}
+/** Reports a client error. Every call here ends on the error page, so the visitor gets a
+ *  code to quote (shown by +error.svelte, sent as `error.id`). A failed module load usually
+ *  means stale cached markup or chunks (a chunk that arrived truncated and did not parse
+ *  counts too, see isUnparsedModule), so the page reloads once (claimModuleReload stops a
+ *  loop) without a report; only a failure the reload did not cure is reported, even though
+ *  it reads as transient noise, and only once per URL per window (claimModuleReport): a
+ *  client reopening the same broken page would otherwise report it on every load. Reporting
+ *  the first failure as well turned every headless client whose chunk requests fail into
+ *  one error per page view. A stack the foreign-code filter rejects is not reported: an
+ *  extension wrapping appendChild throws inside our hydration, which lands here rather than
+ *  on the window listeners. */
+export const handleError: HandleClientError = ({ error, kind }) => {
+  const id = Math.random().toString(36).slice(2, 10); // a lookup code, not a secret
+  const moduleLoad = isModuleLoadFailure(error) || isUnparsedModule(error);
+  if (moduleLoad) {
+    const store = sessionStorageOrUndefined();
+    if (claimModuleReload(store, location.href, Date.now())) {
+      location.reload();
+      return { id };
+    }
+    if (!claimModuleReport(store, location.href, Date.now())) return { id };
+  }
+  if (!fromForeignCodeOnly(error)) {
+    telemetry?.capture(error, { errorId: id, reportNoise: moduleLoad, kitError: kind !== 'unknown' });
+  }
+  return { id };
+};
+
+/** This tab's sessionStorage, or undefined where merely reading it throws. */
+function sessionStorageOrUndefined(): Storage | undefined {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined; // access itself throws when storage is blocked
+  }
+}

@@ -9,7 +9,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"testing"
@@ -17,8 +16,9 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func seedRealityJob(t *testing.T, pool *pgxpool.Pool, q *db.Queries, extID, slug, desc string) {
@@ -44,7 +44,7 @@ func TestGetJob_ServesRealitySignal(t *testing.T) {
 
 	h := &jobsHandlers{queries: q}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/jobs/:slug", h.GetJob)
+	mountJobsContract(app, h, middleware{})
 
 	getReality := func(t *testing.T, slug string) map[string]any {
 		t.Helper()

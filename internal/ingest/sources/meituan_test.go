@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // meituanFake serves five trimmed real technology postings (2026-10-15) — three experienced,
@@ -102,15 +103,5 @@ func TestMeituanFailsRatherThanTruncate(t *testing.T) {
 				t.Fatalf("got %d jobs and no error", len(jobs))
 			}
 		})
-	}
-}
-
-func TestMeituanIsBoardlessFullBoardListing(t *testing.T) {
-	s := NewMeituan(nil)
-	if _, ok := s.(boardless); !ok {
-		t.Error("meituan must be boardless")
-	}
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("meituan must be fullBoardListing")
 	}
 }

@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 func structuredWithoutExperience() resumeextract.Structured {
@@ -68,6 +68,8 @@ func authorOf(p Provenance) Author {
 		return AuthorQuoted
 	case ProvenanceAgentInferred:
 		return AuthorAgent
+	case ProvenanceCVImport, ProvenanceManual:
+		fallthrough
 	default:
 		return AuthorCandidate
 	}

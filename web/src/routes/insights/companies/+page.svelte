@@ -1,27 +1,25 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import Seo from '$lib/components/Seo.svelte';
-  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '$lib/seo';
-  import { Table } from '$lib/ui';
-  import type { InsightCompany } from '$lib/api';
+  import Seo from '#lib/components/Seo.svelte';
+  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { Table } from '#lib/ui/index.js';
+  import type { InsightCompany } from '#lib/api.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/insights/companies`);
-  const title = 'Company Hiring Signal · hireme';
+  const title = 'Company Hiring Signal · HireMeToday';
   const description =
-    'Which companies are ramping up or slowing down hiring — ranked by the 30-day change in their number of open jobs across the hireme catalogue.';
-  const updated = $derived(
-    new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
-  );
+    'Which companies are ramping up or slowing down hiring — ranked by the 30-day change in their number of open jobs across the HireMeToday catalogue.';
+  const updated = $derived(new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }));
   const jsonLd = $derived(
     jsonLdScript([
       datasetJsonLd('Company hiring signal', description, canonical, origin),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Insights', url: `${origin}/insights` },
         { name: 'Companies', url: canonical },
       ]),
@@ -53,7 +51,7 @@
         {#each rows as c, i (c.company_slug)}
           {@const growthTone =
             c.growth_30d > 0
-              ? 'text-green-600 dark:text-green-400'
+              ? 'text-success-strong'
               : c.growth_30d < 0
                 ? 'text-red-600 dark:text-red-400'
                 : 'text-muted-foreground'}
@@ -62,7 +60,7 @@
               <span class="mr-1.5 tabular-nums text-muted-foreground">{i + 1}.</span>
               <a
                 href={resolve('/companies/[slug]', { slug: c.company_slug })}
-                class="font-medium text-foreground hover:text-blue-600 hover:underline"
+                class="font-medium text-foreground hover:text-brand-strong hover:underline"
               >
                 {c.company_name}
               </a>
@@ -91,7 +89,7 @@
   <p class="mt-3 text-lg text-muted-foreground">{description}</p>
   <p class="mt-1 text-sm text-muted-foreground">
     Change is the difference between open jobs now and 30 days ago. Refreshed daily; also on the
-    <a href={resolve('/docs/api')} class="text-blue-600 hover:underline">open API</a>.
+    <a href={resolve('/docs/api')} class="text-brand-strong hover:underline">open API</a>.
     <span class="text-muted-foreground">Updated {updated}.</span>
   </p>
 

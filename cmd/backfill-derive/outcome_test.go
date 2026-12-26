@@ -10,7 +10,7 @@ import (
 // Every way this pass can end must report the resume point it already holds. The scatter
 // of `return 1` sites is what made that untrue twice in one evening on production: once
 // through the pass's own error, and once through the companies reconcile that runs after
-// it, which cancelled and returned before the id was ever printed (hireme#2876).
+// it, which cancelled and returned before the id was ever printed (HireMe#2876).
 func TestRunOutcome_ReportsTheResumePointOnEveryPath(t *testing.T) {
 	cancelled := context.Canceled
 	boom := errors.New("sync companies: context canceled")

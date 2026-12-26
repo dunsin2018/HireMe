@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,46 +16,67 @@ import (
 	// the binary independent of that.
 	_ "time/tzdata"
 
-	sentryfiber "github.com/getsentry/sentry-go/fiber"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/logger"
-	"github.com/gofiber/fiber/v2/middleware/recover"
+	recovermiddleware "github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/dunsin2018/HireMe/internal/ai/llmkey"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/ai/speech"
-	"github.com/dunsin2018/HireMe/internal/api/handler"
-	"github.com/dunsin2018/HireMe/internal/api/ojcp"
-	"github.com/dunsin2018/HireMe/internal/api/ratelimit"
-	"github.com/dunsin2018/HireMe/internal/api/realtime"
-	"github.com/dunsin2018/HireMe/internal/application/gmailsync"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/pii"
-	"github.com/dunsin2018/HireMe/internal/engage/discordlink"
-	appleauth "github.com/dunsin2018/HireMe/internal/identity/auth/apple"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth"
-	"github.com/dunsin2018/HireMe/internal/identity/billing"
-	"github.com/dunsin2018/HireMe/internal/job/recentfeed"
-	"github.com/dunsin2018/HireMe/internal/platform/blobstore"
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
-	"github.com/dunsin2018/HireMe/internal/platform/database"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
-	"github.com/dunsin2018/HireMe/internal/platform/observability"
-	"github.com/dunsin2018/HireMe/internal/platform/tokencrypt"
-	"github.com/dunsin2018/HireMe/internal/search/search"
-	"github.com/dunsin2018/HireMe/internal/search/suggest"
+	"github.com/strelov1/freehire/internal/ai/llmkey"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/ai/speech"
+	"github.com/strelov1/freehire/internal/api/handler"
+	"github.com/strelov1/freehire/internal/api/ojcp"
+	"github.com/strelov1/freehire/internal/api/realtime"
+	"github.com/strelov1/freehire/internal/application/agentview"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/engage/sponsored"
+	"github.com/strelov1/freehire/internal/identity/apiusage"
+	appleauth "github.com/strelov1/freehire/internal/identity/auth/apple"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth"
+	"github.com/strelov1/freehire/internal/identity/billing"
+	"github.com/strelov1/freehire/internal/job/recentfeed"
+	"github.com/strelov1/freehire/internal/platform/blobstore"
+	"github.com/strelov1/freehire/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/contactfinder"
+	"github.com/strelov1/freehire/internal/platform/database"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/observability"
+	"github.com/strelov1/freehire/internal/search/embedprogress"
+	"github.com/strelov1/freehire/internal/search/feed"
+	"github.com/strelov1/freehire/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/suggest"
 
 	"github.com/redis/go-redis/v9"
 )
 
-func main() {
+func main() { os.Exit(runMain()) }
+
+func runMain() int {
 	cfg := config.Load()
+	shutdown, err := observability.InitLogs("HireMe-api")
+	if err != nil {
+		log.Printf("exception reporting: %v", err)
+		return 1
+	}
+	defer shutdown()
+	defer func() {
+		if value := recover(); value != nil {
+			observability.CapturePanic(context.Background(), value)
+			panic(value)
+		}
+	}()
+	if err := runServer(cfg); err != nil {
+		observability.CaptureError(context.Background(), err)
+		log.Print(err)
+		return 1
+	}
+	return 0
+}
+
+func runServer(cfg config.Settings) error {
 	cv.SetMaxBullets(cfg.CVMaxBullets)
 	matchanalysis.SetBounds(matchanalysis.Bounds{
 		MaxCommentRunes:       cfg.MatchAnalysis.MaxCommentRunes,
@@ -73,16 +93,8 @@ func main() {
 	})
 
 	if err := cfg.Validate(); err != nil {
-		log.Fatalf("invalid configuration: %v", err)
+		return fmt.Errorf("invalid configuration: %w", err)
 	}
-
-	// Error reporting is optional and env-gated: no DSN ⇒ Init is a no-op. A
-	// malformed DSN is fatal — a misconfigured gateway must not boot silently.
-	sentryFlush, err := observability.Init(cfg.SentryDSN, cfg.SentryEnvironment)
-	if err != nil {
-		log.Fatalf("sentry: %v", err)
-	}
-	defer sentryFlush()
 
 	// One signal-bound context drives both startup and shutdown: it cancels the pool
 	// connect if a signal arrives mid-startup, and its Done channel is the shutdown
@@ -90,108 +102,87 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Connect(ctx, cfg.DatabaseURL, database.WithStatementTimeout(apiStatementTimeout))
+	statementTimeout := cfg.APIStatementTimeout
+	if statementTimeout < time.Millisecond {
+		statementTimeout = config.DefaultAPIStatementTimeout
+	}
+	pool, err := database.Connect(ctx, cfg.DatabaseURL, database.WithStatementTimeout(statementTimeout))
 	if err != nil {
-		log.Fatalf("database: %v", err)
+		return fmt.Errorf("database: %w", err)
 	}
 	defer pool.Close()
 
-	// Redis is a required dependency, like Postgres — it backs the shared rate
-	// limiter (internal/api/ratelimit) with no in-memory fallback mode. A malformed
-	// REDIS_URL is fatal at startup rather than degrading rate limiting silently.
+	// Redis backs the shared application caches.
 	redisOpts, err := redis.ParseURL(cfg.RedisURL)
 	if err != nil {
-		log.Fatalf("redis: %v", err)
+		return fmt.Errorf("redis: %w", err)
 	}
 	redisClient := redis.NewClient(redisOpts)
 	defer func() { _ = redisClient.Close() }()
-	throttler := ratelimit.NewRedisThrottler(redisClient)
 
 	app := fiber.New(fiber.Config{
 		AppName:      "hire",
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
-		// Buffer for reading the request head (request line + all headers). Fiber's
-		// 4KB default is too small for our largest legitimate GET: a filter feed
-		// carrying dozens of facets (a "use my whole profile" search is 70+ skills)
-		// puts a ~1.3KB query string in BOTH the request line AND the same-page
-		// Referer, and on top of that ride the auth cookie and Chrome's sec-ch-ua
-		// client hints — together over 4KB, so fasthttp rejected the request with a
-		// 431 before it ever reached a handler (the feed then showed "Failed to load
-		// jobs"). 16KB comfortably fits even an unusually broad filter set.
+		// Buffer for the request head. Fiber's 4KB default is too small for our largest legitimate GET:
+		// a broad filter feed puts a ~1.3KB query in both the request line and the Referer, plus the
+		// auth cookie and client hints, and fasthttp rejected it with 431. 16KB fits.
 		ReadBufferSize: 16 * 1024,
-		// Cap request bodies at 8MB: résumé PDF uploads are the largest write (design-heavy
-		// CVs run past 1MB), and Fiber's BodyLimit is global — there is no per-route limit —
-		// so this ceiling applies to every endpoint. Keep it as tight as the résumé path
-		// allows to bound a memory-amplification body. The web client rejects oversize
-		// résumés up front so users get a clear message instead of a raw 413. Seam: if the
-		// broad ceiling ever matters, add a Content-Length guard middleware on the non-upload
-		// routes rather than lowering this.
+		// Cap request bodies at 8MB: CV PDF uploads are the largest write (design-heavy ones pass 1MB)
+		// and Fiber's BodyLimit is global, so this ceiling applies to every endpoint. The web client
+		// rejects oversize CVs up front. Seam: if the broad ceiling ever matters, add a Content-Length
+		// guard on the non-upload routes rather than lowering this.
 		BodyLimit: 8 * 1024 * 1024,
 		// Wrapped so an error-derived response is counted with the status actually sent:
 		// Fiber renders errors here, after the middleware chain has unwound, so the counter
 		// in observability.HTTPMetrics cannot see them.
 		ErrorHandler: observability.CountErrors(handler.RenderError),
-		// The app sits behind the in-network nginx proxy (web/nginx.conf). Key c.IP()
-		// (and thus the rate limiter) on X-Real-IP, which nginx OVERWRITES with the real
-		// peer — a single value the client cannot spoof. X-Forwarded-For is deliberately
-		// NOT used here: Fiber returns the whole (client-appendable) XFF list, so a
-		// spoofed prefix would mint a fresh limiter key per request and evade the limit.
-		// The header is only honoured when the immediate peer is a trusted private range
-		// (the nginx container); a direct public caller is not trusted.
-		ProxyHeader:             "X-Real-IP", // Fiber has no constant for this header
+		// Only private reverse proxies may assert the visitor's address.
+		ProxyHeader:             "X-Real-IP",
 		EnableTrustedProxyCheck: true,
-		// Shared with internal/api/ratelimit, which does not count a peer we trust to
-		// assert someone else's address — chiefly our own SSR, which reaches the
-		// API over loopback. One definition so the two cannot disagree.
-		TrustedProxies: ratelimit.TrustedCIDRs,
+		TrustedProxies:          []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32"},
 	})
 
 	// Counting responses sits OUTSIDE recover.New on purpose: recover converts a panic into a
 	// 500 further in, so only a middleware the response passes through on its way back out
 	// records the status the client actually got.
 	app.Use(observability.HTTPMetrics())
+	app.Use(observability.RequestIDs())
 
-	// The recover middleware marks each unwound panic via c.Locals so RenderError
-	// won't double-report it: the sentryfiber middleware below already captures the
-	// panic (with a stack) before Fiber re-delivers the recovered error to the
-	// ErrorHandler. The silent handler keeps the previous no-stderr-stack behavior.
-	app.Use(recover.New(recover.Config{
+	// Report the panic while its stack is available and mark it so RenderError cannot report it a
+	// second time. The callback preserves the no-stderr-stack behavior.
+	app.Use(recovermiddleware.New(recovermiddleware.Config{
 		EnableStackTrace:  true,
-		StackTraceHandler: func(c *fiber.Ctx, _ any) { c.Locals(handler.LocalPanicReported, true) },
+		StackTraceHandler: handler.ReportPanic,
 	}))
-	// The request log goes to journald and on into /var/log/syslog, never to a terminal, so
-	// Fiber's default colours are ANSI escapes written into a file nobody reads in a terminal.
-	// They were ~28% of syslog's lines on prod, where the API's per-request log is ~71% of a
-	// file that reaches 3.9 GB a week — on a host whose facet reindex refuses to run below a
-	// 70 GiB free-space floor it clears by about 1 GiB. They also make the log ungreppable.
-	app.Use(logger.New(logger.Config{DisableColors: true}))
+	// The request log goes to journald and syslog, never a terminal, so Fiber's default ANSI
+	// colours are noise in a file and make it ungreppable.
+	app.Use(logger.New(logger.Config{DisableColors: true,
+		Format: "${time} | ${status} | ${latency} | ${ip} | ${method} | ${path} | ${error} | request_id=${locals:diagnostics.request_id}\n",
+	}))
 
-	// Sentry request middleware, wired only when error reporting is configured. It
-	// sits AFTER recover.New so its deferred capture runs first on a panic (reporting
-	// it with request context); Repanic re-raises so recover.New still renders the
-	// standard 500 envelope. Non-panic 500s are reported separately in handler.RenderError
-	// — including the ones a handler declared itself; a 503 means "unconfigured here" and
-	// is deliberately not one of them.
-	if cfg.SentryDSN != "" {
-		app.Use(sentryfiber.New(sentryfiber.Options{Repanic: true}))
-	}
-
-	// Search is optional: without a Meilisearch key the client stays nil and the
-	// search endpoint reports 503, leaving the rest of the API fully functional. No
-	// WithEmbed* options: the HTTP server's search client only ever runs plain
-	// keyword/facet queries — nothing reachable from it embeds via TEI (the CV-embedding
-	// write path and the Meili semantic index it fed were both removed, see
-	// openspec/changes/drop-hybrid-search-pgvector-similar).
+	// Search is optional: without a Meilisearch key the client stays nil and the search endpoint
+	// reports 503. No WithEmbed* options: this server only runs plain keyword/facet queries.
 	var searchClient *search.Client
 	// suggestSvc answers the search box's completions. It carries an in-process
 	// recognition set — the phrases a visitor may have already typed — which is why it
 	// is a long-lived object here rather than something built per request.
 	var suggestSvc *suggest.Service
 	if cfg.MeiliKey != "" {
-		searchClient = search.NewClient(cfg.MeiliURL, cfg.MeiliKey)
+		facetOpts, err := facetEngineOptions(ctx, redisClient)
+		if err != nil {
+			return err
+		}
+		searchClient = search.NewClient(cfg.MeiliURL, cfg.MeiliKey, facetOpts...)
 		suggestSvc = suggest.New(suggest.NewIndex(searchClient))
 		startSuggestRefresh(ctx, suggestSvc)
+	}
+
+	// How many on-site applications one candidate may send a day. A value that is set but
+	// unreadable fails the start, for the same reason the semantic-search knobs below do.
+	directApplyLimit, err := config.LoadDirectApplyDailyLimit()
+	if err != nil {
+		return fmt.Errorf("direct apply: %w", err)
 	}
 
 	// Résumé storage is optional: only when all four S3 settings are present does
@@ -203,9 +194,19 @@ func main() {
 		Bucket:    cfg.S3Bucket,
 		AccessKey: cfg.S3AccessKey,
 		SecretKey: cfg.S3SecretKey,
+		Region:    cfg.S3Region,
 	})
 	if err != nil {
-		log.Fatalf("blobstore: %v", err)
+		return fmt.Errorf("blobstore: %w", err)
+	}
+
+	// The catalogue export bucket is separate from the résumé one and optional the same way.
+	exportBucket, err := blobstore.NewBucket(blobstore.Config{
+		Endpoint: cfg.ExportS3Endpoint, Bucket: cfg.ExportS3Bucket,
+		AccessKey: cfg.ExportS3AccessKey, SecretKey: cfg.ExportS3SecretKey, Region: cfg.ExportS3Region,
+	})
+	if err != nil {
+		return fmt.Errorf("catalogue export bucket: %w", err)
 	}
 
 	// The LLM is optional and built through the shared construction path
@@ -216,7 +217,7 @@ func main() {
 	// boot silently).
 	llmClient, llmFlush, err := llm.NewClient(cfg.Settings(cfg.Model), "cv-ats")
 	if err != nil {
-		log.Fatalf("llm: %v", err)
+		return fmt.Errorf("llm: %w", err)
 	}
 	defer llmFlush()
 
@@ -226,41 +227,51 @@ func main() {
 	// deployment still works. Traced under its own source label.
 	assistantLLM, assistantFlush, err := llm.NewClient(cfg.Settings(cmp.Or(cfg.AssistantModel, cfg.Model)), "assistant")
 	if err != nil {
-		log.Fatalf("llm (assistant): %v", err)
+		return fmt.Errorf("llm (assistant): %w", err)
 	}
 	defer assistantFlush()
 
-	// The AI filter runs on its own model too, for the opposite reason to the
-	// assistant's: the task is trivial — sort one sentence into named fields — but a
-	// person is watching a spinner while it happens, so latency is the whole quality
-	// bar. Measured against this gateway on the real prompt and schema, a small fast
-	// model answers in ~2.3s where the shared one takes ~4s and spikes, at the same
-	// accuracy. Unset falls back to LLM_MODEL.
+	// The AI filter runs on its own small, fast model: the task is trivial and a person is watching
+	// a spinner, so latency is the quality bar. Unset falls back to LLM_MODEL.
 	intentLLM, intentFlush, err := llm.NewClient(cfg.Settings(cmp.Or(cfg.SearchIntentModel, cfg.Model)), "search-intent")
 	if err != nil {
-		log.Fatalf("llm (search intent): %v", err)
+		return fmt.Errorf("llm (search intent): %w", err)
 	}
 	defer intentFlush()
 
-	// Dictation runs on the same gateway and the same key as the two clients above —
-	// an OpenAI-compatible endpoint serves /chat/completions and /audio/transcriptions
-	// alike — so there is nothing extra to configure and nothing extra to fail. Nil
-	// when the gateway is unset, which the composer reads as "no microphone here".
-	speechClient := speech.New(cfg.BaseURL, cfg.APIKey, cfg.STTModel)
+	// Parsing a stored CV is the one model call every account gets, paid or not, so it
+	// runs on its own, cheap model rather than on the paid features' choice. Unset falls
+	// back to LLM_MODEL.
+	resumeExtractLLM, resumeExtractFlush, err := llm.NewClient(cfg.Settings(cmp.Or(cfg.ResumeExtractModel, cfg.Model)), "resume-extract")
+	if err != nil {
+		return fmt.Errorf("llm (resume extract): %w", err)
+	}
+	defer resumeExtractFlush()
 
-	// Voice mode's Realtime credential rides the same gateway and key as the clients
-	// above — the litellm proxy already fronts OpenAI's /v1/realtime/client_secrets
-	// the same way it fronts /audio/transcriptions, so nothing new to configure here
-	// either. Nil when the gateway or REALTIME_MODEL is unset, which the interview
-	// session view reads as "no voice mode here".
+	// The support agent is open to every account, so like the CV parse it runs on its own
+	// cheap model. Unset falls back to LLM_MODEL.
+	supportLLM, supportFlush, err := llm.NewClient(cfg.Settings(cmp.Or(cfg.SupportModel, cfg.Model)), "support")
+	if err != nil {
+		return fmt.Errorf("llm (support): %w", err)
+	}
+	defer supportFlush()
+
+	// Dictation uses the same gateway and key (/audio/transcriptions). Nil when the gateway is
+	// unset, which the composer reads as "no microphone here".
+	speechClient := speech.New(cfg.BaseURL, cfg.APIKey, cfg.STTModel)
+	interviewAudio := speech.NewElevenLabs(cfg.ElevenLabsAPIKey, cfg.ElevenLabsVoiceID)
+	if cfg.ElevenLabsViaBifrost {
+		interviewAudio = speech.NewElevenLabsGateway(cfg.BaseURL, cfg.APIKey, cfg.ElevenLabsVoiceID)
+	}
+
+	// Voice mode's Realtime credential rides the same gateway and key (litellm fronts
+	// /v1/realtime/client_secrets). Nil when the gateway or REALTIME_MODEL is unset, which the
+	// interview session view reads as "no voice mode here".
 	realtimeClient := realtime.New(cfg.BaseURL, cfg.APIKey, cfg.RealtimeModel)
 
-	// The gateway's administrative API, which mints the per-user credential each
-	// account's model calls are spent under. Nil when unconfigured, and that is an
-	// ordinary deployment rather than a degraded one: every call then goes out on
-	// LLM_API_KEY exactly as it did before this existed. It is deliberately a separate
-	// endpoint and credential from inference — administration is served under /api, and
-	// the administrator that mints keys has no business on a chat request.
+	// The gateway's administrative API, which mints the per-user credential each account's model
+	// calls are spent under. Nil when unconfigured, an ordinary deployment: every call then goes
+	// out on LLM_API_KEY. A separate endpoint and credential from inference on purpose.
 	llmKeys := llmkey.New(llmkey.Config{
 		BaseURL:       cfg.LLMAdminURL,
 		AdminUsername: cfg.LLMAdminUsername,
@@ -282,11 +293,11 @@ func main() {
 		appleCreds := cfg.OAuth["apple"]
 		appleNative, err = appleauth.New(appleauth.Config{TeamID: appleCreds.TeamID, KeyID: appleCreds.KeyID, PrivateKeyPEM: appleCreds.PrivateKey, ClientIDs: []string{cfg.AppleNativeClientID}})
 		if err != nil {
-			log.Fatalf("native Apple: %v", err)
+			return fmt.Errorf("native Apple: %w", err)
 		}
 		appleGrantKeys, err = appleauth.NewKeyRing(cfg.AppleGrantActiveKeyID, cfg.AppleGrantKeys)
 		if err != nil {
-			log.Fatalf("native Apple grant encryption: %v", err)
+			return fmt.Errorf("native Apple grant encryption: %w", err)
 		}
 	}
 
@@ -297,7 +308,7 @@ func main() {
 	if cfg.OJCPSigningKeyFile != "" {
 		ojcpSigner, err = loadOJCPSigner(cfg.OJCPSigningKeyFile, cfg.FrontendOrigin)
 		if err != nil {
-			log.Fatalf("ojcp signing key: %v", err)
+			return fmt.Errorf("ojcp signing key: %w", err)
 		}
 	}
 
@@ -305,75 +316,126 @@ func main() {
 	// token-encryption key are configured. Both nil disables the feature.
 	gmailConnector, gmailCipher := buildGmail(cfg)
 
-	// PII detector for de-identifying CV text before it reaches the LLM. Nil when
-	// PII_FILTER_URL is unset, which fails the CV→LLM paths closed (no analysis) rather
-	// than leaking PII (see internal/candidate/pii, internal/candidate/matchanalysis, internal/candidate/resumeextract).
-	var piiDetector pii.Detector
-	if cfg.PIIFilterURL != "" {
-		piiDetector = pii.NewHTTPDetector(cfg.PIIFilterURL, nil)
-	}
-
 	// Credits metering config, loaded alongside the other optional dependencies rather
 	// than inline in the handler registration.
 	planConfig := plan.ConfigFromEnv()
 
-	// The homepage's live "recently added jobs" feed: an in-process poller drains
-	// recent_feed_outbox (populated by cmd/ingest) and publishes grouped entries to
-	// a Broadcaster the SSE handler subscribes to. Always on — unlike Search/Blob/LLM
-	// above, it needs no external credential, just the pool every other route already
-	// has. See openspec/changes/add-homepage-recent-jobs-feed.
+	// The homepage's live recently-added feed: an in-process poller drains recent_feed_outbox
+	// (filled by cmd/ingest) into a Broadcaster the SSE handler subscribes to. Always on; it needs
+	// no external credential.
 	recentFeedBroadcaster := recentfeed.NewBroadcaster(recentFeedRingBufferSize)
 	recentFeedPoller := recentfeed.NewPoller(db.New(pool), recentFeedBroadcaster, recentFeedBatchSize)
 	go recentFeedPoller.Run(ctx, recentFeedPollInterval)
 
+	// The public /embeddings page: samples semantic_outbox's claimable depth and combines it with
+	// the coverage snapshot cmd/rollup-stats publishes.
+	embedProgress := embedprogress.NewSampler(db.New(pool), cache.NewRedisCache(redisClient), time.Now)
+	go embedProgress.Run(ctx, embedprogress.SampleInterval)
+
+	var feedSnapshot *feed.IndexSnapshot
+	if cfg.MeFeedEnabled {
+		feedSnapshot = feed.NewIndexSnapshot(db.New(pool))
+		go feedSnapshot.Run(ctx)
+	}
+
+	// Postings served to agents, logged for cmd/rollup-views (internal/application/agentview).
+	// Closed explicitly after app.Shutdown below, not deferred: a Write after Close panics,
+	// and only once the server has stopped serving can none arrive.
+	var agentViews agentview.Sink
+	var agentViewWriter *agentview.Writer
+	if agentViewWriter = agentview.NewWriter(cfg.AgentViewLogDir); agentViewWriter != nil {
+		agentViews = agentViewWriter
+	}
+
+	// Per-account daily API request counts for the account's API page. The flush loop has
+	// its own context so shutdown can stop it, wait for an in-flight flush to settle, and
+	// only then flush the rest (below).
+	apiUsage := apiusage.New(db.New(pool))
+	usageCtx, stopUsage := context.WithCancel(context.Background())
+	defer stopUsage()
+	usageDone := make(chan struct{})
+	go func() {
+		defer close(usageDone)
+		apiUsage.Run(usageCtx, apiUsageFlushInterval)
+	}()
+
+	// Served paid slots, buffered like the API usage counts above and flushed on the same terms.
+	sponsoredImpressions := sponsored.NewImpressions(db.New(pool))
+	impressionsCtx, stopImpressions := context.WithCancel(context.Background())
+	defer stopImpressions()
+	impressionsDone := make(chan struct{})
+	go func() {
+		defer close(impressionsDone)
+		sponsoredImpressions.Run(impressionsCtx, apiUsageFlushInterval)
+	}()
+
 	handler.Register(app, handler.Config{
-		Pool:                        pool,
-		Throttler:                   throttler,
-		Cache:                       cache.NewRedisCache(redisClient),
-		FrontendOrigin:              cfg.FrontendOrigin,
-		JWTSecret:                   cfg.JWTSecret,
-		JWTTTL:                      cfg.JWTTTL,
-		CookieSecure:                cfg.CookieSecure,
-		CookieDomains:               cfg.CookieDomains,
-		OAuthRegistry:               oauthRegistry,
-		AuthV2Enabled:               cfg.AuthV2Enabled,
-		MobileAuthCallbacks:         cfg.MobileAuthCallbacks,
-		RecentAuthTTL:               cfg.RecentAuthTTL,
-		AppleNative:                 appleNative,
-		AppleGrantKeys:              appleGrantKeys,
-		GmailConnector:              gmailConnector,
-		GmailCipher:                 gmailCipher,
-		OJCPSigner:                  ojcpSigner,
-		MailboxDomain:               cfg.MailboxDomain,
-		Search:                      searchClient,
-		Suggest:                     suggestSvc,
-		Blob:                        blobStore,
-		TypstBin:                    cfg.TypstBin,
-		CVEditAllowBulletTruncation: cfg.CVEditAllowBulletTruncation,
-		TracerLinkSalt:              cfg.TracerLinkSalt,
-		LLM:                         llmClient,
-		AssistantLLM:                assistantLLM,
-		SearchIntentLLM:             intentLLM,
-		TypesafeAPIKey:              cfg.TypesafeAPIKey,
-		AssistantMaxSteps:           cfg.AssistantMaxSteps,
-		AssistantMaxPrompt:          cfg.AssistantMaxPrompt,
-		LLMKeys:                     llmKeys,
-		Speech:                      speechClient,
-		Realtime:                    realtimeClient,
-		PIIDetector:                 piiDetector,
+		SponsoredClickKey:               sponsoredClickKey(cfg),
+		SponsoredImpressions:            sponsoredImpressions,
+		Pool:                            pool,
+		AgentViews:                      agentViews,
+		APIUsage:                        apiUsage,
+		Cache:                           cache.NewRedisCache(redisClient),
+		FrontendOrigin:                  cfg.FrontendOrigin,
+		AuthIntrospectionSecret:         cfg.AuthIntrospectionSecret,
+		JWTSecret:                       cfg.JWTSecret,
+		JWTTTL:                          cfg.JWTTTL,
+		CookieSecure:                    cfg.CookieSecure,
+		CookieDomains:                   cfg.CookieDomains,
+		OAuthRegistry:                   oauthRegistry,
+		AuthV2Enabled:                   cfg.AuthV2Enabled,
+		MeFeedEnabled:                   cfg.MeFeedEnabled,
+		FeatureEmployerInbox:            cfg.FeatureEmployerInbox,
+		FeatureSponsoredClicks:          cfg.FeatureSponsoredClicks,
+		FeaturePaidPostingRemoval:       cfg.FeaturePaidPostingRemoval,
+		FeatureGmailSecurityCode:        cfg.FeatureGmailSecurityCode,
+		FeatureStandingConsentAutoApply: cfg.FeatureStandingConsentAutoApply,
+		FeatureTalentRecruiterAccess:    cfg.FeatureTalentRecruiterAccess,
+		FeedIndexSnapshot:               feedSnapshot,
+		MobileAuthCallbacks:             cfg.MobileAuthCallbacks,
+		RecentAuthTTL:                   cfg.RecentAuthTTL,
+		AppleNative:                     appleNative,
+		AppleGrantKeys:                  appleGrantKeys,
+		GmailConnector:                  gmailConnector,
+		GmailCipher:                     gmailCipher,
+		InterviewSchedulingEnabled:      cfg.InterviewSchedulingEnabled,
+		InterviewSchedulingPilotUserID:  cfg.InterviewSchedulingPilotUserID,
+		OJCPSigner:                      ojcpSigner,
+		MailboxDomain:                   cfg.MailboxDomain,
+		Search:                          searchClient,
+		Suggest:                         suggestSvc,
+		Blob:                            blobStore,
+		Export:                          exportBucket,
+		TypstBin:                        cfg.TypstBin,
+		DirectApplyDailyLimit:           directApplyLimit,
+		CVEditAllowBulletTruncation:     cfg.CVEditAllowBulletTruncation,
+		TracerLinkSalt:                  cfg.TracerLinkSalt,
+		LLM:                             llmClient,
+		AssistantLLM:                    assistantLLM,
+		SearchIntentLLM:                 intentLLM,
+		ResumeExtractLLM:                resumeExtractLLM,
+		SupportLLM:                      supportLLM,
+		SupportReplyTo:                  cfg.OnboardingReplyTo,
+		TypesafeAPIKey:                  cfg.TypesafeAPIKey,
+		AssistantMaxSteps:               cfg.AssistantMaxSteps,
+		AssistantMaxPrompt:              cfg.AssistantMaxPrompt,
+		LLMKeys:                         llmKeys,
+		Speech:                          speechClient,
+		Realtime:                        realtimeClient,
+		InterviewAudio:                  interviewAudio,
 
 		TelegramBotToken:      cfg.TelegramBotToken,
 		TelegramBotUsername:   cfg.TelegramBotUsername,
 		TelegramWebhookSecret: cfg.TelegramWebhookSecret,
 
-		DiscordLinker:   buildDiscordLinker(cfg, pool),
-		DiscordClientID: cfg.DiscordClientID,
 		// Billing reads its own environment: the credentials are the provider's, nothing
 		// else in the fleet needs them, and an absent one means the subsystem is simply off.
 		Billing:     billing.ConfigFromEnv(),
 		ServedHosts: cfg.ServedHosts,
 
 		Plan: planConfig,
+		// Reads its own environment, like Billing: unset means the feature is off.
+		RecruiterContacts: contactfinder.FromEnv(),
 
 		AWSRegion:       cfg.AWSRegion,
 		NotifyEmailFrom: cfg.NotifyEmailFrom,
@@ -385,151 +447,89 @@ func main() {
 		InngestEventKey:             cfg.InngestEventKey,
 
 		RecentJobsFeed: recentFeedBroadcaster,
+		EmbedProgress:  embedProgress,
 	})
 
-	// Site-status daily history sampler: no MeiliKey-style gate, since it has no
-	// external dependency to gate on (only the database, which is already
-	// required for the server to run at all).
+	// Site-status daily history sampler: needs only the database, so no gate.
 	handler.StartSiteStatusSampler(ctx, pool, db.New(pool), siteStatusSampleInterval)
 
 	// Run the server in a goroutine so main can wait for a shutdown signal.
 	// Fiber's Listen returns nil on graceful shutdown, so any error is fatal.
-	go func() {
-		if err := app.Listen(":" + cfg.Port); err != nil {
-			log.Fatalf("listen: %v", err)
-		}
-	}()
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- app.Listen(":" + cfg.Port) }()
 	log.Printf("hire listening on :%s", cfg.Port)
 
-	// Registered here rather than beside the pool's creation because the collector reads
-	// the pool at SCRAPE time: registering it means the /metrics listener below can answer
-	// with the pool's occupancy as of the request, with no sampling goroutine in between.
+	// Registered here because the collector reads the pool at scrape time, so /metrics reports the
+	// pool's occupancy as of the request with no sampling goroutine.
 	prometheus.MustRegister(observability.NewPoolCollector(pool))
 
 	observability.StartMetricsServer(cfg.MetricsPort)
 
 	// Graceful shutdown on SIGINT/SIGTERM: block until the signal-bound context is
 	// cancelled (the signal arrived) or startup cancelled it.
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case err := <-serveErr:
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+	}
 	log.Println("shutting down...")
 
-	if err := app.ShutdownWithTimeout(10 * time.Second); err != nil {
-		log.Printf("shutdown: %v", err)
+	shutdownErr := app.ShutdownWithTimeout(10 * time.Second)
+	// The usage counts are flushed whether or not shutdown finished in time: what is
+	// buffered is already counted. Run is stopped first so its flush cannot land after this one.
+	stopUsage()
+	<-usageDone
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFlush()
+	if err := apiUsage.Flush(flushCtx); err != nil {
+		log.Printf("apiusage: final flush: %v", err)
 	}
+	stopImpressions()
+	<-impressionsDone
+	if err := sponsoredImpressions.Flush(flushCtx); err != nil {
+		log.Printf("sponsored: final impressions flush: %v", err)
+	}
+	if shutdownErr != nil {
+		return fmt.Errorf("shutdown: %w", shutdownErr)
+	}
+	// Flushes the buffered agent-view events; no handler can write after the shutdown above.
+	agentViewWriter.Close()
+	return nil
 }
 
-// buildDiscordLinker adapts discordlink.NewFromSettings to what the handler config takes.
-//
-// It returns the INTERFACE, not *discordlink.Service, and that is load-bearing: a nil
-// *Service placed in an interface field is not a nil interface, so the handler's
-// "unconfigured means unmounted" check would read false and the routes would mount onto a
-// service that panics on first use. That is the whole reason this wrapper exists rather than
-// the caller assigning the constructor's result straight into the field.
-func buildDiscordLinker(cfg config.Settings, pool *pgxpool.Pool) handler.DiscordLinker {
-	svc, ok := discordlink.NewFromSettings(cfg, db.New(pool))
-	if !ok {
-		return nil
-	}
-	return svc
-}
-
-// buildGmail wires the Connect-Gmail inbox from config: it needs the Google OAuth
-// client (reused from sign-in) and the 32-byte token-encryption key. Any piece
-// missing returns (nil, nil) — the feature stays off and the server runs unchanged.
-func buildGmail(cfg config.Settings) (*gmailsync.Connector, *tokencrypt.Cipher) {
-	g := cfg.OAuth["google"]
-	if g.ClientID == "" || g.ClientSecret == "" || len(cfg.GmailTokenKey) != 32 {
-		return nil, nil
-	}
-	cipher, err := tokencrypt.New(cfg.GmailTokenKey)
-	if err != nil {
-		// A configured-but-broken key must not silently disable the feature.
-		log.Printf("gmail: token cipher init failed, Connect-Gmail disabled: %v", err)
-		return nil, nil
-	}
-	return gmailsync.NewConnector(g.ClientID, g.ClientSecret, cfg.FrontendOrigin), cipher
-}
-
-// recentFeedRingBufferSize bounds how many entries a new SSE connection to the
-// homepage's live feed replays as backlog. Small on purpose — it exists so a
-// connection never starts on a visibly empty feed, not to be a scrollable history.
+// recentFeedRingBufferSize bounds the backlog a new SSE connection to the homepage feed
+// replays, so it never starts on a visibly empty feed.
 const recentFeedRingBufferSize = 15
 
-// recentFeedPollInterval is how often the poller drains recent_feed_outbox. A
-// few seconds of latency is an accepted trade for reusing the outbox+poll
-// pattern instead of Postgres LISTEN/NOTIFY or Redis pub/sub — see
-// openspec/changes/add-homepage-recent-jobs-feed/design.md.
+// recentFeedPollInterval is how often the poller drains recent_feed_outbox. A few seconds of
+// latency is accepted over Postgres LISTEN/NOTIFY or Redis pub/sub.
 const recentFeedPollInterval = 10 * time.Second
 
-// recentFeedBatchSize caps one poll tick's claim, so a large burst (e.g. an
-// INGEST_REFETCH_ALL=1 repair run) degrades to "the feed is a tick behind"
-// rather than one tick doing unbounded work.
+// recentFeedBatchSize caps one poll tick's claim, so a burst (e.g. INGEST_REFETCH_ALL=1) leaves
+// the feed a tick behind instead of doing unbounded work.
 const recentFeedBatchSize = 500
 
-// apiStatementTimeout is how long Postgres lets one query on the API server's pool run
-// before cancelling it. The backstop under every handler, for the endpoint whose cost
-// nobody anticipated; the per-endpoint bounds (the pagination window, the limit ceilings)
-// are what should be doing the work, and this is what catches the next one they miss.
-//
-// 30s is chosen from both sides. It is far past what any request path measures — the
-// slowest ordinary queries on this catalogue are the unfiltered company list and the
-// job-facet rollups, seconds at worst on a cold cache — and far short of the minutes a
-// single deep-offset walk held a connection on 2026-09-14, which is the shape it exists to
-// cut. A request cut here answers an error, which is the honest outcome: the alternative is
-// the connection staying held while every other caller queues behind it.
-//
-// The LLM-backed routes are not affected. They spend their time in the model, not in a
-// query; what bounds them is their own per-call timeout beside this one.
-const apiStatementTimeout = 30 * time.Second
-
-// siteStatusSampleInterval is how often the /status page's daily history
-// sampler (handler.StartSiteStatusSampler) records the site's current
-// status. Independent of siteErrorWindow's 10-minute rolling window
-// (internal/api/handler): sampling more often than the window changes lets
-// a brief spike inside one window get caught by more than one sample.
+// siteStatusSampleInterval is how often the /status page's daily history sampler
+// (handler.StartSiteStatusSampler) records the site's current status.
 const siteStatusSampleInterval = 5 * time.Minute
 
-// suggestRefreshInterval is how often the completion service reloads the phrases it
-// recognises. The dictionary behind it is rebuilt once a day by
-// cmd/build-suggestions, so this only has to be shorter than that — and a phrase the
-// process has not learned yet is not an error: it simply falls into the fragment,
-// where the index completes it. That is the whole reason a ticker is enough and a
-// build notification is not worth its plumbing.
+// suggestRefreshInterval is how often the completion service reloads the phrases it recognises.
+// cmd/build-suggestions rebuilds the dictionary daily, so this only has to be shorter; a phrase
+// not yet learned falls into the fragment, where the index completes it.
 const suggestRefreshInterval = time.Hour
 
-// startSuggestRefresh keeps the recognition set current in the background.
-//
-// The first load runs inline-ish (in the goroutine, immediately) rather than blocking
-// boot: an unreachable or not-yet-built dictionary must not stop the server from
-// serving everything else. Until it lands, nothing is recognised and every query is
-// one fragment — which is the plain completion behaviour, not a failure.
-func startSuggestRefresh(ctx context.Context, svc *suggest.Service) {
-	go func() {
-		t := time.NewTicker(suggestRefreshInterval)
-		defer t.Stop()
-		for {
-			if err := svc.Refresh(ctx); err != nil {
-				log.Printf("suggest: refresh: %v", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-			}
-		}
-	}()
-}
+// apiUsageFlushInterval is how often buffered API request counts are written, and so how
+// many a crash can lose.
+const apiUsageFlushInterval = time.Minute
 
-// loadOJCPSigner reads the manifest signing key. The signature's iss is the host the
-// manifest is served from, which an agent compares against the domain it fetched it from.
-func loadOJCPSigner(path, frontendOrigin string) (*ojcp.Signer, error) {
-	origin, err := url.Parse(frontendOrigin)
-	if err != nil || origin.Host == "" {
-		return nil, fmt.Errorf("FRONTEND_ORIGIN %q names no host for the signature's iss", frontendOrigin)
+// sponsoredClickKey returns the sponsored-click signing key only when the
+// HireMeToday sponsored-clicks gate is on; otherwise paid placements stay off
+// even if the key is present in the environment.
+func sponsoredClickKey(cfg config.Settings) []byte {
+	if !cfg.FeatureSponsoredClicks {
+		return nil
 	}
-	key, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return ojcp.NewSigner(key, origin.Host)
+	return sponsored.ClickKeyFromEnv()
 }

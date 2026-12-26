@@ -3,8 +3,8 @@ package experience
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 func structuredFixture() resumeextract.Structured {

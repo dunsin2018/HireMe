@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 const secret = "test-signing-secret"

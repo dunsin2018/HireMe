@@ -2,14 +2,15 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/appevent"
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/application/appevent"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // trackingRepo is an in-memory jobtracking.Repository: one known slug, and a
@@ -26,9 +27,10 @@ type trackingRepo struct {
 	gotStage      *string
 	gotNotes      *string
 	listedFor     jobtracking.Filter
+	listedOffset  int32
 }
 
-func (r *trackingRepo) JobIDBySlug(_ context.Context, slug string) (int64, error) {
+func (r *trackingRepo) JobIDBySlug(_ context.Context, _ int64, slug string) (int64, error) {
 	if slug != r.slug {
 		return 0, jobtracking.ErrJobNotFound
 	}
@@ -104,8 +106,9 @@ func (r *trackingRepo) UntrackApplication(context.Context, int64, int64) (jobtra
 	return jobtracking.Interaction{}, nil
 }
 
-func (r *trackingRepo) ListInteractions(_ context.Context, _ int64, filter jobtracking.Filter, _, _ int32) ([]jobtracking.TrackedJob, error) {
+func (r *trackingRepo) ListInteractions(_ context.Context, _ int64, filter jobtracking.Filter, _ jobtracking.CardDetail, _, offset int32) ([]jobtracking.TrackedJob, error) {
 	r.listedFor = filter
+	r.listedOffset = offset
 	return nil, nil
 }
 
@@ -124,8 +127,15 @@ func (r *trackingRepo) ReplyRateCounts(context.Context, int64) (userjob.ReplyRat
 func (r *trackingRepo) ViewedSlugs(context.Context, int64) ([]string, error)    { return nil, nil }
 func (r *trackingRepo) SavedSlugs(context.Context, int64) ([]string, error)     { return nil, nil }
 func (r *trackingRepo) DismissedSlugs(context.Context, int64) ([]string, error) { return nil, nil }
+func (r *trackingRepo) AppliedCompanySlugs(context.Context, int64, int32) ([]string, error) {
+	return nil, nil
+}
 
 func (r *trackingRepo) ExcludedJobIDs(context.Context, int64, int32) ([]int64, error) {
+	return nil, nil
+}
+
+func (r *trackingRepo) FeedExcludedJobIDs(context.Context, int64, time.Time, int32) ([]int64, error) {
 	return nil, nil
 }
 
@@ -230,5 +240,32 @@ func TestMyJobsToolPassesTheFilter(t *testing.T) {
 	}
 	if repo.listedFor != jobtracking.FilterApplied {
 		t.Errorf("listed filter = %q, want applied", repo.listedFor)
+	}
+}
+
+// A board longer than one page must be reachable: my_jobs had a limit and no offset.
+func TestMyJobsToolPagesWithOffset(t *testing.T) {
+	repo := &trackingRepo{slug: "go-dev-acme", jobID: 11}
+	tool := toolByName(t, trackingAPI(repo).assistantTrackingTools(), "my_jobs")
+	if _, err := tool.Run(context.Background(), 3, json.RawMessage(`{"offset":20}`)); err != nil {
+		t.Fatalf("my_jobs: %v", err)
+	}
+	if repo.listedOffset != 20 {
+		t.Errorf("listed offset = %d, want 20", repo.listedOffset)
+	}
+}
+
+// An offset past int32 must clamp, not wrap to zero (the first page again) or go negative
+// (a failed SQL OFFSET).
+func TestMyJobsToolClampsAHugeOffset(t *testing.T) {
+	for _, offset := range []string{"2147483648", "4294967296"} {
+		repo := &trackingRepo{slug: "go-dev-acme", jobID: 11}
+		tool := toolByName(t, trackingAPI(repo).assistantTrackingTools(), "my_jobs")
+		if _, err := tool.Run(context.Background(), 3, json.RawMessage(`{"offset":`+offset+`}`)); err != nil {
+			t.Fatalf("my_jobs offset %s: %v", offset, err)
+		}
+		if repo.listedOffset != math.MaxInt32 {
+			t.Errorf("offset %s listed as %d, want %d", offset, repo.listedOffset, math.MaxInt32)
+		}
 	}
 }

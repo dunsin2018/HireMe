@@ -13,7 +13,7 @@ func TestLoadCityDict(t *testing.T) {
 	overrides := map[string]cityEntry{
 		"zurich": {Name: "Zurich", Country: "ch"}, // override wins even though absent from the TSV
 	}
-	dict := loadCityDict(tsv, overrides)
+	dict, _ := loadCityDict(tsv, overrides)
 
 	// A marked alias keeps its most-populous name and country — isRecognizedUSCACity
 	// still wants them — but Contested is what stops the country being stated.
@@ -60,6 +60,27 @@ func TestEmbeddedCityDict(t *testing.T) {
 		}
 		if got.Name != want.Name || got.Country != want.Country {
 			t.Errorf("cityDict[%q] = %+v, want %+v", alias, got, want)
+		}
+	}
+}
+
+func TestCanonicalCity(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"münchen", "Munich", true},
+		{"Muenchen", "Munich", true},
+		{" Munich ", "Munich", true},
+		{"köln", "Cologne", true},
+		{"Nowheretown", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := CanonicalCity(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("CanonicalCity(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 }

@@ -14,8 +14,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func TestNotificationCenter_SingleJobDigestRecordsOneRowWithSlug(t *testing.T) {
@@ -30,7 +30,7 @@ func TestNotificationCenter_SingleJobDigestRecordsOneRowWithSlug(t *testing.T) {
 	insertNotifyPendingMatch(t, pool, subID, jobID)
 	insertNotifyPushToken(t, pool, userID, "ExponentPushToken[notif-center-1]")
 
-	router := Router{ChannelPush: NewPushNotifier(queries, &fakePushIntegrationTransport{})}
+	router := Router[Message]{ChannelPush: NewPushNotifier(queries, &fakePushIntegrationTransport{})}
 	runner := New(queries, &fakeSearcher{}, router, DefaultConfig())
 
 	stats, err := runner.Run(ctx)
@@ -73,7 +73,7 @@ func TestNotificationCenter_MultiJobDigestRecordsRowWithoutSlug(t *testing.T) {
 	insertNotifyPendingMatch(t, pool, subID, job2)
 	insertNotifyPushToken(t, pool, userID, "ExponentPushToken[notif-center-2]")
 
-	router := Router{ChannelPush: NewPushNotifier(queries, &fakePushIntegrationTransport{})}
+	router := Router[Message]{ChannelPush: NewPushNotifier(queries, &fakePushIntegrationTransport{})}
 	runner := New(queries, &fakeSearcher{}, router, DefaultConfig())
 
 	if _, err := runner.Run(ctx); err != nil {
@@ -97,7 +97,7 @@ func TestNotificationCenter_MultiJobDigestRecordsRowWithoutSlug(t *testing.T) {
 // (saved_search_id, channel), so before the dedup key every enabled channel left
 // its own indistinguishable `My profile — 1 new job` row in the history that
 // migration 0090 designed to hold one row per event "independent of which
-// channel(s) carried it" (hireme#3020).
+// channel(s) carried it" (HireMe#3020).
 func TestNotificationCenter_ThreeChannelsRecordOneRow(t *testing.T) {
 	pool := testdb.Pool(t)
 	queries := db.New(pool)
@@ -116,7 +116,7 @@ func TestNotificationCenter_ThreeChannelsRecordOneRow(t *testing.T) {
 	insertNotifyTelegramLink(t, pool, userID, 424242)
 
 	channels := &fakeNotifier{}
-	router := Router{
+	router := Router[Message]{
 		ChannelPush:     NewPushNotifier(queries, &fakePushIntegrationTransport{}),
 		ChannelEmail:    channels,
 		ChannelTelegram: channels,

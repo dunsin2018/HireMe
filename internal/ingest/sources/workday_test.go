@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestWorkdayEmploymentType(t *testing.T) {
@@ -23,30 +24,6 @@ func TestWorkdayEmploymentType(t *testing.T) {
 		if got := workdayEmploymentType(in); got != want {
 			t.Errorf("workdayEmploymentType(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-// Workday earns fullBoardListing because listPostings proves completeness for every path: an
-// uncapped board pages to its own reported total (pageAll), and a capped board either resolves
-// via facet splitting or fails loudly (splitByFacet, hardened by
-// TestWorkdaySplitFailsAtMaxDepth / TestWorkdayFailsWhenCappedWithNoUsableDimension) — it never
-// returns a partial listing as a success.
-func TestWorkdayMarkers(t *testing.T) {
-	s := NewWorkday(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("workday should implement the fullBoardListing marker")
-	}
-}
-
-func TestWorkdayRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["workday"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include workday")
-	}
-}
-
-func TestWorkdayProvider(t *testing.T) {
-	if got := NewWorkday(nil).Provider(); got != "workday" {
-		t.Errorf("Provider() = %q, want %q", got, "workday")
 	}
 }
 
@@ -108,6 +85,9 @@ func TestWorkdayFetchListsAndFetchesDetail(t *testing.T) {
 	if j.Remote {
 		t.Error("Remote = true, want false for an on-site role")
 	}
+	if j.WorkMode != "onsite" {
+		t.Errorf("WorkMode = %q, want onsite from remoteType", j.WorkMode)
+	}
 	if j.PostedAt == nil || j.PostedAt.UTC().Year() != 2024 {
 		t.Errorf("PostedAt = %v, want parsed startDate (2024)", j.PostedAt)
 	}
@@ -119,8 +99,8 @@ func TestWorkdayFetchListsAndFetchesDetail(t *testing.T) {
 	}
 
 	d := byID["/job/Remote/Data_JR-2"]
-	if !d.Remote {
-		t.Error("Remote = false, want true from remoteType")
+	if !d.Remote || d.WorkMode != "remote" {
+		t.Errorf("Remote/WorkMode = %v/%q, want true/remote from remoteType", d.Remote, d.WorkMode)
 	}
 	// This posting's detail carries no jobRequisitionLocation at all.
 	if d.Countries != nil {
@@ -217,27 +197,6 @@ func TestWorkdayFetchNewWithoutSeenSetHydratesEverything(t *testing.T) {
 	}
 }
 
-func TestWorkdayFetchSkipsFailedDetail(t *testing.T) {
-	// JR-2 has no detail route -> its detail fetch errors and the posting is skipped,
-	// but JR-1 still comes through.
-	fake := (&routedHTTP{}).
-		route("/Careers/jobs", `{"total": 2, "jobPostings": [
-			{"title": "Engineer", "externalPath": "/job/X/JR-1", "locationsText": "Berlin"},
-			{"title": "Broken", "externalPath": "/job/Y/JR-2", "locationsText": "NYC"}
-		]}`).
-		route("/job/X/JR-1", `{"jobPostingInfo": {"title": "Engineer", "jobDescription": "<p>ok</p>", "location": "Berlin"}}`)
-
-	jobs, err := NewWorkday(fake).Fetch(context.Background(), CompanyEntry{
-		Company: "Acme", Provider: "workday", Board: "acme.wd1.myworkdayjobs.com/Careers",
-	})
-	if err != nil {
-		t.Fatalf("Fetch should not abort the board on one failed detail: %v", err)
-	}
-	if len(jobs) != 1 || jobs[0].ExternalID != "/job/X/JR-1" {
-		t.Fatalf("want only JR-1 to survive, got %d jobs", len(jobs))
-	}
-}
-
 // pagedWorkday returns a canned list page per call (in order), delegating detail
 // GetJSONs to the embedded routedHTTP. It mimics pg.wd5.myworkdayjobs.com, which
 // reports the real `total` only on the first page and `total:0` thereafter.
@@ -247,29 +206,8 @@ type pagedWorkday struct {
 	call  int
 }
 
-func (p *pagedWorkday) PostJSON(_ context.Context, _ string, _, v any) error {
-	body := `{"total":0,"jobPostings":[]}`
-	if p.call < len(p.pages) {
-		body = p.pages[p.call]
-	}
-	p.call++
-	return json.Unmarshal([]byte(body), v)
-}
-
 func workdayDetailBody(title string) string {
 	return `{"jobPostingInfo":{"title":"` + title + `","jobDescription":"<p>x</p>","location":"Berlin, Germany","startDate":"2024-06-11"}}`
-}
-
-// facetedWorkday serves a listing page keyed by the request's appliedFacets (JSON-marshaled,
-// which — because Go's encoding/json sorts map keys — gives a stable key regardless of build
-// order). This is what lets a test control exactly what a facet-scoped re-query returns, which
-// a routedHTTP (URL-only routing) cannot do: every facet-scoped query hits the same listing URL.
-type facetedWorkday struct {
-	*routedHTTP
-	mu     sync.Mutex
-	pages  map[string]string
-	served map[string]bool
-	calls  int
 }
 
 func (f *facetedWorkday) route(appliedFacets, body string) *facetedWorkday {
@@ -308,226 +246,6 @@ func (f *facetedWorkday) PostJSON(_ context.Context, _ string, body, v any) erro
 		return json.Unmarshal([]byte(`{"total":0,"jobPostings":[]}`), v)
 	}
 	return json.Unmarshal([]byte(page), v)
-}
-
-// A board whose first page reports the capped total (2000) must not stop there: it should
-// re-query per value of the response's own facet, and return the union.
-func TestWorkdaySplitsByFacetWhenCapped(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"jobFamilyGroup","values":[
-				{"id":"fam-eng","count":1200},
-				{"id":"fam-sales","count":800}
-			]}
-		]}`).
-		route(`{"jobFamilyGroup":["fam-eng"]}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer","externalPath":"/job/X/ENG-1","locationsText":"Berlin"}
-		]}`).
-		route(`{"jobFamilyGroup":["fam-sales"]}`, `{"total":1,"jobPostings":[
-			{"title":"Sales Rep","externalPath":"/job/X/SALES-1","locationsText":"NYC"}
-		]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err != nil {
-		t.Fatalf("listPostings: %v", err)
-	}
-	if len(postings) != 2 {
-		t.Fatalf("len(postings) = %d, want 2 (one per facet value, capped total must not stop the walk)", len(postings))
-	}
-	got := map[string]bool{}
-	for _, p := range postings {
-		got[p.ExternalPath] = true
-	}
-	if !got["/job/X/ENG-1"] || !got["/job/X/SALES-1"] {
-		t.Errorf("postings = %+v, want both facet slices represented", postings)
-	}
-}
-
-// When more than one facet dimension is available, the split must pick the one whose largest
-// single value is smallest — the dimension that leaves the smallest oversized remainder — not
-// the dimension with the single biggest value anywhere. The latter was tried first and, live
-// against a real capped board, kept picking a dimension whose top bucket was still ~2000-sized,
-// making no real progress. Only dimB's values have routes registered: if the wrong dimension
-// (dimA) were picked, the request would hit an unregistered appliedFacets key and error.
-func TestWorkdaySplitPicksDimensionWithSmallestMaxValue(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"dimA","values":[{"id":"a1","count":1900},{"id":"a2","count":100}]},
-			{"facetParameter":"dimB","values":[{"id":"b1","count":700},{"id":"b2","count":700},{"id":"b3","count":600}]}
-		]}`).
-		route(`{"dimB":["b1"]}`, `{"total":1,"jobPostings":[{"title":"B1","externalPath":"/job/X/B1-1","locationsText":"Berlin"}]}`).
-		route(`{"dimB":["b2"]}`, `{"total":1,"jobPostings":[{"title":"B2","externalPath":"/job/X/B2-1","locationsText":"Berlin"}]}`).
-		route(`{"dimB":["b3"]}`, `{"total":1,"jobPostings":[{"title":"B3","externalPath":"/job/X/B3-1","locationsText":"Berlin"}]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err != nil {
-		t.Fatalf("listPostings: %v (want dimB picked — dimA's max value of 1900 is worse than dimB's 700)", err)
-	}
-	if len(postings) != 3 {
-		t.Fatalf("len(postings) = %d, want 3 (one per dimB value)", len(postings))
-	}
-}
-
-// A facet slice that is itself still capped must recurse into a second, different facet
-// dimension — Workday's own facet does not rescope against itself once applied (verified live),
-// so the second level has to be a dimension not yet used in this branch.
-func TestWorkdaySplitsRecursesIntoSecondDimensionWhenSliceStillCapped(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"jobFamilyGroup","values":[{"id":"fam-eng","count":2000}]}
-		]}`).
-		route(`{"jobFamilyGroup":["fam-eng"]}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"jobFamilyGroup","values":[{"id":"fam-eng","count":2000}]},
-			{"facetParameter":"workerSubType","values":[
-				{"id":"full-time","count":1500},
-				{"id":"contract","count":500}
-			]}
-		]}`).
-		route(`{"jobFamilyGroup":["fam-eng"],"workerSubType":["full-time"]}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer FT","externalPath":"/job/X/FT-1","locationsText":"Berlin"}
-		]}`).
-		route(`{"jobFamilyGroup":["fam-eng"],"workerSubType":["contract"]}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer Contract","externalPath":"/job/X/CT-1","locationsText":"Berlin"}
-		]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err != nil {
-		t.Fatalf("listPostings: %v", err)
-	}
-	got := map[string]bool{}
-	for _, p := range postings {
-		got[p.ExternalPath] = true
-	}
-	if !got["/job/X/FT-1"] || !got["/job/X/CT-1"] {
-		t.Errorf("postings = %+v, want both second-level facet slices represented", postings)
-	}
-}
-
-// Recursion must not go deeper than maxFacetDepth combined dimensions: a slice still capped
-// at that depth is paged as-is (best effort) rather than recursed further.
-// A board still capped after exhausting maxFacetDepth cannot be proven complete, so the crawl
-// must fail loudly rather than return the depth limit's leaf slice as if it were the whole
-// board (see the fullBoardListing marker's bar, internal/ingest/sources/source.go: an adapter
-// that returns a partial listing as an unqualified success is exactly the solidjobs shape that
-// forced hireme#2337's revert).
-func TestWorkdaySplitFailsAtMaxDepth(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"dimA","values":[{"id":"a1","count":2000}]}
-		]}`).
-		route(`{"dimA":["a1"]}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"dimB","values":[{"id":"b1","count":2000}]}
-		]}`).
-		route(`{"dimA":["a1"],"dimB":["b1"]}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"dimC","values":[{"id":"c1","count":2000}]}
-		]}`).
-		// Three dimensions applied (dimA, dimB, dimC) is the depth limit; this slice is still
-		// capped and carries a fourth, unused dimension, but recursion must not use it — it
-		// must fail instead of paging this response as-is.
-		route(`{"dimA":["a1"],"dimB":["b1"],"dimC":["c1"]}`, `{"total":2000,"jobPostings":[
-			{"title":"Leaf","externalPath":"/job/X/LEAF-1","locationsText":"Remote"}
-		],"facets":[
-			{"facetParameter":"dimD","values":[{"id":"d1","count":2000}]}
-		]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err == nil {
-		t.Fatalf("listPostings = %+v, nil error — want a hard failure, a depth-limited leaf slice must never be returned as a complete board", postings)
-	}
-	if _, ok := fake.pages[`{"dimA":["a1"],"dimB":["b1"],"dimC":["c1"],"dimD":["d1"]}`]; ok {
-		t.Error("a dimD route exists on the fake but must never be requested past max depth")
-	}
-}
-
-// Postings that surface in more than one recursed slice (a multi-counting facet dimension can
-// place the same posting under two different values) must be deduped by ExternalPath.
-func TestWorkdaySplitDedupsOverlappingPostings(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[],"facets":[
-			{"facetParameter":"workerSubType","values":[
-				{"id":"remote-eligible","count":1200},
-				{"id":"full-time","count":1900}
-			]}
-		]}`).
-		route(`{"workerSubType":["remote-eligible"]}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer","externalPath":"/job/X/SHARED-1","locationsText":"Remote"}
-		]}`).
-		route(`{"workerSubType":["full-time"]}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer","externalPath":"/job/X/SHARED-1","locationsText":"Remote"}
-		]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err != nil {
-		t.Fatalf("listPostings: %v", err)
-	}
-	if len(postings) != 1 {
-		t.Fatalf("len(postings) = %d, want 1 — the same posting from two slices must be deduped", len(postings))
-	}
-}
-
-// A board below the cap must page exactly as before: no appliedFacets-scoped requests at all.
-func TestWorkdayBelowCapDoesNotSplit(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":1,"jobPostings":[
-			{"title":"Engineer","externalPath":"/job/X/E-1","locationsText":"Berlin"}
-		]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err != nil {
-		t.Fatalf("listPostings: %v", err)
-	}
-	if len(postings) != 1 || postings[0].ExternalPath != "/job/X/E-1" {
-		t.Fatalf("postings = %+v, want the single below-cap posting", postings)
-	}
-	if fake.calls != 1 {
-		t.Errorf("calls = %d, want 1 (a single unfiltered page, no facet split triggered)", fake.calls)
-	}
-}
-
-// A capped page carrying no facets at all cannot be split further, and a board this size
-// cannot be proven complete by paging the capped response as-is — the crawl must fail loudly,
-// naming the provider and board, rather than return a silently truncated board as a success.
-func TestWorkdayFailsWhenCappedWithNoUsableDimension(t *testing.T) {
-	fake := (&facetedWorkday{routedHTTP: &routedHTTP{}}).
-		route(`{}`, `{"total":2000,"jobPostings":[
-			{"title":"Engineer","externalPath":"/job/X/E-1","locationsText":"Berlin"}
-		],"facets":[]}`)
-
-	b, err := parseWorkdayBoard("acme.wd1.myworkdayjobs.com/Careers")
-	if err != nil {
-		t.Fatalf("parseWorkdayBoard: %v", err)
-	}
-	postings, err := workday{http: fake}.listPostings(context.Background(), b)
-	if err == nil {
-		t.Fatalf("listPostings = %+v, nil error — want a hard failure, a capped page with no usable dimension must never be returned as a complete board", postings)
-	}
-	if !strings.Contains(err.Error(), "workday") || !strings.Contains(err.Error(), "acme") {
-		t.Errorf("error = %q, want it to name the provider and board", err.Error())
-	}
 }
 
 // rateLimitedWorkday fails the listing POST and/or a detail GET with a given status code a
@@ -592,10 +310,9 @@ func TestWorkdayRetriesRateLimitedListing(t *testing.T) {
 	}
 }
 
-// A non-rate-limit failure (e.g. 404) must not be retried — retry stays scoped to the
-// rate-limit case, and the board fails fast instead of retrying a request that will never
-// succeed.
-func TestWorkdayDoesNotRetryNonRateLimitListingError(t *testing.T) {
+// A 4xx other than 403/429 (here 404) is the platform's answer, not a refusal or a failure: the
+// board fails fast instead of retrying a request that will never succeed.
+func TestWorkdayDoesNotRetryNotFoundListing(t *testing.T) {
 	fake := &rateLimitedWorkday{
 		routedHTTP:   &routedHTTP{},
 		listFailCode: 404,
@@ -608,7 +325,7 @@ func TestWorkdayDoesNotRetryNonRateLimitListingError(t *testing.T) {
 		t.Fatal("Fetch: want an error for a non-retryable listing failure, got nil")
 	}
 	if fake.listCalls != 1 {
-		t.Errorf("listCalls = %d, want 1 (no retry for a non-rate-limit error)", fake.listCalls)
+		t.Errorf("listCalls = %d, want 1 (no retry for a 404)", fake.listCalls)
 	}
 }
 
@@ -703,5 +420,19 @@ func TestWorkdayFetchesPathTenantBoard(t *testing.T) {
 	// lives under /recruiting/<tenant>/<site>.
 	if jobs[0].URL != "https://wd1.myworkdaysite.com/recruiting/snapchat/snap/job/X/JR-1" {
 		t.Errorf("URL = %q, want the posting's public /recruiting path", jobs[0].URL)
+	}
+}
+
+func TestWorkdayEmptyListingAnswers(t *testing.T) {
+	entry := CompanyEntry{Company: "Acme", Provider: "workday", Board: "acme.wd1.myworkdayjobs.com/Careers"}
+	jobs, err := NewWorkday((&routedHTTP{}).route("/Careers/jobs", `{"total":0,"jobPostings":[],"facets":[]}`)).
+		Fetch(context.Background(), entry)
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("empty board: jobs=%d err=%v, want an empty listing", len(jobs), err)
+	}
+	for _, body := range []string{`{}`, `{"total":0}`, `{"jobPostings":null}`, `{"total":5,"jobPostings":[]}`} {
+		if _, err := NewWorkday((&routedHTTP{}).route("/Careers/jobs", body)).Fetch(context.Background(), entry); err == nil {
+			t.Errorf("Fetch(%s) succeeded, want a failed crawl", body)
+		}
 	}
 }

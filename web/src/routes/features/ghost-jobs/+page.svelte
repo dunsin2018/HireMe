@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import GhostLandingView from '$lib/components/GhostLandingView.svelte';
-  import { faqPageJsonLd, jsonLdScript } from '$lib/seo';
-  import { GHOST_FAQ } from '$lib/ghostFaq';
+  import Seo from '#lib/components/Seo.svelte';
+  import GhostLandingView from '#lib/components/GhostLandingView.svelte';
+  import { faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { GHOST_FAQ } from '#lib/ghostFaq.js';
 
   const canonical = $derived(`${page.url.origin}/features/ghost-jobs`);
   // The FAQ block and this payload render from the same GHOST_FAQ array, so the
@@ -12,8 +12,8 @@
 </script>
 
 <Seo
-  title="Ghost jobs — which postings are not being filled, and why we think so | hireme"
-  description="Between 18% and 27% of listings are jobs nobody is working to fill. hireme watches how a posting behaves and what happened to people who applied, then shows the facts behind every warning — never a claim about an employer's intent."
+  title="Ghost jobs — which postings are not being filled, and why we think so | HireMeToday"
+  description="Between 18% and 27% of listings are jobs nobody is working to fill. HireMeToday watches how a posting behaves and what happened to people who applied, then shows the facts behind every warning — never a claim about an employer's intent."
   {canonical}
 />
 

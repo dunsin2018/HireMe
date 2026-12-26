@@ -2,26 +2,36 @@
   // The public "roast my CV" page: an account-free ATS score plus a live market-coverage
   // reading, over POST /api/v1/cv/roast. Lives at the routes root (not under /my/), so it
   // inherits the ordinary public +layout.svelte rather than the signed-in section — no
-  // session is read or required anywhere on this page.
+  // session is required anywhere on this page. The one thing a session changes is the
+  // closing call to action: a reader already signed in goes straight on, not to sign-in.
   //
-  // Deliberately NOT a $lib/resume.svelte / profileStore consumer: those are session-scoped
+  // Deliberately NOT a #lib/resume.svelte / profileStore consumer: those are session-scoped
   // stores built for the signed-in CV surfaces, and this page's whole point is that no
   // account exists yet. The CV bytes live only in this component's own state and are
   // never sent anywhere but the one POST — see RoastCV's own doc on the backend for why
-  // nothing here writes.
+  // nothing here writes. The one exception is the sign-up CTA: it parks the CV in this
+  // browser (#lib/roastDraft) so the account it creates starts with it.
+  import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
   import { FileUp, LoaderCircle } from '@lucide/svelte';
-  import { api, ApiError, RESUME_MAX_MB, type RoastResponse } from '$lib/api';
-  import { CATEGORY_OPTIONS } from '$lib/facets';
-  import { categoryLabel } from '$lib/labels';
-  import { signinUrl } from '$lib/signin';
-  import { cn, Button } from '$lib/ui';
-  import Seo from '$lib/components/Seo.svelte';
-  import ATSReportView from '$lib/components/ATSReportView.svelte';
+  import { api, ApiError, RESUME_MAX_MB, type RoastResponse } from '#lib/api.js';
+  import { CATEGORY_OPTIONS } from '#lib/facets.js';
+  import { categoryLabel } from '#lib/labels.js';
+  import { signinUrl } from '#lib/signin.js';
+  import { cn, Button } from '#lib/ui/index.js';
+  import Seo from '#lib/components/Seo.svelte';
+  import ATSReportView from '#lib/components/ATSReportView.svelte';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { roastDraft } from '#lib/roastDraft.js';
   import { marketLine, roleDisplay } from './roastView';
 
   const canonical = $derived(`${page.url.origin}/roast`);
+
+  // Back on this page means any parked CV was not carried (the sign-up was abandoned, or the
+  // visitor came back to check another one): drop it, so it never waits in a shared browser.
+  onMount(() => void roastDraft.clear());
 
   let fileInput = $state<HTMLInputElement>();
   let dragActive = $state(false);
@@ -126,14 +136,30 @@
     if (value) void changeRole(value);
   }
 
-  // Deliberately not the shared "sign in to do X" gate helper from $lib/signin.ts: that
+  // Deliberately not the shared "sign in to do X" gate helper from #lib/signin.ts: that
   // one opens the LOGIN form and returns the visitor to the page they came from, which is
   // right for an in-place gate on an existing account (Save, Follow, Vote) but wrong here
-  // — this page's audience has never heard of hireme, so there is no account to log
+  // — this page's audience has never heard of HireMeToday, so there is no account to log
   // into, and returning to /roast would show the same anonymous page with the upload
   // gone. Instead this opens the REGISTER form (no `mode`) and lands a fresh account
   // straight on the signed-in continuation the CTA promised.
-  function onSignIn() {
+  const signedIn = $derived(isAuthenticated());
+
+  async function onSignIn() {
+    // Written before leaving, and awaited: the sign-in may be an OAuth hop that unloads the
+    // page, and the arrival page reads the draft back once and deletes it.
+    if (lastInput && status !== 'busy') {
+      await roastDraft.save({
+        cv: lastInput,
+        fileName: lastInput instanceof File ? lastInput.name : '',
+        savedAt: Date.now(),
+      });
+    }
+    if (signedIn) {
+      // Already signed in: straight on to the page the call to action promises.
+      void goto(resolve('/my/profile/cv-readiness'));
+      return;
+    }
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- signinUrl() wraps resolve('/signin')
     void goto(signinUrl({ returnTo: '/my/profile/cv-readiness' }));
   }
@@ -143,7 +169,7 @@
 </script>
 
 <Seo
-  title="Free CV Roast — hireme"
+  title="Free CV Roast — HireMeToday"
   description="Upload your CV for a free, instant ATS-readiness score and see how many open roles your skills actually reach. No account needed."
   {canonical}
 />
@@ -152,18 +178,11 @@
   <header class="flex flex-col items-center gap-3 text-center">
     <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Roast my CV</h1>
     <p class="max-w-xl text-balance text-muted-foreground">
-      Drop your CV for an instant, no-account ATS score — and see how many open roles your
-      skills actually reach.
+      Drop your CV for an instant, no-account ATS score — and see how many open roles your skills actually reach.
     </p>
   </header>
 
-  <input
-    type="file"
-    accept="application/pdf,.pdf"
-    class="hidden"
-    bind:this={fileInput}
-    onchange={onFile}
-  />
+  <input type="file" accept="application/pdf,.pdf" class="hidden" bind:this={fileInput} onchange={onFile} />
   <!-- A drop-target enhancement over the button inside, which is fully keyboard-accessible
        on its own. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -213,8 +232,7 @@
           </p>
         {:else}
           <p data-testid="roast-role-unscoped" class="text-sm text-muted-foreground">
-            We couldn't tell which role this CV is for — this reading covers the whole
-            catalogue.
+            We couldn't tell which role this CV is for — this reading covers the whole catalogue.
           </p>
         {/if}
         <label class="flex items-center gap-2 text-xs text-muted-foreground">
@@ -263,9 +281,11 @@
       <div class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border p-6 text-center">
         <p class="text-sm font-medium">Want a model-written review and CV tailoring?</p>
         <p class="text-sm text-muted-foreground">
-          Sign in to get an AI review of your CV's content and tailor it to a specific job.
+          {signedIn ? 'Get' : 'Sign in to get'} an AI review of your CV's content and tailor it to a specific job.
         </p>
-        <Button variant="primary" onclick={onSignIn}>Sign in</Button>
+        <Button variant="primary" disabled={status === 'busy'} onclick={() => void onSignIn()}>
+          {signedIn ? 'Get an AI review' : 'Sign in'}
+        </Button>
       </div>
     </div>
   {/if}

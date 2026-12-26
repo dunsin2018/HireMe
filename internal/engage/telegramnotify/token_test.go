@@ -2,9 +2,10 @@ package telegramnotify
 
 import (
 	"errors"
-	"regexp"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 func TestLinkTokens_RoundTrip(t *testing.T) {
@@ -50,5 +51,16 @@ func TestLinkTokens_GarbageRejected(t *testing.T) {
 		if _, err := lt.Parse(bad); !errors.Is(err, ErrInvalidToken) {
 			t.Errorf("Parse(%q) err = %v, want ErrInvalidToken", bad, err)
 		}
+	}
+}
+
+// TestLinkTokens_PurposeIsolated guards domain separation: a token minted for one
+// purpose must not verify under another, even with the same secret.
+func TestLinkTokens_PurposeIsolated(t *testing.T) {
+	tok := NewLinkTokens("secret", time.Minute).Issue(1)
+	other := NewLinkTokens("secret", time.Minute)
+	other.purpose = "other-purpose"
+	if _, err := other.Parse(tok); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("Parse under a different purpose err = %v, want ErrInvalidToken", err)
 	}
 }

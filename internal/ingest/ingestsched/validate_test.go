@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // The scheduler builds an argv and a systemd unit name out of boards.provider, and board

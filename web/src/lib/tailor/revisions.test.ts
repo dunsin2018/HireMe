@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { keepIndex, makeHighlighter, makeContainerHighlighter, groupByBatch, actorLabel } from './revisions';
-import type { RevisionView } from '$lib/generated/contracts';
+import type { RevisionView } from '#lib/generated/contracts.js';
 
 describe('keepIndex', () => {
   it('carries the original position through a filter', () => {
@@ -135,7 +135,7 @@ describe('actorLabel', () => {
   it('names each hand in the candidate’s own terms', () => {
     expect(actorLabel('candidate')).toBe('You');
     expect(actorLabel('agent')).toBe('Assistant');
-    expect(actorLabel('system')).toBe('HireMe');
+    expect(actorLabel('system')).toBe('HireMeToday');
   });
 
   it('falls back to something readable for an actor it has not met', () => {

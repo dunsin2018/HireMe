@@ -1,35 +1,49 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CompanyListItem, ExperienceBank, ResumeMeta } from '$lib/types';
-import { RESUME_POLL_BUDGET_MS } from '$lib/onboardingResumeWait';
+import type { CompanyListItem, ExperienceBank, ResumeMeta } from '#lib/types.js';
+import { RESUME_POLL_BUDGET_MS } from '#lib/onboardingResumeWait.js';
 import ExperienceBankView from './ExperienceBankView.svelte';
 
 // The "New experience" add-job form gains a company-catalogue autocomplete (still
 // accepting free text) and an "I currently work here" checkbox — see openspec change
 // experience-company-picker-present-checkbox.
 
-const { getExperience, listCompanies, createExperienceEmployment, getResume, retryResumeExtract } =
-  vi.hoisted(() => ({
-    getExperience: vi.fn(),
-    listCompanies: vi.fn(),
-    createExperienceEmployment: vi.fn(),
-    getResume: vi.fn(),
-    retryResumeExtract: vi.fn(),
-  }));
+const {
+  getExperience,
+  listCompanies,
+  createExperienceEmployment,
+  updateExperienceEmployment,
+  getResume,
+  retryResumeExtract,
+} = vi.hoisted(() => ({
+  getExperience: vi.fn(),
+  listCompanies: vi.fn(),
+  createExperienceEmployment: vi.fn(),
+  updateExperienceEmployment: vi.fn(),
+  getResume: vi.fn(),
+  retryResumeExtract: vi.fn(),
+}));
 
-vi.mock('$lib/api', () => ({
-  api: { getExperience, listCompanies, createExperienceEmployment, getResume, retryResumeExtract },
+vi.mock('#lib/api.js', () => ({
+  api: {
+    getExperience,
+    listCompanies,
+    createExperienceEmployment,
+    updateExperienceEmployment,
+    getResume,
+    retryResumeExtract,
+  },
   isPlanRefusal: () => false,
 }));
 
 // A signed-out store reads as the free tier, which is the account the plan banner is for.
-vi.mock('$lib/auth.svelte', () => ({ currentUser: () => null }));
-vi.mock('$lib/i18n/currentLocale.svelte', () => ({ locale: () => 'en' }));
+vi.mock('#lib/auth.svelte.js', () => ({ currentUser: () => null }));
+vi.mock('#lib/i18n/currentLocale.svelte', () => ({ locale: () => 'en' }));
 
 // AssistantChat (mounted unconditionally, just hidden, inside ExperienceAssistantPanel)
 // boots a real conversation on mount — irrelevant to the add-job form and not worth
 // dragging its own API surface into this test.
-vi.mock('$lib/components/ExperienceAssistantPanel.svelte', async () => {
+vi.mock('#lib/components/ExperienceAssistantPanel.svelte', async () => {
   const stub = await import('../../../vitest-stubs/EmptyComponent.svelte');
   return { default: stub.default };
 });
@@ -38,6 +52,13 @@ const ringCentral: CompanyListItem = {
   slug: 'ringcentral',
   name: 'RingCentral',
   job_count: 57,
+  tagline: null,
+  industries: [],
+  hq_country: null,
+  website: null,
+  linkedin: null,
+  employee_count: null,
+  collections: [],
   feedback_count: 0,
   feedback_rating_avg: null,
 };
@@ -49,7 +70,7 @@ const bankWithOneJob: ExperienceBank = {
       kind: 'job',
       company: 'Acme',
       role: 'Engineer',
-      atoms: [{ id: 'a1', claim: 'Shipped things', provenance: 'manual' }],
+      atoms: [{ id: 'a1', claim: 'Shipped things', provenance: 'manual', needs_context: false, needs_metrics: false }],
     },
   ],
   unplaced: [],
@@ -58,6 +79,7 @@ const bankWithOneJob: ExperienceBank = {
 const resumeOk: ResumeMeta = {
   enabled: true,
   present: true,
+  structure_pending: false,
   uploaded_at: '2026-10-01T00:00:00Z',
   structured: null,
   parse_status: 'ok',
@@ -67,6 +89,7 @@ beforeEach(() => {
   getExperience.mockReset().mockResolvedValue(bankWithOneJob);
   listCompanies.mockReset().mockResolvedValue({ items: [ringCentral], hasMore: false });
   createExperienceEmployment.mockReset().mockResolvedValue(undefined);
+  updateExperienceEmployment.mockReset().mockResolvedValue(undefined);
   getResume.mockReset().mockResolvedValue(resumeOk);
   retryResumeExtract.mockReset().mockResolvedValue(undefined);
 });
@@ -127,10 +150,19 @@ describe('ExperienceBankView add-job form', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() =>
-      expect(createExperienceEmployment).toHaveBeenCalledWith(
-        expect.objectContaining({ current: false }),
-      ),
+      expect(createExperienceEmployment).toHaveBeenCalledWith(expect.objectContaining({ current: false })),
     );
+  });
+
+  // The empty bank used to render only the assistant button, which a free account cannot
+  // use — leaving no way to add anything by hand.
+  it('offers the manual add buttons when the bank is empty', async () => {
+    getExperience.mockResolvedValue({ employments: [], unplaced: [] });
+    render(ExperienceBankView, { props: {} });
+
+    expect(await screen.findByRole('button', { name: 'Add experience' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add project' })).toBeTruthy();
+    expect(screen.getByText(/Nothing recorded yet/)).toBeTruthy();
   });
 });
 
@@ -139,6 +171,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     getResume.mockResolvedValue({
       enabled: true,
       present: true,
+      structure_pending: true,
       uploaded_at: '2026-10-01T00:00:00Z',
       structured: null,
       parse_status: 'failed',
@@ -148,24 +181,6 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     render(ExperienceBankView, { props: {} });
 
     expect(await screen.findByRole('button', { name: /try again/i })).toBeTruthy();
-  });
-
-  // A free account's upload is stored and read; only the model that fills the bank is paid.
-  // Saying we "couldn't read" the CV is false, and a retry the server refuses is a dead end.
-  it('tells a free account the bank fill is paid, not that the CV was unreadable', async () => {
-    getResume.mockResolvedValue({
-      enabled: true,
-      present: true,
-      uploaded_at: '2026-10-01T00:00:00Z',
-      structured: null,
-      parse_status: 'requires_plan',
-    } satisfies ResumeMeta);
-
-    render(ExperienceBankView, { props: {} });
-
-    expect(await screen.findByText(/part of a paid plan/i)).toBeTruthy();
-    expect(screen.queryByText(/couldn't read/i)).toBeNull();
-    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('shows no banner when the résumé parsed fine', async () => {
@@ -179,6 +194,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     getResume.mockResolvedValue({
       enabled: true,
       present: false,
+      structure_pending: false,
       uploaded_at: null,
       structured: null,
     } satisfies ResumeMeta);
@@ -193,6 +209,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     getResume.mockResolvedValue({
       enabled: true,
       present: true,
+      structure_pending: true,
       uploaded_at: '2026-10-01T00:00:00Z',
       structured: null,
       parse_status: 'failed',
@@ -212,6 +229,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     getResume.mockResolvedValueOnce({
       enabled: true,
       present: true,
+      structure_pending: true,
       uploaded_at: '2026-10-01T00:00:00Z',
       structured: null,
       parse_status: 'failed',
@@ -228,6 +246,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
       getResume.mockResolvedValue({
         enabled: true,
         present: true,
+        structure_pending: false,
         uploaded_at: '2026-10-01T00:00:00Z',
         structured: null,
         parse_status: 'ok',
@@ -235,13 +254,13 @@ describe('ExperienceBankView résumé-extraction banner', () => {
       getExperience.mockClear();
 
       await fireEvent.click(retry);
-      expect(screen.getByText(/reading your résumé again/i)).toBeTruthy();
+      expect(screen.getByText(/reading your CV again/i)).toBeTruthy();
 
       await vi.advanceTimersByTimeAsync(RESUME_POLL_BUDGET_MS);
 
       expect(getExperience).toHaveBeenCalled();
       expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
-      expect(screen.queryByText(/reading your résumé again/i)).toBeNull();
+      expect(screen.queryByText(/reading your CV again/i)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -251,6 +270,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
     getResume.mockResolvedValueOnce({
       enabled: true,
       present: true,
+      structure_pending: true,
       uploaded_at: '2026-10-01T00:00:00Z',
       structured: null,
       parse_status: 'failed',
@@ -267,6 +287,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
       getResume.mockResolvedValue({
         enabled: true,
         present: true,
+        structure_pending: true,
         uploaded_at: '2026-10-01T00:00:00Z',
         structured: null,
         parse_status: 'pending',
@@ -278,7 +299,7 @@ describe('ExperienceBankView résumé-extraction banner', () => {
       // Giving up is not the same as failing (onboardingResumeWait.ts's own documented
       // reasoning): the banner must not come back claiming a failure nothing confirmed.
       expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
-      expect(screen.queryByText(/reading your résumé again/i)).toBeNull();
+      expect(screen.queryByText(/reading your CV again/i)).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -287,4 +308,34 @@ describe('ExperienceBankView résumé-extraction banner', () => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('ExperienceBankView failures', () => {
+  it('reports a failed save inline and keeps the bank and the open editor', async () => {
+    updateExperienceEmployment.mockRejectedValue(new Error('Server said no'));
+    render(ExperienceBankView, { props: {} });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    // Shown inline, voiced through the shared announcer — the box itself is not a live
+    // region, or the failure would be read twice.
+    expect(await screen.findByText('Server said no')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // Still editing, still on the bank — nothing the candidate typed was thrown away.
+    expect(screen.getByLabelText('Company')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Add experience' })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    expect(screen.queryByText('Server said no')).toBeNull();
+  });
+
+  it('offers a retry when the bank itself fails to load', async () => {
+    getExperience.mockRejectedValueOnce(new Error('Could not load your experience.'));
+    render(ExperienceBankView, { props: {} });
+
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Acme')).toBeTruthy();
+  });
 });

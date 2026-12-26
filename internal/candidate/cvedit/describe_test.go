@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cv"
 )
 
 func TestDescribeNamesTheChangeInProse(t *testing.T) {
@@ -106,7 +106,7 @@ func TestDescribeAnswersForEveryAddressableShape(t *testing.T) {
 		Education:      []cv.EducationItem{{Institution: "TU"}},
 		Skills:         []cv.SkillGroup{{Group: "Languages", Items: []string{"Go"}}},
 		Languages:      []cv.Language{{Name: "English"}},
-		Projects:       []cv.Project{{Name: "hireme", Bullets: []string{"x"}}},
+		Projects:       []cv.Project{{Name: "HireMeToday", Bullets: []string{"x"}}},
 		Certifications: []cv.Certification{{Name: "CKA"}},
 	}}
 

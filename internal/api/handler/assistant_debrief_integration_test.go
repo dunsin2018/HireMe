@@ -7,16 +7,16 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // A debrief binds exactly as a rehearsal does: to the application's vacancy, to no CV.

@@ -3,9 +3,9 @@ package atsapply
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/api/candidateprofile"
-	"github.com/dunsin2018/HireMe/internal/dict/answertopic"
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/api/candidateprofile"
+	"github.com/strelov1/freehire/internal/dict/answertopic"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 func TestResolve_FillsATextFieldFromAKnownAnswer(t *testing.T) {
@@ -426,36 +426,6 @@ func TestResolve_AnAnsweredQuestionStopsBlockingLaterApplications(t *testing.T) 
 	}
 	if after.Fields[0].Value != "5000 USD per year" {
 		t.Errorf("value = %q, want the banked answer", after.Fields[0].Value)
-	}
-}
-
-// The refusal is the work-authorization SUBSET of sensitiveTerms, not the whole list.
-// Salary is on that list and the salary case is the feature's headline; demographic
-// questions are on it too and are the candidate's own answer to give. Only authorization is
-// unanswerable here, because only it depends on a country nothing in this package holds.
-func TestMatchBankAnswerKey_RefusesOnlyTheWorkAuthorizationSubset(t *testing.T) {
-	refused := []string{
-		"Are you legally authorized to work in the country in which this position is located?",
-		"Do you now or in the future require sponsorship to work in the United States?",
-		"Do you have the right to work in the UK?",
-		"Will you require a visa?",
-	}
-	for _, label := range refused {
-		if key, ok := matchBankAnswerKey(MergedField{Label: label}); ok {
-			t.Errorf("matchBankAnswerKey(%q) = %q, true; want a refusal", label, key)
-		}
-	}
-
-	kept := []string{
-		"What is your desired salary?",
-		"Compensation expectations",
-		"Are you a protected veteran?",
-		"Which state do you currently reside in?",
-	}
-	for _, label := range kept {
-		if _, ok := matchBankAnswerKey(MergedField{Label: label}); !ok {
-			t.Errorf("matchBankAnswerKey(%q) refused — only work authorization is refused here", label)
-		}
 	}
 }
 

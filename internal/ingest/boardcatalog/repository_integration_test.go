@@ -15,9 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func newRepo(t *testing.T) *QueriesRepository {
@@ -92,6 +92,79 @@ func TestInserterCatchesASecondSpellingWithinOneRun(t *testing.T) {
 	}
 }
 
+// Njoyn's clients.njoyn.com serves every client by clid, so a link there (LinkedIn's employer
+// discovery finds them) names a client the catalogue holds under its own career host. With
+// that board live it is a duplicate, and a lookup by it answers with the live board, so the
+// pair is ONE board; with no such board it is refused, never added.
+func TestNjoynClientsLinkFoldsIntoTheClientsBoard(t *testing.T) {
+	repo := newRepo(t)
+	ctx := context.Background()
+	ins := NewInserter(repo, sources.Taxonomy())
+
+	generic := InsertInput{Provider: "njoyn", Board: "clients/corp/21001", Company: "CGI"}
+	alone, err := ins.Insert(ctx, generic, StatusPending)
+	if err != nil {
+		t.Fatalf("generic board alone: %v", err)
+	}
+	if alone.Status != StatusRejected {
+		t.Fatalf("generic board alone stored as %q, want rejected", alone.Status)
+	}
+
+	if _, err := ins.Insert(ctx, InsertInput{Provider: "njoyn", Board: "cgi/corp/21001", Company: "CGI"}, StatusActive); err != nil {
+		t.Fatalf("client's own board: %v", err)
+	}
+	if _, err := NewInserter(repo, sources.Taxonomy()).Insert(ctx, generic, StatusPending); !errors.Is(err, ErrDuplicateBoard) {
+		t.Fatalf("generic board beside the client's own: err = %v, want ErrDuplicateBoard", err)
+	}
+	e, found, err := repo.Entry(ctx, "njoyn", "clients/corp/21001")
+	if err != nil || !found || e.Board != "cgi/corp/21001" {
+		t.Fatalf("Entry(clients/corp/21001) = %+v, %v, %v; want the live cgi/corp/21001", e, found, err)
+	}
+	live, err := repo.ListActiveForProvider(ctx, "njoyn")
+	if err != nil || len(live) != 1 {
+		t.Fatalf("live njoyn boards = %d (%v), want exactly one", len(live), err)
+	}
+}
+
+// A second name that was once live and then retired (what production holds for
+// clients/corp/21001) must not win a lookup over the live board with the same identity:
+// GetBoardForResolve answers a retired row by its exact name, and a link import would
+// otherwise write the posting back into the retired namespace.
+func TestEntryPrefersTheLiveBoardOverARetiredSpelling(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Pool(t)
+	repo := NewQueriesRepository(db.New(pool))
+	for _, b := range []string{"cgi/corp/21001", "clients/corp/21001"} {
+		if _, err := pool.Exec(ctx, `INSERT INTO boards (provider, board, company, status) VALUES ('njoyn', $1, 'CGI', 'active')`, b); err != nil {
+			t.Fatalf("seed %s: %v", b, err)
+		}
+	}
+	if _, err := repo.Retire(ctx, "njoyn", "clients/corp/21001", ""); err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	e, found, err := repo.Entry(ctx, "njoyn", "clients/corp/21001")
+	if err != nil || !found || e.Board != "cgi/corp/21001" {
+		t.Fatalf("Entry(retired clients/corp/21001) = %+v, %v, %v; want the live cgi/corp/21001", e, found, err)
+	}
+}
+
+// A regional lookup that misses (no EU row, or a retired one) must not fall back to the
+// same slug's live board in another region.
+func TestEntryForRegionDoesNotFallBackToAnotherRegion(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.Pool(t)
+	repo := NewQueriesRepository(db.New(pool))
+	if _, err := pool.Exec(ctx, `INSERT INTO boards (provider, board, region, company, status) VALUES ('lever', 'acme', '', 'Acme US', 'active'), ('lever', 'gone', '', 'Gone US', 'active'), ('lever', 'gone', 'eu', 'Gone EU', 'retired')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for _, board := range []string{"acme", "gone"} {
+		e, found, err := repo.EntryForRegion(ctx, "lever", board, "eu")
+		if err != nil || found && e.Region != "eu" {
+			t.Fatalf("EntryForRegion(%s, eu) = %+v, %v, %v; want no US board", board, e, found, err)
+		}
+	}
+}
+
 // A rejected row (a validation failure) does not claim the identity: correcting the
 // mistake and resubmitting must succeed, not collide with the earlier bad attempt.
 func TestInsertAcceptsResubmissionAfterRejection(t *testing.T) {
@@ -127,8 +200,8 @@ func TestInsertAcceptsResubmissionAfterRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Insert: %v", err)
 	}
-	if found, err := repo.Retire(ctx, first.Provider, first.Board, first.Region); err != nil || !found {
-		t.Fatalf("Retire = %v,%v, want found", found, err)
+	if got, err := repo.Retire(ctx, first.Provider, first.Board, first.Region); err != nil || !got.Retired {
+		t.Fatalf("Retire = %+v,%v, want retired", got, err)
 	}
 
 	again, err := NewInserter(repo, sources.Taxonomy()).Insert(ctx, in, StatusActive)
@@ -160,8 +233,8 @@ func TestRetireDeletesTheBoardsHealthRow(t *testing.T) {
 		t.Fatalf("seed board_health: %v", err)
 	}
 
-	if found, err := repo.Retire(ctx, b.Provider, b.Board, b.Region); err != nil || !found {
-		t.Fatalf("Retire = %v,%v, want found", found, err)
+	if got, err := repo.Retire(ctx, b.Provider, b.Board, b.Region); err != nil || !got.Retired {
+		t.Fatalf("Retire = %+v,%v, want retired", got, err)
 	}
 
 	var n int
@@ -172,52 +245,6 @@ func TestRetireDeletesTheBoardsHealthRow(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("board_health rows remaining = %d, want 0 (Retire should have deleted it)", n)
-	}
-}
-
-func TestRenameCorrectsAPlaceholderCompany(t *testing.T) {
-	repo := newRepo(t)
-	ctx := context.Background()
-	in := InsertInput{Provider: "greenhouse", Board: "acme-corp", Company: PlaceholderCompany("acme-corp")}
-	b, err := NewInserter(repo, sources.Taxonomy()).Insert(ctx, in, StatusPending)
-	if err != nil {
-		t.Fatalf("Insert: %v", err)
-	}
-	if b.Company != "Acme Corp" {
-		t.Fatalf("seeded placeholder company = %q, want %q", b.Company, "Acme Corp")
-	}
-
-	found, err := repo.Rename(ctx, b.Provider, b.Board, b.Region, "Acme Corporation Inc.")
-	if err != nil || !found {
-		t.Fatalf("Rename = %v,%v, want found", found, err)
-	}
-
-	rows, err := repo.ListActiveForProvider(ctx, b.Provider)
-	if err != nil {
-		t.Fatalf("ListActiveForProvider: %v", err)
-	}
-	if len(rows) != 1 || rows[0].Company != "Acme Corporation Inc." {
-		t.Fatalf("rows = %+v, want the renamed company", rows)
-	}
-}
-
-func TestRenameReportsNotFoundForARetiredBoard(t *testing.T) {
-	repo := newRepo(t)
-	ctx := context.Background()
-	b, err := NewInserter(repo, sources.Taxonomy()).Insert(ctx, InsertInput{Provider: "greenhouse", Board: "gone", Company: "Gone"}, StatusActive)
-	if err != nil {
-		t.Fatalf("Insert: %v", err)
-	}
-	if _, err := repo.Retire(ctx, b.Provider, b.Board, b.Region); err != nil {
-		t.Fatalf("Retire: %v", err)
-	}
-
-	found, err := repo.Rename(ctx, b.Provider, b.Board, b.Region, "New Name")
-	if err != nil {
-		t.Fatalf("Rename: %v", err)
-	}
-	if found {
-		t.Error("Rename on a retired board reported found=true, want false")
 	}
 }
 

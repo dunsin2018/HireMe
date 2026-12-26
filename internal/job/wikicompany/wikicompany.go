@@ -1,18 +1,18 @@
 // Package wikicompany resolves a company's name against Wikidata/Wikipedia's free
 // public APIs, accepting a match only when the resolved entity is confidently typed
 // as a business or organization (see buildOrganizationCheckQuery), never by
-// keyword-scanning its description. It is the client behind the
-// company-info-wikipedia-backfill worker (see openspec/changes/company-info-wikipedia-backfill).
+// keyword-scanning its description.
 package wikicompany
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // Match is a company confidently resolved on Wikidata/Wikipedia. Tagline and
@@ -165,7 +165,7 @@ func (c *Client) getJSON(ctx context.Context, rawURL string, dest any) error {
 	if err != nil {
 		return fmt.Errorf("wikicompany: build request: %w", err)
 	}
-	req.Header.Set("User-Agent", "hireme-company-info-backfill/1.0 (https://hiremetoday.ca)")
+	req.Header.Set("User-Agent", "HireMe-company-info-backfill/1.0 (https://hiremetoday.ca)")
 
 	resp, err := doWithRetry(c.HTTP, req, c.MaxAttempts, c.Backoff)
 	if err != nil {

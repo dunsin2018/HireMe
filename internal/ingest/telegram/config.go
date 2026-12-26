@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // Kind describes how a channel formats vacancies, steering the extraction prompt.

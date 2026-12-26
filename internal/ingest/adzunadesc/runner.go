@@ -7,7 +7,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/outbox"
+	"github.com/strelov1/freehire/internal/platform/outbox"
 )
 
 // errURLDrifted marks a claim whose job's stored URL has moved to the ad-network tracking
@@ -71,11 +71,13 @@ type RunStats struct {
 	DeadLettered int
 }
 
-// Degraded reports whether a run deserves an alert: work abandoned (a dead letter) or a run
-// that failed everything it touched. Mirrors applyform.RunStats.Degraded — a handful of
-// transient failures per run is this worker's normal, healthy shape too.
+// Degraded reports whether a run deserves an alert: one that captured nothing while it
+// failed or abandoned what it touched. A dead letter beside captures is this queue's normal
+// shape, not a fault: Adzuna drops the JobPosting block from a posting it has taken down, so
+// 3-30% of every wave dead-letters on errNoJobPosting (measured 2026-11-05), and counting
+// that turned the unit red on every run, which is the same as never alerting.
 func (s RunStats) Degraded() bool {
-	return s.DeadLettered > 0 || (s.Captured == 0 && s.Failed > 0)
+	return s.Captured == 0 && (s.Failed > 0 || s.DeadLettered > 0)
 }
 
 // Run drains the capture queue and returns. It claims a wave, fetches each posting's
@@ -86,7 +88,7 @@ func (s RunStats) Degraded() bool {
 // recorded against it.
 func Run(ctx context.Context, s Store, fetch FetchFunc, opts RunOptions) (RunStats, error) {
 	rn := &run{store: s, fetch: fetch, opts: opts}
-	result, err := outbox.RunPool(ctx, &cancelAwareClaimer{store: s}, outbox.RunOptions{
+	result, err := outbox.RunPool(ctx, &outbox.StopOnCancel[Claimed]{Inner: s}, outbox.RunOptions{
 		BatchSize:    opts.BatchSize,
 		LeaseSeconds: opts.LeaseSeconds,
 		Concurrency:  opts.Concurrency,
@@ -102,25 +104,6 @@ func Run(ctx context.Context, s Store, fetch FetchFunc, opts RunOptions) (RunSta
 		return stats, fmt.Errorf("claim adzuna description captures: %w", err)
 	}
 	return stats, nil
-}
-
-// cancelAwareClaimer adapts Store to outbox.Claimer, checking ctx.Err() before every
-// claim AFTER the first — see internal/ingest/applyform's identical adapter (this package
-// mirrors it) for the full rationale, including why the first call is deliberately
-// unguarded: the original loop never checked ctx before its first claim, only between
-// waves, so an already-cancelled ctx at Run()'s very start still made one real claim
-// attempt (a visible error) rather than a silent zero-stats no-op.
-type cancelAwareClaimer struct {
-	store Store
-	calls int
-}
-
-func (c *cancelAwareClaimer) Claim(ctx context.Context, batch, leaseSeconds int) ([]Claimed, error) {
-	if c.calls > 0 && ctx.Err() != nil {
-		return nil, nil
-	}
-	c.calls++
-	return c.store.Claim(ctx, batch, leaseSeconds)
 }
 
 // run carries one Run's dependencies and options so process uses the receiver instead

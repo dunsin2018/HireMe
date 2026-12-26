@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { BOARD_COLUMNS, CLOSED_OUTCOMES, boardRefFor, columnOf, matchesQuery, needsAttention } from './board';
+import {
+  BOARD_COLUMNS,
+  CLOSED_OUTCOMES,
+  boardRefFor,
+  columnOf,
+  matchesQuery,
+  matchesStage,
+  needsAttention,
+  sortBoardItems,
+  daysUntilDeadline,
+} from './board';
 import { STAGE_GROUPS } from './generated/contracts';
 import { must } from './utils';
 import type { MyJob } from './types';
@@ -20,7 +30,7 @@ function listed(company: string, title: string): MyJob {
   } as MyJob;
 }
 
-// An application whose posting cmd/prune removed. There is no `job` to read, so the
+// An application whose posting was deleted. There is no `job` to read, so the
 // employer survives only as the slug the application copied.
 function pruned(companySlug: string, title: string): MyJob {
   return { company_slug: companySlug, role_title: title, job: null } as MyJob;
@@ -44,8 +54,11 @@ describe('needsAttention', () => {
 });
 
 describe('BOARD_COLUMNS', () => {
-  it('has no Saved column — only the active application states', () => {
+  // The first column is the inbox: jobs saved but not yet given a stage. It is a board
+  // column only — no stage group carries it, because "no stage" is not a stage.
+  it('leads with the no-stage inbox, then the stage groups in order', () => {
     expect(BOARD_COLUMNS.map((c) => c.id)).toEqual([
+      'unstaged',
       'preparing',
       'applied',
       'interview',
@@ -67,21 +80,40 @@ describe('columnOf', () => {
     expect(columnOf(job({ applied_at: '2026-07-12T00:00:00Z' }))).toBe('applied');
   });
 
-  // Saving IS taking a job on, so a bookmark is a board card in the first column. This
-  // is read-side only: nothing writes a stage on the saver's behalf, which is why it
-  // applies to every job saved before the rule existed as well as after.
-  it('maps a saved-only row to preparing', () => {
-    expect(columnOf(job({ saved_at: '2026-07-12T00:00:00Z' }))).toBe('preparing');
+  // A bookmark is a board card, but not one the candidate has started on: it waits in
+  // the no-stage inbox until they give it a stage. Lumping it into Preparing hid the
+  // applications actually being prepared among everything ever saved.
+  it('maps a saved-only row to the no-stage inbox', () => {
+    expect(columnOf(job({ saved_at: '2026-07-12T00:00:00Z' }))).toBe('unstaged');
   });
 
   it('keeps an explicit stage ahead of the saved mark', () => {
-    expect(columnOf(job({ saved_at: '2026-07-12T00:00:00Z', stage: 'interview' }))).toBe(
-      'interview',
-    );
+    expect(columnOf(job({ saved_at: '2026-07-12T00:00:00Z', stage: 'interview' }))).toBe('interview');
   });
 
   it('returns null for a row that is neither saved nor tracked', () => {
     expect(columnOf(job({}))).toBeNull();
+  });
+});
+
+describe('matchesStage', () => {
+  it('keeps everything when no stage filter is set', () => {
+    expect(matchesStage(job({ stage: 'offer' }), '')).toBe(true);
+    expect(matchesStage(job({ saved_at: '2026-07-12T00:00:00Z' }), '')).toBe(true);
+  });
+
+  it('keeps only the rows in the chosen column', () => {
+    expect(matchesStage(job({ stage: 'screening' }), 'applied')).toBe(true);
+    expect(matchesStage(job({ stage: 'interview' }), 'applied')).toBe(false);
+    expect(matchesStage(job({ saved_at: '2026-07-12T00:00:00Z' }), 'unstaged')).toBe(true);
+    expect(matchesStage(job({ stage: 'preparing' }), 'unstaged')).toBe(false);
+  });
+
+  // A shared link may carry a value this build does not know (a retired column, a typo).
+  // Narrowing to nothing would read as "you have no applications"; keeping everything
+  // reads as the filter being off, which is what it effectively is.
+  it('ignores an unknown stage value', () => {
+    expect(matchesStage(job({ stage: 'offer' }), 'nonsense')).toBe(true);
   });
 });
 
@@ -163,5 +195,48 @@ describe('CLOSED_OUTCOMES', () => {
   it('is the generated closed group', () => {
     const closed = must(STAGE_GROUPS.find((g) => g.id === 'closed'));
     expect([...CLOSED_OUTCOMES]).toEqual([...closed.stages]);
+  });
+});
+
+describe('sortBoardItems', () => {
+  it('orders actual deadlines first and keeps missing dates last', () => {
+    const rows = [
+      job({ id: 'missing', job: null }),
+      job({
+        id: 'later',
+        job: { public_slug: 'later', title: '', company: '', closed_at: undefined, application_deadline: '2026-11-10' },
+      }),
+      job({
+        id: 'earlier',
+        job: {
+          public_slug: 'earlier',
+          title: '',
+          company: '',
+          closed_at: undefined,
+          application_deadline: '2026-11-01',
+        },
+      }),
+    ];
+    expect(sortBoardItems(rows, 'deadline').map((i) => i.id)).toEqual(['earlier', 'later', 'missing']);
+    expect(rows[0]?.id).toBe('missing');
+  });
+
+  it('sorts dates as instants and keeps unknown dates last', () => {
+    const rows = [
+      job({ id: 'unknown' }),
+      job({ id: 'new', added_to_board_at: '2026-10-02T00:00:00Z' }),
+      job({ id: 'old', added_to_board_at: '2026-10-02T01:00:00+02:00' }),
+    ];
+    expect(sortBoardItems(rows, 'added').map((i) => i.id)).toEqual(['new', 'old', 'unknown']);
+  });
+});
+
+describe('daysUntilDeadline', () => {
+  it('counts inclusive UTC calendar days, regardless of the local timezone', () => {
+    const now = new Date('2026-10-31T23:30:00-03:00');
+    expect(daysUntilDeadline('2026-11-03', now)).toBe(2);
+    expect(daysUntilDeadline('2026-11-02', now)).toBe(1);
+    expect(daysUntilDeadline('2026-11-01', now)).toBe(0);
+    expect(daysUntilDeadline('2026-10-31', now)).toBe(-1);
   });
 });

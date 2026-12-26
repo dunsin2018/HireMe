@@ -3,11 +3,11 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/hardconstraint"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/hardconstraint"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // TestServedAnalysisCappedByUnmetHardConstraint drives the real serve-path chain a

@@ -19,9 +19,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // The shape of the fix this whole change exists to enable: the agent writes a bullet that

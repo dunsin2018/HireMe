@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/ycdir"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/ycdir"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The directory's own industry words must not reach the column: they are a second

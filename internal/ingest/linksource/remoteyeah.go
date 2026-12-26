@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
 )
 
 // remoteYeah resolves RemoteYeah vacancies. Posts link directly to
@@ -79,7 +79,7 @@ func (r remoteYeah) Resolve(ctx context.Context, raw string) (sources.Job, bool,
 		Title:       p.Title,
 		Company:     p.HiringOrganization.Name,
 		Description: desc,
-		Remote:      isTelecommute(p.JobLocationType),
+		Remote:      sources.IsTelecommute(p.JobLocationType),
 		PostedAt:    sources.ParseRFC3339(p.DatePosted),
 	}, true, nil
 }

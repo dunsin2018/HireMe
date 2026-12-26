@@ -1,18 +1,17 @@
 <script lang="ts">
   import AIInterviewBadge from './AIInterviewBadge.svelte';
-  import { resolve } from '$app/paths';
-  import { MessageSquare, Star } from '@lucide/svelte';
-  import { api } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { promptSignIn } from '$lib/signin';
-  import type { Company, CompanyFeedbackSummary } from '$lib/types';
+  import ClaimCompanyLink from './ClaimCompanyLink.svelte';
+  import { Star } from '@lucide/svelte';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { promptSignIn } from '#lib/signin.js';
+  import type { Company, CompanyFeedbackSummary } from '#lib/types.js';
   import CompanyFeedbackDialog from './CompanyFeedbackDialog.svelte';
   import CompanyFeedbackListDialog from './CompanyFeedbackListDialog.svelte';
-  import { companyLogoUrl } from '$lib/logo';
-  import { EntityLogo } from '$lib/ui';
+  import { companyLogoUrl } from '#lib/logo.js';
+  import { EntityLogo } from '#lib/ui/index.js';
   import CredentialBadge from './CredentialBadge.svelte';
   import BackerBadge from './BackerBadge.svelte';
-  import CompanyFollowButton from './CompanyFollowButton.svelte';
+  import WatchCompanyButton from './WatchCompanyButton.svelte';
   import VoteControl from './VoteControl.svelte';
 
   // The company's header card: identity (logo + name + tagline + follow CTA) with the
@@ -20,21 +19,7 @@
   // live in a separate CompanyFacts card (jobs sidebar on desktop, under the header on
   // mobile), so this stays compact. The card is always shown, even for an unenriched
   // company (just the identity row) — the tagline and the meta divider are present-only.
-  let { company, slug }: { company: Company; slug: string } = $props();
-
-  // Open-thread count for the "Discussion · N" badge; loaded client-side so the
-  // header renders immediately and the number fills in. Failures leave it hidden.
-  let threadCount = $state<number | null>(null);
-  $effect(() => {
-    let alive = true;
-    api
-      .countThreads('company', slug)
-      .then((n) => alive && (threadCount = n))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  });
+  let { company, slug, claimed = true }: { company: Company; slug: string; claimed?: boolean } = $props();
 
   // The feedback list dialog (star ratings + category + text), opened from the
   // rating badge below. Before any feedback exists there's nothing to list, so the
@@ -43,8 +28,7 @@
   // is open, its own "Write feedback" button is the way back into the write dialog.
   //
   // feedbackCount/feedbackRatingAvg are derived from the server-rendered `company`
-  // prop (so a company switch or refreshed data is picked up, the same as
-  // threadCount reacting to `slug`), overridden only after a save: the dialog's
+  // prop (so a company switch or refreshed data is picked up), overridden only after a save: the dialog's
   // `onSaved` already carries the write's freshly recomputed counters (Upsert
   // and Delete both return them), so the badge flips immediately with no
   // follow-up fetch — and so no window where that fetch can itself fail and
@@ -85,51 +69,15 @@
   // whichever is present so the link renders regardless of which importer filled it.
   const website = $derived(info.website ?? info.homepage);
   const websiteHref = $derived(website ? (website.startsWith('http') ? website : `https://${website}`) : '');
+  // Shown as the bare host ("stripe.com"), the way people say it; the link keeps the URL.
+  const websiteLabel = $derived(website ? website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') : '');
   const linkedin = $derived(info.linkedin);
 
   const hasMeta = $derived(industries.length > 0 || !!website || !!linkedin);
 </script>
 
-<section class="rounded-2xl border border-border bg-card p-5">
-  <div class="flex items-start gap-3">
-    <EntityLogo name={company.name} src={companyLogoUrl(company.name) ?? undefined} shape="square" size="lg" />
-    <div class="min-w-0 flex-1">
-      <!-- break-words: a long single word ("International") is wider than the phone
-           column and would otherwise overflow the card instead of wrapping. -->
-      <h1 class="break-words text-xl font-semibold tracking-tight sm:text-2xl">{company.name}</h1>
-      {#if company.tagline}
-        <p class="mt-1 text-sm text-muted-foreground">{company.tagline}</p>
-      {/if}
-      <!-- Who backed the company, then the register-backed credentials (visa-sponsor
-           licences) — both facts about the employer, so both sit under the identity.
-           Backers lead: "picked by Y Combinator" is what a reader came to know.
-           Each credential carries its issuing body and the disclaimer that the
-           licence is not a promise about any given role. -->
-      {#if company.collections?.length}
-        <div class="mt-2 flex flex-wrap items-center gap-1.5">
-          <BackerBadge collections={company.collections} withLabel />
-          <CredentialBadge collections={company.collections} />
-        </div>
-      {/if}
-    </div>
-    <!-- flex-1 above lets the name/tagline use the full width; the follow CTA stays
-         top-right and never shrinks (it collapses to an icon on mobile itself). -->
-    <div class="shrink-0">
-      <CompanyFollowButton {slug} companyName={company.name} />
-    </div>
-  </div>
-  <!-- Discussion + votes get their own right-aligned row instead of sharing the
-       identity row: together they are ~220px of non-shrinking width, which on a phone
-       would leave the name/tagline column too narrow to hold a word. -->
-  <div class="mt-3 flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-    <a
-      class="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-      href={resolve('/companies/[slug]/discussion', { slug })}
-    >
-      <MessageSquare class="size-4" aria-hidden="true" /> Discussion{threadCount
-        ? ` · ${threadCount}`
-        : ''}
-    </a>
+{#snippet feedback(cls: string)}
+  <div class={cls}>
     <button
       type="button"
       class="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
@@ -151,6 +99,47 @@
       myVote={company.my_vote ?? 0}
     />
   </div>
+{/snippet}
+
+<section class="rounded-2xl border border-border bg-card p-5">
+  <!-- flex-wrap: Watch's hint and error take a row of their own under this one (basis-full),
+       so a sentence under the button never narrows the name column. -->
+  <div class="flex flex-wrap items-start gap-3">
+    <EntityLogo name={company.name} src={companyLogoUrl(company.name) ?? undefined} shape="square" size="lg" />
+    <div class="min-w-0 flex-1">
+      <!-- break-words: a long single word ("International") is wider than the phone
+           column and would otherwise overflow the card instead of wrapping. -->
+      <h1 class="break-words text-xl font-semibold tracking-tight sm:text-2xl">{company.name}</h1>
+      {#if company.tagline}
+        <p class="mt-1 text-sm text-muted-foreground">{company.tagline}</p>
+      {/if}
+      <!-- Who backed the company, then the register-backed credentials (visa-sponsor
+           licences) — both facts about the employer, so both sit under the identity.
+           Backers lead: "picked by Y Combinator" is what a reader came to know.
+           Each credential carries its issuing body and the disclaimer that the
+           licence is not a promise about any given role. -->
+      {#if company.collections?.length}
+        <div class="mt-2 flex flex-wrap items-center gap-1.5">
+          <!-- Three backers, then "+N": six in a row wrapped the header onto a second line. -->
+          <BackerBadge collections={company.collections} withLabel max={3} />
+          <CredentialBadge collections={company.collections} />
+        </div>
+      {/if}
+    </div>
+    <!-- flex-1 above lets the name/tagline use the full width; the Watch button stays
+         top-right and never shrinks (it collapses to an icon on mobile itself). -->
+    <WatchCompanyButton {slug} companyName={company.name} />
+    <!-- Feedback + votes ride the end of the industries/links row below. With no such row
+         they follow Watch: a row of their own left a bare company's card mostly empty.
+         On a phone they would squeeze the name to nothing, so there they wrap below. After
+         Watch in the DOM, not reordered by CSS, so Tab moves the way the eye does.
+         ml-auto: when Watch's right-aligned hint wraps it onto a row below, it stays right. -->
+    {#if !hasMeta}
+      {@render feedback(
+        'ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 max-sm:basis-full',
+      )}
+    {/if}
+  </div>
   <!-- The employer-level fact, where it belongs: an AI interviewer is a property of
        how this company hires, not of any one posting. Renders nothing until somebody
        reports it. -->
@@ -163,7 +152,7 @@
       {#if industries.length}
         <div class="flex flex-wrap items-center gap-2">
           {#each industries as industry (industry)}
-            <span class="rounded-full bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground">{industry}</span>
+            <span class="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground">{industry}</span>
           {/each}
         </div>
       {/if}
@@ -175,7 +164,7 @@
               class="min-w-0 break-all text-sm font-medium text-primary hover:underline"
               href={websiteHref}
               target="_blank"
-              rel="noopener noreferrer">{website} ↗</a
+              rel="noopener noreferrer">{websiteLabel} ↗</a
             >
             <!-- eslint-enable svelte/no-navigation-without-resolve -->
           {/if}
@@ -191,8 +180,10 @@
           {/if}
         </div>
       {/if}
+      {@render feedback('ml-auto flex flex-wrap items-center gap-x-4 gap-y-2')}
     </div>
   {/if}
+  <ClaimCompanyLink {slug} {claimed} />
 </section>
 
 {#if showFeedbackList}

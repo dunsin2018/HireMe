@@ -1,0 +1,43 @@
+{
+  "upstream": {
+    "repo": "strelov1/freehire",
+    "pinned_commit": "f07aaa96154541b91678f2947e6692b09854bd24",
+    "license": "MIT (see LICENSE, retained verbatim)"
+  },
+  "brand": {
+    "name": "HireMeToday",
+    "domain": "hiremetoday.ca",
+    "contact_email": "team@hiremetoday.ca",
+    "operator": "Kristo-Ray Inc.",
+    "operator_mailing_address": null
+  },
+  "note": "Initial apply on 2026-12-25 changed 1185 files, deleted 8 operator files plus 104 upstream blog posts, copied 3 logo assets; manual follow-ups (gates, patches, README) are in git history. Rename apply on 2026-12-25 (HireMe -> HireMeToday) changed 807 files, then email previews were regenerated with cmd/mail-preview. Re-running rebrand.py overwrites this manifest with that run's diff; --check verifies idempotence.",
+  "initial_transform_counts": {
+    "domain": 1396,
+    "brand-lower": 2751,
+    "brand-title": 100,
+    "email-domain": 166,
+    "subdomain": 67,
+    "extension-store": 11,
+    "app-store": 5,
+    "discord-invite": 6,
+    "producthunt": 11,
+    "telegram-upstream": 7,
+    "glama": 2,
+    "trendshift": 2,
+    "linkedin-upstream": 2
+  },
+  "rename_2026_12_25": {
+    "from": "HireMe",
+    "to": "HireMeToday",
+    "files_changed": 807,
+    "transform_counts": {
+      "rename-title": 2282,
+      "rename-hosted": 2,
+      "rename-only-adj": 1,
+      "rename-api-title": 2,
+      "domain-escaped": 2
+    }
+  },
+  "working_tree_files_changed_vs_pin": 1421
+}

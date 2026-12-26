@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func TestAttributesCoversTheFourFacets(t *testing.T) {

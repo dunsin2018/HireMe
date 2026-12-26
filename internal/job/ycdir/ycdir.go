@@ -1,5 +1,5 @@
 // Package ycdir maps entries of the yc-oss company directory
-// (yc-oss.github.io/api/companies/all.json) to the company-info fields hireme
+// (yc-oss.github.io/api/companies/all.json) to the company-info fields HireMeToday
 // stores. It is a pure mapping — the fetch and the DB upsert live in cmd/import-yc.
 // Only the fields we consume are declared; the rest of each entry is ignored.
 package ycdir
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/dict/location"
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/location"
+	"github.com/strelov1/freehire/internal/dict/normalize"
 )
 
 // Entry is the subset of a yc-oss directory entry we read.
@@ -59,11 +59,8 @@ type Record struct {
 //
 // The slug is normalize.CompanySlug, the key the catalogue actually stores companies
 // under — not normalize.Slug, which keeps the corporate form the catalogue strips.
-// Measured against live yc-oss (6202 records): 76 current and 369 former names slugged
-// to something no company row can contain, so the import silently created a reference
-// row instead of enriching the real company. Nothing reported it — loadStats.inserted
-// counted the orphan as new — while the employer kept no yc_batch/yc_status/yc_stage/
-// yc_flags, no badge and no yc_* filter.
+// Otherwise slugs carrying a corporate form match no company row, and the import silently
+// creates an orphan row instead of enriching the real company.
 func Map(e Entry) (Record, bool) {
 	name := strings.TrimSpace(e.Name)
 	slug := normalize.CompanySlug(name)
@@ -142,10 +139,8 @@ func flags(e Entry) []string {
 }
 
 // formerSlugs returns the company slugs of the entry's former names, dropping blanks;
-// used to match a company we ingest under an old name. normalize.CompanySlug for the
-// same reason Map uses it: these are looked up against the catalogue's company_slug,
-// and a former name written with its corporate form ("CircuitHub, Inc.") is exactly the
-// spelling a directory keeps and the catalogue never has.
+// used to match a company ingested under an old name. normalize.CompanySlug for the same
+// reason as Map: "CircuitHub, Inc." is a spelling a directory keeps and the catalogue never has.
 func formerSlugs(names []string) []string {
 	var out []string
 	for _, n := range names {

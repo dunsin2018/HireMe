@@ -5,10 +5,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/hardconstraint"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/hardconstraint"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestBuildHardConstraintInputs(t *testing.T) {

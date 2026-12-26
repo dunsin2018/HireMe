@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/location"
+	"github.com/strelov1/freehire/internal/dict/location"
 )
 
 // Found in review. Both are the same failure this package exists to prevent, reached by

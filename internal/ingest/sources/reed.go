@@ -19,7 +19,7 @@ import (
 // REED_API_KEY is configured (see All). The key is a secret and lives in the environment,
 // never in a board file.
 //
-// The API has no sector filter, only free-text keywords, and hireme is an IT board — so
+// The API has no sector filter, only free-text keywords, and HireMeToday is an IT board — so
 // the adapter enumerates a topical IT slice by searching a curated keyword set, unioning the
 // hits and deduping by Reed job id. The search list omits the employer's real apply URL and
 // truncates the description, so a job is fetched in detail for the full body and the employer's
@@ -47,7 +47,7 @@ const (
 )
 
 // reedKeywords is the curated IT/technology slice. The bare "IT" keyword is deliberately
-// omitted (it matches "IT support" and stray mentions, ~33k noisy hits); these terms keep
+// omitted (it matches "IT support" and stray mentions); these terms keep
 // the crawl to software/data/devops/cloud roles. Overlap across terms is deduped by job id,
 // and our classify/skilltag dictionaries drop anything non-IT that slips through.
 var reedKeywords = []string{
@@ -66,10 +66,10 @@ func NewReed(c HeaderJSONGetter, apiKey string) Source { return reed{http: c, ap
 func (reed) Provider() string { return "reed" }
 
 // reed needs no board id (one API), so its config carries no board.
-func (reed) boardless() {}
+func (reed) Boardless() {}
 
 // reed aggregates postings from many employers, so it stays in the source facet.
-func (reed) aggregator() {}
+func (reed) Aggregator() {}
 
 // reedSearchResponse is one search page; only the ids are read from the list (it truncates
 // the description and omits externalUrl — both come from the per-job detail).

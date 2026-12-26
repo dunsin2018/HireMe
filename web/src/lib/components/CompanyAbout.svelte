@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { Company } from '$lib/types';
-  import { companyDescription } from '$lib/companyDetails';
+  import type { Company } from '#lib/types.js';
+  import { companyDescription } from '#lib/companyDetails.js';
 
   // The company's full description as an "About" card in the jobs sidebar, under
   // Company facts, and in the job page's Company tab. The header only shows the derived
@@ -24,13 +24,10 @@
 
 {#if description}
   <section class="rounded-xl border border-border bg-card p-4">
-    <p class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">About</p>
+    <p class="mb-3 text-xs font-semibold text-muted-foreground">About</p>
     <p
       bind:this={para}
-      class={[
-        'whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground',
-        !expanded && 'line-clamp-3',
-      ]}
+      class={['whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground', !expanded && 'line-clamp-3']}
     >
       {description}
     </p>
@@ -38,6 +35,7 @@
       <button
         type="button"
         class="mt-2 text-sm font-medium text-primary hover:underline"
+        aria-expanded={expanded}
         onclick={() => (expanded = !expanded)}
       >
         {expanded ? 'Show less' : 'Show more'}

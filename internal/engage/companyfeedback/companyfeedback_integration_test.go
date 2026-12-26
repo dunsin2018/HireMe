@@ -13,9 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // fakePersonas hands out one fixed handle — Hide doesn't need a real persona
@@ -49,7 +49,7 @@ func newTestService(t *testing.T) (*Service, *pgxpool.Pool) {
 		`TRUNCATE company_feedback, company_feedback_reports, companies, users RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	return New(db.New(pool), pool, fakePersonas{}, Config{}), pool
+	return New(db.New(pool), pool, fakePersonas{}), pool
 }
 
 // Hide now reads the company slug (GetCompanyFeedbackSlug, unlocked) BEFORE locking

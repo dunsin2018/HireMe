@@ -5,12 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
-// greenhouseOnly is what this deployment can submit to unattended today: the chromedp fill
-// path covers Greenhouse alone (fillProviders in internal/api/atsapply). Everything else
-// tailors, gets reviewed, and then parks with a named reason.
+// greenhouseOnly is a deployment that can submit to Greenhouse alone. A fixture, so each test
+// reads the flag against a set it names rather than whatever atsapply covers today.
 var greenhouseOnly = map[string]bool{"greenhouse": true}
 
 func projector() Projector {
@@ -121,13 +120,11 @@ func TestPostingWithNoCapturedFormStillOffersAWayToApply(t *testing.T) {
 	if path.Type != "external_redirect" {
 		t.Errorf("type = %q, want external_redirect", path.Type)
 	}
-	// Unlike official_job_url, an apply path's URL is a link a candidate CLICKS, so it keeps
-	// the attribution tag jobview stamps on every outbound link.
-	if !strings.HasPrefix(path.URL, sourceJobURL) {
-		t.Errorf("url = %q, want the source's own link", path.URL)
+	if want := "https://hiremetoday.ca/api/v1/go/senior-go-engineer-at-acme?src=ojcp"; path.URL != want {
+		t.Errorf("url = %q, want the click redirect %q", path.URL, want)
 	}
-	if !strings.Contains(path.URL, "utm_source") {
-		t.Errorf("url = %q, want the outbound attribution kept on a clicked link", path.URL)
+	if posting.OfficialJobURL != sourceJobURL {
+		t.Errorf("official_job_url = %q, want it canonical: agents domain-verify on it", posting.OfficialJobURL)
 	}
 	if path.SupportsAgentSubmission {
 		t.Error("supports_agent_submission = true for a path we never captured a form for")
@@ -224,6 +221,30 @@ func TestSupportsAgentSubmissionSurvivesTheResumeUploadItself(t *testing.T) {
 	}
 }
 
+func TestSupportsAgentSubmissionKnowsTeamtailorsResumeControl(t *testing.T) {
+	// Teamtailor names its résumé control candidate[resume_remote_url] and labels it in the
+	// board's language. Read as some other file, it turned the flag false on every Teamtailor
+	// posting that requires a CV, most of them, while the worker was submitting them.
+	teamtailor := NewProjector(testOrigin, map[string]bool{"teamtailor": true})
+	resume := applyform.Field{ID: "candidate[resume_remote_url]", Label: "Ladda upp CV", Type: applyform.TypeFile, Required: true}
+	otherFile := applyform.Field{ID: "candidate[file_remote_url]", Label: "Additional files", Type: applyform.TypeFile, Required: true}
+
+	for name, tc := range map[string]struct {
+		fields []applyform.Field
+		want   bool
+	}{
+		"the résumé alone":                     {fields: []applyform.Field{resume}, want: true},
+		"the résumé and another required file": {fields: []applyform.Field{resume, otherFile}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			form := &applyform.Form{Provider: "teamtailor", Fields: tc.fields}
+			if got := teamtailor.JobPosting(openPosting(), form).ApplyPaths[0].SupportsAgentSubmission; got != tc.want {
+				t.Errorf("supports_agent_submission = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRequiredFieldsSayNothingAboutAQuestionNobodyCanName(t *testing.T) {
 	// An earlier version published the opaque platform identifier so an agent would at
 	// least count the question. That is worse than silence: "question_991" is not something
@@ -239,5 +260,48 @@ func TestRequiredFieldsSayNothingAboutAQuestionNobodyCanName(t *testing.T) {
 
 	if len(fields) != 0 {
 		t.Errorf("required_fields = %v, want nothing for an unnamed control", fields)
+	}
+}
+
+// An employer vacancy taking applications on HireMeToday has no outside page: the way to
+// apply is this platform's own page, which OJCP names platform_native. Its questions are
+// still published so an agent can prepare the candidate, but only a signed-in person can
+// send it.
+func TestDirectApplyPostingAppliesOnThisPlatform(t *testing.T) {
+	row := openPostingRow()
+	row.Source = "employer"
+	row.ExternalID = "HireMe:0b6f"
+	row.URL = ""
+	form := &applyform.Form{Provider: "HireMe", Fields: []applyform.Field{
+		{ID: "q1", Label: "Do you hold an EU work permit?", Type: applyform.TypeBoolean, Required: true},
+		{ID: "q2", Label: "Anything else?", Type: applyform.TypeText},
+	}}
+
+	for name, f := range map[string]*applyform.Form{"with questions": form, "no questions": nil} {
+		t.Run(name, func(t *testing.T) {
+			posting := projector().JobPosting(viewOf(row), f)
+			if len(posting.ApplyPaths) != 1 {
+				t.Fatalf("apply_paths = %d entries, want 1", len(posting.ApplyPaths))
+			}
+			path := posting.ApplyPaths[0]
+			if path.Type != "platform_native" {
+				t.Errorf("type = %q, want platform_native", path.Type)
+			}
+			if want := testOrigin + "/jobs/" + row.PublicSlug + "?utm_source=ojcp&utm_medium=agent"; path.URL != want {
+				t.Errorf("url = %q, want %q", path.URL, want)
+			}
+			if path.ATSProvider != "" {
+				t.Errorf("ats_provider = %q, want none — HireMeToday is not an ATS", path.ATSProvider)
+			}
+			if f != nil && !slices.Equal(path.RequiredFields, []string{"Do you hold an EU work permit?"}) {
+				t.Errorf("required_fields = %v", path.RequiredFields)
+			}
+			if path.SupportsAgentSubmission {
+				t.Error("supports_agent_submission = true, but only a signed-in candidate can apply")
+			}
+			if err := validateAgainstSchema(t, schemaJobPosting, posting); err != nil {
+				t.Fatalf("platform_native posting rejected: %v", err)
+			}
+		})
 	}
 }

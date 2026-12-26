@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in hireme behaves incorrectly.
+description: Something in freehire behaves incorrectly.
 labels: [bug]
 body:
   - type: markdown

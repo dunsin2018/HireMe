@@ -1,14 +1,21 @@
 <script lang="ts">
-  import { buildSignupsChart } from '$lib/signupsChart';
-  import { pickTickIndices } from '$lib/activityChart';
-  import { formatCount } from '$lib/utils';
-  import type { UserGrowthPoint } from '$lib/types';
+  import { buildSignupsChart } from '#lib/signupsChart.js';
+  import { pickTickIndices } from '#lib/activityChart.js';
+  import { chartTipPosition, nextChartIndex } from '#lib/chartKeys.js';
+  import { formatCount } from '#lib/utils.js';
+  import type { UserGrowthPoint } from '#lib/types.js';
 
   // A single-series bar chart of new members per day — the ActivityBars sibling
   // for signups, one bar per day instead of an added/removed pair. Hand-built SVG
   // scaled to its container width, no charting dependency, matching the site's
   // other bespoke charts. Geometry comes from the pure buildSignupsChart model.
-  let { points }: { points: UserGrowthPoint[] } = $props();
+  // `label` names the series (axis, tooltip, screen-reader list); `empty` is shown with no
+  // points. The defaults are the signups chart's own copy.
+  let {
+    points,
+    label = 'New members',
+    empty = 'No members yet.',
+  }: { points: Pick<UserGrowthPoint, 'date' | 'new'>[]; label?: string; empty?: string } = $props();
 
   const model = $derived(buildSignupsChart(points));
   const ticks = $derived(pickTickIndices(model.bars.length));
@@ -19,6 +26,27 @@
   let tipY = $state(0);
 
   const hoveredBar = $derived(hovered === null ? null : (model.bars[hovered] ?? null));
+
+  let chartEl = $state<HTMLDivElement | null>(null);
+  let valuesEl = $state<HTMLUListElement | null>(null);
+
+  function showBar(i: number) {
+    const bar = model.bars[i];
+    if (!bar) return;
+    hovered = i;
+    if (!chartEl) return;
+    const tip = chartTipPosition(chartEl, bar.centerX / model.width);
+    tipX = tip.x;
+    tipY = tip.y;
+  }
+
+  function onValueKey(e: KeyboardEvent) {
+    const i = nextChartIndex(e.key, hovered, model.bars.length);
+    if (i === null) return;
+    e.preventDefault();
+    showBar(i);
+    valuesEl?.querySelectorAll('button')[i]?.focus();
+  }
 
   function onMove(e: PointerEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -51,13 +79,14 @@
 </script>
 
 {#if model.bars.length === 0}
-  <p class="py-16 text-center text-sm text-muted-foreground">No members yet.</p>
+  <p class="py-16 text-center text-sm text-muted-foreground">{empty}</p>
 {:else}
   <figure class="flex flex-col gap-3">
     <div
       class="relative"
       role="img"
-      aria-label="New members per day"
+      aria-label={label}
+      bind:this={chartEl}
       onpointermove={onMove}
       onpointerleave={() => (hovered = null)}
     >
@@ -125,12 +154,25 @@
           <div class="mb-1 font-medium text-foreground">{fullDate(hoveredBar.date)}</div>
           <div class="flex items-center gap-1.5 text-muted-foreground">
             <span class="inline-block h-2 w-2 rounded-sm bg-primary"></span>
-            New members <span class="ml-auto font-medium text-foreground"
-              >{hoveredBar.new.toLocaleString()}</span
-            >
+            {label} <span class="ml-auto font-medium text-foreground">{hoveredBar.new.toLocaleString()}</span>
           </div>
         </div>
       {/if}
     </div>
+    <ul class="sr-only" bind:this={valuesEl}>
+      {#each model.bars as bar, i (bar.date)}
+        <li>
+          <button
+            type="button"
+            tabindex={i === (hovered ?? 0) ? 0 : -1}
+            onfocus={() => showBar(i)}
+            onkeydown={onValueKey}
+          >
+            {fullDate(bar.date)}: {bar.new.toLocaleString()}
+            {label.toLowerCase()}
+          </button>
+        </li>
+      {/each}
+    </ul>
   </figure>
 {/if}

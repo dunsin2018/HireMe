@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/wikicompany"
+	"github.com/strelov1/freehire/internal/job/wikicompany"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // fakeStore is a tiny in-memory stand-in for the companies table, reimplementing
@@ -233,7 +233,7 @@ func TestRunBackfill_PaginatesAcrossMultiplePages(t *testing.T) {
 }
 
 // TestRunBackfill_SkipsOverAFailingCompanyRatherThanAborting locks in the repo's
-// established convention (see backfill-talent-handle, discord-sync): a per-company
+// established convention (see backfill-talent-handle): a per-company
 // failure is counted and stepped over, never fatal to the whole run. Without this, a
 // single company whose name deterministically breaks the Wikidata lookup — a decode
 // error, an unexpected status doWithRetry doesn't retry — would become the first

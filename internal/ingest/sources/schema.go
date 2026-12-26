@@ -2,20 +2,52 @@ package sources
 
 import (
 	"bytes"
-	"encoding/json"
+	"math"
+	"slices"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // Shared schema.org JobPosting decode helpers. ATS boards that server-render (or inline) a
 // schema.org JobPosting ld+json block share the same field shapes; these types and mappers let
 // each adapter decode the common parts without redeclaring them.
 
-// schemaEmploymentType maps a schema.org JobPosting employmentType enum onto the hireme
+// IsTelecommute reports whether a schema.org JobPosting's jobLocationType states a fully
+// remote role: the enum is TELECOMMUTE, compared without regard to case or surrounding space,
+// since some boards write it in lower case.
+func IsTelecommute(jobLocationType string) bool {
+	return strings.EqualFold(strings.TrimSpace(jobLocationType), "TELECOMMUTE")
+}
+
+// oneOrMany decodes a schema.org field the site writes as either one value or an array of
+// them — employmentType ("FULL_TIME" or ["FULL_TIME","TEMPORARY"]), jobLocation,
+// applicantLocationRequirements. It dispatches on the leading byte and reports a body that is
+// neither, rather than trying one shape and falling back with the error dropped: that reads
+// ["US"] as one empty Place. null is "nothing stated" and decodes to one zero value.
+func oneOrMany[T any](raw json.RawMessage) ([]T, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) > 0 && raw[0] == '[' {
+		var many []T
+		if err := json.Unmarshal(raw, &many); err != nil {
+			return nil, err
+		}
+		return many, nil
+	}
+	var one T
+	if err := json.Unmarshal(raw, &one); err != nil {
+		return nil, err
+	}
+	return []T{one}, nil
+}
+
+// schemaEmploymentType maps a schema.org JobPosting employmentType enum onto the HireMeToday
 // vocabulary, returning "" for an unknown/absent value (e.g. "OTHER") so the description parser
-// decides. Shared by the ld+json adapters (northstone, briefhq, djinni, talentlyft, wantapply,
+// decides. Shared by the ld+json adapters (northstone, briefhq, djinni, talentlyft,
 // onstrider).
 func schemaEmploymentType(t string) string {
-	switch strings.ToUpper(strings.TrimSpace(t)) {
+	// "Full Time" (remotejobsfinder) reads as FULL_TIME.
+	switch strings.ReplaceAll(strings.ToUpper(strings.TrimSpace(t)), " ", "_") {
 	case "FULL_TIME":
 		return "full_time"
 	case "PART_TIME":
@@ -27,6 +59,78 @@ func schemaEmploymentType(t string) string {
 	default:
 		return ""
 	}
+}
+
+// schemaFirstEmploymentType reads a single enum or the first enum of a list for callers that store one type.
+func schemaFirstEmploymentType(raw json.RawMessage) string {
+	types, err := oneOrMany[string](raw)
+	if err != nil || len(types) == 0 {
+		return ""
+	}
+	return types[0]
+}
+
+// schemaFixedTermEmploymentType reads employmentType, a string or a list, for boards whose
+// TEMPORARY is a fixed-term EMPLOYMENT (a French CDD, a Swiss "befristet" post) rather than
+// contract work, so it states nothing on its own; the first value that does decide wins.
+// Shared by taleez, dualoo and refline.
+func schemaFixedTermEmploymentType(raw json.RawMessage) string {
+	types, err := oneOrMany[string](raw)
+	if err != nil {
+		return ""
+	}
+	for _, t := range types {
+		if strings.EqualFold(strings.TrimSpace(t), "TEMPORARY") {
+			continue
+		}
+		if et := schemaEmploymentType(t); et != "" {
+			return et
+		}
+	}
+	return ""
+}
+
+// schemaScheduleType maps an employmentType that may be a string or a list, for the Dutch public
+// boards whose TEMPORARY is NOT contract work: a government or university appointment starts as a
+// fixed-term contract, so most of their postings state TEMPORARY (werkenvoornederland,
+// academictransfer). Only an internship and a single
+// full- or part-time schedule are stated losslessly; anything else yields "".
+func schemaScheduleType(v any) string {
+	var types []string
+	switch t := v.(type) {
+	case string:
+		types = []string{t}
+	case []any:
+		for _, e := range t {
+			if s, ok := e.(string); ok {
+				types = append(types, s)
+			}
+		}
+	}
+	for _, t := range types {
+		if t == "INTERN" || t == "INTERNSHIP" {
+			return "internship"
+		}
+	}
+	if len(types) == 1 && (types[0] == "FULL_TIME" || types[0] == "PART_TIME") {
+		return schemaEmploymentType(types[0])
+	}
+	return ""
+}
+
+// schemaSalaryPeriods maps a schema.org QuantitativeValue unitText onto the HireMeToday salary
+// period vocabulary. WEEK has no counterpart there and yields "".
+var schemaSalaryPeriods = map[string]string{
+	"HOUR":  "hour",
+	"DAY":   "day",
+	"MONTH": "month",
+	"YEAR":  "year",
+}
+
+// schemaSalaryPeriod maps a JobPosting baseSalary's unitText onto the HireMeToday vocabulary,
+// returning "" for an absent or unmapped unit.
+func schemaSalaryPeriod(unit string) string {
+	return schemaSalaryPeriods[strings.ToUpper(strings.TrimSpace(unit))]
 }
 
 // schemaAddress is a schema.org PostalAddress as ATS JobPosting ld+json emits it. The ld+json
@@ -50,27 +154,35 @@ type schemaPlace struct {
 }
 
 // schemaPlaces decodes JobPosting.jobLocation, which ATS ld+json emits as EITHER a single Place
-// object (single-location jobs) OR an array of them (multi-location), normalizing both to a
-// slice. Without this a single-object jobLocation fails to unmarshal into a []schemaPlace and the
-// whole posting is silently dropped. Shared by icims, jobvite, and twogis.
+// object OR an array of them, normalizing both to a slice. Without this a single-object
+// jobLocation fails to unmarshal into a []schemaPlace and the whole posting is silently
+// dropped.
 type schemaPlaces []schemaPlace
 
 func (p *schemaPlaces) UnmarshalJSON(b []byte) error {
-	trimmed := bytes.TrimSpace(b)
-	if len(trimmed) > 0 && trimmed[0] == '[' {
-		var arr []schemaPlace
-		if err := json.Unmarshal(trimmed, &arr); err != nil {
-			return err
-		}
-		*p = arr
-		return nil
-	}
-	var one schemaPlace
-	if err := json.Unmarshal(trimmed, &one); err != nil {
+	places, err := oneOrMany[schemaPlace](b)
+	if err != nil {
 		return err
 	}
-	*p = []schemaPlace{one}
+	*p = places
 	return nil
+}
+
+// schemaPlacesLocation renders a JobPosting's places as "Locality, Region" entries joined by
+// "; ", with the countries their addresses state. Shared by dualoo and refline.
+func schemaPlacesLocation(places schemaPlaces) (string, []string) {
+	var locs, countries []string
+	for _, pl := range places {
+		if loc := joinNonEmpty(pl.Address.AddressLocality, pl.Address.AddressRegion); loc != "" && !slices.Contains(locs, loc) {
+			locs = append(locs, loc)
+		}
+		for _, c := range countryFromCode(pl.Address.AddressCountry) {
+			if !slices.Contains(countries, c) {
+				countries = append(countries, c)
+			}
+		}
+	}
+	return strings.Join(locs, "; "), countries
 }
 
 // schemaNamedArea is one schema.org node that carries just a name — a Country, AdministrativeArea,
@@ -82,29 +194,19 @@ type schemaNamedArea struct {
 
 // schemaNamedAreas decodes JobPosting.applicantLocationRequirements the same way schemaPlaces
 // decodes jobLocation: the schema.org spec allows EITHER a single node (one country a fully-
-// remote posting is open to) OR an array of them (several), and Go's json.Unmarshal errors on a
-// bare-object field asked to decode a JSON array — not silently, but by returning a non-nil error
-// from the TOP-LEVEL Unmarshal call even though every other field in the same object decoded
-// correctly. A caller that treats "err != nil" as "no usable JobPosting" (as ldJobPosting's own
-// callers do) then drops the WHOLE posting over one field's shape, not just the location. Shared
-// by any ld+json adapter reading this field.
+// remote posting is open to) OR an array of them (several), and json.Unmarshal of an array into
+// a bare-object field returns an error from the TOP-LEVEL call even though every other field
+// decoded. A caller that treats that as "no usable JobPosting" (as ldJobPosting's callers do)
+// would drop the WHOLE posting over one field's shape. Shared by any ld+json adapter reading
+// this field.
 type schemaNamedAreas []schemaNamedArea
 
 func (a *schemaNamedAreas) UnmarshalJSON(b []byte) error {
-	trimmed := bytes.TrimSpace(b)
-	if len(trimmed) > 0 && trimmed[0] == '[' {
-		var arr []schemaNamedArea
-		if err := json.Unmarshal(trimmed, &arr); err != nil {
-			return err
-		}
-		*a = arr
-		return nil
-	}
-	var one schemaNamedArea
-	if err := json.Unmarshal(trimmed, &one); err != nil {
+	areas, err := oneOrMany[schemaNamedArea](b)
+	if err != nil {
 		return err
 	}
-	*a = []schemaNamedArea{one}
+	*a = areas
 	return nil
 }
 
@@ -115,4 +217,41 @@ func (a schemaNamedAreas) Names() []string {
 		names = append(names, n.Name)
 	}
 	return names
+}
+
+// schemaMonetaryAmount is a JobPosting baseSalary whose figures are JSON numbers: one value, or a
+// minValue/maxValue pair, per unitText.
+type schemaMonetaryAmount struct {
+	Currency string `json:"currency"`
+	Value    struct {
+		Value    float64 `json:"value"`
+		MinValue float64 `json:"minValue"`
+		MaxValue float64 `json:"maxValue"`
+		UnitText string  `json:"unitText"`
+	} `json:"value"`
+}
+
+// apply sets the job's salary when the amount is in currency and names a period the vocabulary
+// knows. A lone value is both ends of the range.
+func (a *schemaMonetaryAmount) apply(j *Job, currency string) {
+	if a == nil || !strings.EqualFold(strings.TrimSpace(a.Currency), currency) {
+		return
+	}
+	period := schemaSalaryPeriod(a.Value.UnitText)
+	lo, hi := roundedAmount(a.Value.MinValue, a.Value.Value), roundedAmount(a.Value.MaxValue, a.Value.Value)
+	if period == "" || (lo == nil && hi == nil) {
+		return
+	}
+	j.SalaryMin, j.SalaryMax, j.SalaryCurrency, j.SalaryPeriod = lo, hi, currency, period
+}
+
+// roundedAmount rounds the first positive figure, or nil when none is.
+func roundedAmount(vals ...float64) *int {
+	for _, v := range vals {
+		if v > 0 {
+			r := int(math.Round(v))
+			return &r
+		}
+	}
+	return nil
 }

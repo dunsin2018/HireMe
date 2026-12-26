@@ -1,13 +1,9 @@
-// Package broadcast sends one-off campaigns: a single letter to the whole audience,
-// on a date someone picked.
+// Package broadcast sends one-off campaigns: one letter to the whole audience on a date someone picked.
 //
-// It is the sibling of internal/engage/onboarding and shares its shape — same shell, same
-// human sender, same Reply-To — but not its pacing. A drip decides *when* a person
-// is ready for the next letter; a campaign has one moment and everyone gets it at
-// once. That difference is the reason for a separate ledger: an accidental repeat
-// hits the entire list rather than one account.
+// Sibling of internal/engage/onboarding (same shell, human sender, Reply-To) but not its pacing:
+// a campaign reaches everyone at once, so it has its own ledger; an accidental repeat hits the entire list.
 //
-// Adding a campaign is adding an entry to `campaigns`. Nothing else changes.
+// Adding a campaign is adding an entry to `campaigns`.
 package broadcast
 
 import (
@@ -17,19 +13,11 @@ import (
 	"html/template"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/foundermail"
+	"github.com/strelov1/freehire/internal/engage/mailtpl"
 )
-
-// Sender delivers one rendered message with a Reply-To, as internal/engage/onboarding does:
-// a campaign is signed by a person and invites an answer.
-type Sender interface {
-	Send(ctx context.Context, m emailnotify.Message) error
-}
-
-// senderName is the display name in the recipient's message list.
-const senderName = "Dunsin from HireMe"
 
 // Campaign is one letter: what the inbox shows, what the card says, and the
 // plain-text alternative.
@@ -41,34 +29,36 @@ type Campaign struct {
 	Preheader string
 	Heading   string
 	body      *template.Template
-	// text takes the origin for the same reason the HTML side does: a campaign that
-	// links into hireme itself cannot spell the URL as a constant, and the previews
-	// render against a relative base. Campaigns that only link outward ignore it.
+	// text takes the origin like the HTML side: a campaign linking into HireMeToday cannot spell the URL
+	// as a constant. Campaigns that only link outward ignore it.
 	text func(base string) string
+	// Timezones limits the audience to accounts whose stored timezone is listed; empty sends to everyone.
+	// There is no country column, so an account that never reported a timezone is never reached.
+	Timezones []string
+	// DataPlanOnly limits the audience to accounts holding a live Data plan.
+	DataPlanOnly bool
+	// APIPlanOnly limits the audience to accounts holding a live API plan and no live Data plan.
+	APIPlanOnly bool
+	// Half limits a run to one side of a split test, "a" or "b". Empty sends to everyone.
+	// Lookup returns a copy, so setting it for one run leaves the registry alone.
+	Half string
 }
 
 // Mailer renders and sends campaigns.
 type Mailer struct {
-	sender  Sender
-	from    string
-	replyTo string
+	*foundermail.Mailer
 	baseURL string
 	layout  *mailtpl.Layout
-	links   *emailprefs.Links
 }
 
-// NewMailer builds a Mailer. replyTo is the human inbox that answers; as with the
-// onboarding sequence, a campaign signed by a person and answerable by nobody is
-// worse than no campaign, so the caller is expected to require it.
-func NewMailer(sender Sender, from, replyTo, baseURL string, links *emailprefs.Links) *Mailer {
+// NewMailer builds a Mailer. replyTo is the human inbox that answers; a campaign signed by a person
+// and answerable by nobody is worse than none, so the caller is expected to require it.
+func NewMailer(sender emailnotify.Sender, from, replyTo, baseURL string, links *emailprefs.Links) *Mailer {
 	base := strings.TrimRight(baseURL, "/")
 	return &Mailer{
-		sender:  sender,
-		from:    emailnotify.From(senderName, from),
-		replyTo: replyTo,
+		Mailer:  foundermail.New(sender, from, replyTo, links),
 		baseURL: base,
 		layout:  mailtpl.New(base),
-		links:   links,
 	}
 }
 
@@ -78,7 +68,7 @@ func (m *Mailer) Send(ctx context.Context, c Campaign, userID int64, to string) 
 	if err := c.body.Execute(&body, m.assets()); err != nil {
 		return fmt.Errorf("broadcast: rendering %s: %w", c.Name, err)
 	}
-	unsubscribe, err := m.links.For(userID, emailprefs.GroupNews)
+	unsubscribe, err := m.Unsubscribe(userID)
 	if err != nil {
 		return fmt.Errorf("broadcast: unsubscribe link for user %d: %w", userID, err)
 	}
@@ -86,32 +76,32 @@ func (m *Mailer) Send(ctx context.Context, c Campaign, userID int64, to string) 
 		Preheader:      c.Preheader,
 		Heading:        c.Heading,
 		Content:        template.HTML(body.String()), //nolint:gosec // trusted templates over package constants; no user data reaches them
-		Footer:         "You’re getting this because you signed up for hireme.",
+		Footer:         "You’re getting this because you signed up for HireMeToday.",
 		UnsubscribeURL: unsubscribe,
 	})
-	return m.sender.Send(ctx, emailnotify.Message{
-		From: m.from, To: to, ReplyTo: m.replyTo, Subject: c.Subject,
-		HTML: html, Text: c.text(m.baseURL) + emailprefs.TextFooter(unsubscribe),
-		Group: emailprefs.GroupNews, UnsubscribeURL: unsubscribe,
+	return m.Mailer.Send(ctx, to, unsubscribe, emailnotify.Message{
+		Subject: c.Subject, HTML: html, Text: c.text(m.baseURL) + emailprefs.TextFooter(unsubscribe),
+		Campaign: c.Name, Variant: c.Half,
 	})
 }
 
-// assets is what the campaign templates render from: the image URLs, which depend on
-// the origin and so cannot be baked into the copy, and the two outward links that
-// ride beside their marks. Each link sits next to its own icon here because a
-// campaign showing one mark and linking somewhere else is the mistake worth making
-// impossible.
+// assets is what the campaign templates render from: image URLs and site links,
+// all origin-dependent so previews render against their own base.
 type assets struct {
-	PortraitURL  string
-	DiscordIcon  string
-	DiscordURL   string
-	LinkedInIcon string
-	LinkedInURL  string
+	LogoURL        string
+	BuddiesURL     string
+	BuddiesDemoURL string
+	PricingURL     string
+	DataDocsURL    string
 }
 
 func (m *Mailer) assets() assets {
 	return assets{
-		PortraitURL:  m.baseURL + "/email-logo.png",
+		LogoURL:        m.baseURL + "/email-logo.png",
+		BuddiesURL:     m.baseURL + "/features/interview-buddies",
+		BuddiesDemoURL: m.baseURL + "/email-buddies-demo.gif",
+		PricingURL:     m.baseURL + "/pricing",
+		DataDocsURL:    m.baseURL + "/docs/api/data",
 	}
 }
 

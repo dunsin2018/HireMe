@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 // canonicalFormList is the one file allowed to enumerate corporate forms.

@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { COLLECTIONS, AI_ARCHETYPE_VALUES, ROLE_TYPE_VALUES } from './generated/contracts';
-import {
-  cityOption,
-  collapseCities,
-  countryFromSlug,
-  countryLabel,
-  countrySlug,
-  dynamicLabel,
-  FACETS,
-  slugifiedCountries,
-} from './facets';
+import { countryLabel, COUNTRY_OPTIONS, dynamicLabel, FACETS } from './facets';
+import { countryFromSlug, countrySlug, slugifiedCountries } from './countrySlugs';
+import { rankOptionMatches, cityOption, collapseCities } from './facetOptions';
 
 const collectionOptions = () => FACETS.find((f) => f.param === 'collections')?.options ?? [];
 
@@ -42,9 +35,7 @@ describe('the role_type facet', () => {
   // that it is not. Labelling the excluded state "individual contributor" would turn
   // a known unknown into a false claim, so no label here may say it.
   it('never labels any value as individual contributor', () => {
-    const labels = (FACETS.find((f) => f.param === 'role_type')?.options ?? []).map((o) =>
-      o.label.toLowerCase(),
-    );
+    const labels = (FACETS.find((f) => f.param === 'role_type')?.options ?? []).map((o) => o.label.toLowerCase());
     for (const label of labels) {
       expect(label).not.toContain('individual contributor');
       expect(label).not.toMatch(/\bic\b/);
@@ -136,6 +127,15 @@ describe('collapseCities', () => {
   });
 });
 
+describe('the country options', () => {
+  it('offers Kosovo, which the location dictionary emits though ISO never assigned it', () => {
+    // 'xk' is user-assigned, so an ISO-only list silently left out the one country a
+    // posting could carry and no picker could select (HireMe#3847).
+    expect(COUNTRY_OPTIONS.find((o) => o.value === 'xk')?.label).toBe('Kosovo');
+    expect(countryFromSlug('kosovo')).toBe('xk');
+  });
+});
+
 describe('the country slug index', () => {
   it('slugifies the English name, not the ISO code — the code is not what anyone searches', () => {
     expect(countrySlug('de')).toBe('germany');
@@ -213,5 +213,30 @@ describe('dynamicLabel', () => {
 
   it('still passes through a facet with no label map of its own', () => {
     expect(dynamicLabel('some_other_facet', 'raw-value')).toBe('raw-value');
+  });
+});
+
+describe('rankOptionMatches', () => {
+  // Ordered as the picker hands them over: busiest first.
+  const opts = [
+    { value: 'solana', label: 'Solana' },
+    { value: 'go', label: 'Go' },
+    { value: 'google-cloud', label: 'Google Cloud' },
+    { value: 'django', label: 'Django' },
+  ];
+  const aliases = { go: ['golang'], 'google-cloud': ['gcp'] };
+
+  // "golang" is one typo-budget away from "solana", and the busier skill used to win.
+  it('puts an alias spelled out in full ahead of a typo match', () => {
+    expect(rankOptionMatches(opts, 'golang', aliases).map((o) => o.value)).toEqual(['go', 'solana']);
+  });
+
+  it('ranks an exact label, then a prefix, then a match inside the word', () => {
+    expect(rankOptionMatches(opts, 'go', aliases).map((o) => o.value)).toEqual(['go', 'google-cloud', 'django']);
+  });
+
+  it('keeps the given order within a tier', () => {
+    expect(rankOptionMatches(opts, 'gcp', aliases).map((o) => o.value)).toEqual(['google-cloud']);
+    expect(rankOptionMatches(opts, '', aliases).map((o) => o.value)).toEqual(opts.map((o) => o.value));
   });
 });

@@ -12,7 +12,7 @@ const { reseedBaseCv, askCvRefresh } = vi.hoisted(() => ({
 }));
 
 const { StubApiError } = vi.hoisted(() => ({
-  StubApiError: class StubApiError extends Error {
+  StubApiError: class extends Error {
     constructor(
       public status: number,
       message: string,
@@ -23,9 +23,9 @@ const { StubApiError } = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
-vi.mock('$lib/api', () => ({ api: { reseedBaseCv }, ApiError: StubApiError }));
-vi.mock('$lib/cvRefreshDialog.svelte', () => ({ askCvRefresh }));
-vi.mock('$lib/components/ExperienceBankView.svelte', async () => ({
+vi.mock('#lib/api.js', () => ({ api: { reseedBaseCv }, ApiError: StubApiError }));
+vi.mock('#lib/cvRefreshDialog.svelte.js', () => ({ askCvRefresh }));
+vi.mock('#lib/components/ExperienceBankView.svelte', async () => ({
   default: (await import('./ExperienceBankViewStub.svelte')).default,
 }));
 
@@ -50,9 +50,7 @@ describe('experience page: base-CV refresh error', () => {
 
     await triggerBankMutated();
 
-    expect(
-      await screen.findByText(/Staff Engineer at Contoso already has 20 bullets/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Staff Engineer at Contoso already has 20 bullets/)).toBeTruthy();
   });
 
   it('falls back to a generic message when the failure carries no useful message', async () => {
@@ -62,9 +60,7 @@ describe('experience page: base-CV refresh error', () => {
     await triggerBankMutated();
 
     expect(
-      await screen.findByText(
-        'Could not update your base CV. Try Reset from résumé in a tailoring workspace.',
-      ),
+      await screen.findByText('Could not update your base CV. Try Reset from résumé in a tailoring workspace.'),
     ).toBeTruthy();
   });
 });

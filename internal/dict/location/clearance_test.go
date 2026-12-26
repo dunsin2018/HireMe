@@ -49,6 +49,20 @@ func TestRequiresClearanceFromDescription(t *testing.T) {
 		{"medical clearance", "Medical clearance is required before your start date.", false},
 		{"clearance sale", "Plan the seasonal clearance sale campaign.", false},
 
+		// False friends found in the 2026-10-31 sample of clearance-marked postings:
+		// the US employer's statutory notice and a tuberculosis test.
+		{"polygraph protection act", "Know your rights: Employee Polygraph Protection Act (EPPA) poster.", false},
+		{"tb clearance", "TB clearance required (if applicable by location).", false},
+
+		// A question-form field states the requirement only by its answer. A Workday
+		// template carries it on every posting, answered "No" or left blank far more
+		// often than "Yes".
+		{"question field answered no", "<p><b>Government Clearance Required?</b> No</p>", false},
+		{"question field left blank", "<p><b>Government Clearance Required?</b></p><p><b>Job Posting End Date</b></p>", false},
+		{"question field answered yes", "<p><b>Government Clearance Required?</b> Yes</p>", true},
+		// ...but a doubled "??" is an emoji bullet a lossy feed mangled, not a question.
+		{"mangled emoji bullet", "?? Active SC clearance required ?? Contract until March", true},
+
 		// A bare mention of the word alone is never enough.
 		{"bare clearance token", "Clearance specialist for a central billing team.", false},
 
@@ -100,6 +114,11 @@ func TestRequiresClearanceLabelledField(t *testing.T) {
 		{"clearance level label", "Clearance Level: Public Trust (Secret eligibility)", true},
 		{"clearance type label", "CLEARANCE TYPE: Polygraph\nTRAVEL: 10%", true},
 		{"clearance required yes", "CLEARANCE REQUIRED FOR START: Yes", true},
+		{"security clearance required", "<p>Security Clearance: Required</p>", true},
+		{"medical clearance field", "<p><b>Medical Clearance:</b> Required</p>", false},
+		{"drug screen clearance field", "<p>Background check and drug screen clearance: required</p>", false},
+		{"customs clearance field", "<p>Customs Clearance: 3+ years experience required</p>", false},
+		{"health clearance field", "<p>Health Clearance: Required</p>", false},
 		{"ability to obtain", "Clearance Required: Ability to Obtain Public Trust", true},
 
 		// A label that denies the requirement must not mark the posting.
@@ -150,6 +169,11 @@ func TestRequiresClearanceLabelledField(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := RequiresClearanceFromDescription(tt.desc); got != tt.want {
 				t.Errorf("RequiresClearanceFromDescription(%q) = %v, want %v", tt.desc, got, tt.want)
+			}
+			if !tt.want {
+				if levels := ClearanceLevelsFromDescription(tt.desc); levels != nil {
+					t.Errorf("ClearanceLevelsFromDescription(%q) = %v, want nil", tt.desc, levels)
+				}
 			}
 		})
 	}

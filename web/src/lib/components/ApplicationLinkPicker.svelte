@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Search } from '@lucide/svelte';
   import { messages } from './ApplicationLinkPicker.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
 
   interface PickerApp {
     slug: string;
@@ -35,11 +35,24 @@
     open = false;
     q = '';
   }
+
+  let trigger = $state<HTMLButtonElement>();
+
+  // Escape closes the popover and hands focus back to its trigger. Stopped here so a
+  // surrounding dialog's own Escape handler doesn't close along with it.
+  function onkeydown(e: KeyboardEvent) {
+    if (!open || e.key !== 'Escape') return;
+    e.stopPropagation();
+    open = false;
+    trigger?.focus();
+  }
 </script>
 
-<div class="relative inline-block">
+<div class="relative inline-block" {onkeydown} role="presentation">
   <button
+    bind:this={trigger}
     type="button"
+    aria-expanded={open}
     onclick={() => (open = !open)}
     class="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-brand-ring hover:text-foreground"
   >
@@ -55,15 +68,15 @@
       onclick={() => (open = false)}
     ></button>
 
-    <div
-      class="absolute left-0 z-20 mt-1 w-64 overflow-hidden rounded-md border border-border bg-background shadow-md"
-    >
+    <div class="absolute left-0 z-20 mt-1 w-64 overflow-hidden rounded-md border border-border bg-background shadow-md">
       {#if loading}
         <p class="p-3 text-xs text-muted-foreground">{s.loadingApps}</p>
       {:else if applications.length === 0}
         <p class="p-3 text-xs text-muted-foreground">{s.empty}</p>
       {:else}
-        <div class="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-ring">
+        <div
+          class="flex items-center gap-1.5 border-b border-border px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-ring"
+        >
           <Search class="size-3.5 shrink-0 text-muted-foreground" />
           <input
             bind:value={q}

@@ -2,7 +2,6 @@ package llmkey
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -10,18 +9,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // templateKey is the virtual key every minted credential copies its provider policy from.
 // Naming it once here keeps the fake and the assertions from drifting apart.
-const templateKey = "vk-hireme-service"
+const templateKey = "vk-HireMe-service"
 
 // templatePath is where the fake serves that key.
 const templatePath = "/api/governance/virtual-keys/" + templateKey
 
 // templateBody is a plausible answer for a policy read, including the one asymmetry that
 // matters: the gateway returns key_ids as null where a write requires ["*"].
-const templateBody = `{"virtual_key":{"id":"vk-hireme-service","value":"sk-bf-svc","provider_configs":[
+const templateBody = `{"virtual_key":{"id":"vk-HireMe-service","value":"sk-bf-svc","provider_configs":[
 	{"provider":"zai","weight":0.7,"allowed_models":["flagship","mid"],"key_ids":null},
 	{"provider":"gemini","weight":0.2,"allowed_models":["flagship","mid"],"key_ids":null}]}}`
 
@@ -131,7 +132,7 @@ func TestMintNamesTheAccountOnTheGateway(t *testing.T) {
 	}
 	// The account has to be legible in the gateway's own listings, or a key found there
 	// belongs to nobody anybody can name.
-	if name, _ := got.body["name"].(string); name != "hireme-user-42" {
+	if name, _ := got.body["name"].(string); name != "HireMe-user-42" {
 		t.Errorf("name = %v, want a recognisable per-user name", got.body["name"])
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/job"
 )
 
 type fakeExtractor struct {

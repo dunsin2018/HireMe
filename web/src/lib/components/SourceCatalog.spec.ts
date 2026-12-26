@@ -1,14 +1,22 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { SourceEntry } from '$lib/types';
+import type { SourceEntry } from '#lib/types.js';
 import SourceCatalog from './SourceCatalog.svelte';
 
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
+vi.mock('$app/paths', () => ({
+  // Fills a route's [params] the way SvelteKit does, so hrefs read as real paths.
+  resolve: (path: string, params: Record<string, string> = {}) =>
+    path.replace(/\[(\w+)\]/g, (_, key: string) => params[key] ?? ''),
+  base: '',
+  assets: '',
+}));
 
 function entry(over: Partial<SourceEntry> & { source: string }): SourceEntry {
   return {
     kind: 'ats',
-      jobs: null,
+    adapter: true,
+    jobs: null,
     health: null,
     ...over,
   };
@@ -45,6 +53,13 @@ describe('SourceCatalog', () => {
     const link = screen.getByRole('link', { name: /900 jobs/ });
     expect(link.getAttribute('href')).toBe('/jobs?source=greenhouse');
     expect(screen.queryByText(/1,200/)).toBeNull();
+  });
+
+  it('links the name of a platform that has its own page to that page', () => {
+    render(SourceCatalog, { sources: [greenhouse, adzuna] });
+
+    expect(screen.getByRole('link', { name: 'Greenhouse' }).getAttribute('href')).toBe('/sources/greenhouse');
+    expect(screen.queryByRole('link', { name: 'Adzuna' })).toBeNull();
   });
 
   it('never calls unmatched postings exclusive', () => {
@@ -144,7 +159,7 @@ describe('SourceCatalog', () => {
     render(SourceCatalog, {
       sources: [
         entry({ source: 'greenhouse', kind: 'ats', health: null }),
-        entry({ source: 'telegram', kind: 'other', health: null }),
+        entry({ source: 'telegram', kind: 'social', adapter: false, health: null }),
       ],
     });
 
@@ -188,7 +203,7 @@ describe('SourceCatalog', () => {
     expect(img?.getAttribute('loading')).toBe('lazy');
   });
 
-  it('resolves a logo by the source\'s display name, not by a posting host', async () => {
+  it("resolves a logo by the source's display name, not by a posting host", async () => {
     // The logo proxy resolves a BRAND from a name — its own doc comment says so. A host is
     // either a 404 (a per-tenant subdomain like jobs.smartrecruiters.com) or, worse, the
     // right image for the wrong company (an employer's own domain: bankrate.com came back

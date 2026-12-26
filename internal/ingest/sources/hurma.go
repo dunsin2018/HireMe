@@ -3,8 +3,9 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // hurma adapts Hurma career sites. Hurma hosts each employer on its own subdomain
@@ -167,7 +168,7 @@ func hurmaDescription(d hurmaDetail) string {
 }
 
 // hurmaEmploymentType maps Hurma's free-text work_types ("Full-time, Remote work") onto the
-// hireme vocabulary from its first employment token, returning "" for an unknown/absent
+// HireMeToday vocabulary from its first employment token, returning "" for an unknown/absent
 // value so the description parser decides.
 func hurmaEmploymentType(workTypes string) string {
 	for _, part := range strings.Split(workTypes, ",") {

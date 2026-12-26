@@ -1,9 +1,9 @@
 <script lang="ts">
   // The Scalar mount + theme bridge shared by /docs/api and /docs/api/internal — the
   // only thing that differs between the two pages is which spec `config` points at.
-  // `scalarHtml` is the SSR fragment from the page's own +page.server.ts (same config,
-  // rendered via renderApiReferenceToString); this hydrates it client-side.
-  import { themeStore } from '$lib/theme.svelte';
+  // `scalarHtml` is the build-time fragment from the page's own +page.server.ts (same
+  // config, rendered via renderApiReferenceToString); this hydrates it client-side.
+  import { themeStore } from '#lib/theme.svelte.js';
   import type { ApiReferenceInstance, AnyApiReferenceConfiguration } from '@scalar/types/api-reference';
   import '@scalar/api-reference/style.css';
 
@@ -40,7 +40,7 @@
 <style>
   /* Map Scalar's own theme surface onto the design system's live tokens (not a
      static snapshot) so it tracks the site's light/dark toggle automatically —
-     see openspec/changes/migrate-api-docs-scalar/design.md, Decision 6.
+     see openspec/changes/archive/2026-09-08-migrate-api-docs-scalar/design.md, Decision 6.
 
      Targets `.light-mode`/`.dark-mode` unscoped, not `#scalar-app` or any
      selector requiring them as its descendant: Scalar's `useColorMode` applies
@@ -102,8 +102,13 @@
      the pane" into a swipeable table instead of a layout overflow. The Values
      column still wraps normally at its own commas/spaces either way — only a
      single unbroken word (a param name, a short label) was ever forced this
-     narrow. */
+     narrow.
+
+     `display: block` is what lets that `overflow-x` apply: a `display: table` box
+     ignores it, so the API plans tier table (seven columns) ran under the
+     right-hand request pane at 1280-1536px. */
   :global(.scalar-app .markdown table) {
+    display: block;
     table-layout: auto !important;
     overflow-x: auto !important;
     max-width: 100%;

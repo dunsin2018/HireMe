@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvmatch"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvmatch"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
 )
 
 // A job-match score is assembled from the rendered text, the vacancy and the cached

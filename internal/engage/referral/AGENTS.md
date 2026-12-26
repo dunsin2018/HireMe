@@ -9,6 +9,11 @@ routes `/me/referrals/*` behind cookie-or-key auth, the moderation queue under
 `/referrals/offers/*` behind the moderator gate (referrals.go:37-53).
 
 ## Always true
+- **A built CV must fit the request.** `ListReferralCVs` is both what the form offers and
+  what `CreateRequest` checks: a CV the seeker tailored for the request's vacancy, or — with
+  no vacancy (asked from the company page) — for any vacancy at the company. A base CV or one
+  tailored for another company is the wrong document to show this company's employee; the
+  form once listed every CV the seeker owned and led with exactly that.
 - **A request is company-scoped, not referrer-addressed.** Every approved referrer of the
   company sees it, and whichever one acts records the outcome — a second actor gets
   `ErrRequestNotOpen` (the status guard in SQL maps to it). This is what keeps the referrer
@@ -46,6 +51,4 @@ Wiring is in handler.go:484-513: the SES client (reusing the notify worker's AWS
 `NotifyEmailFrom`) and the Telegram bot are both optional — nil disables that channel, and
 a referrer with no enabled channel still sees requests in-cabinet. Proof CVs go through
 `cfg.Blob` (the S3_* blob store); `CabinetURL` is `FrontendOrigin` +
-`/my/referrals?tab=incoming` (handler.go:510). `Config.DailyRequestCap` is a rolling-24h
-per-seeker request limit (0 → `DefaultDailyRequestCap` = 10, referral.go:46-48); requests
-are free but spam-resistant. `Config.Now` is the injectable clock for tests.
+`/my/referrals/incoming` (handler.go:942; the old `?tab=incoming` address, still in sent emails, redirects there). Request-frequency limits are configured in freehire-ops.

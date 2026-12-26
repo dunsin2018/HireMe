@@ -5,18 +5,8 @@
 // registered device (via internal/platform/testdb's throwaway, fully-migrated Postgres),
 // and soft-skips cleanly when the account has none.
 //
-// job_closed is deliberately the kind exercised here: its actionable() re-check
-// (internal/engage/nudge/nudge.go) only requires the application to still sit in a
-// silence-accruing stage — unlike follow_up/interview_prep it does not depend on
-// re-deriving elapsed silence or a live stage_set event. The job's closed_at is
-// seeded outside JobClosedWindowDays (the default 7-day MATCH window) so
-// Runner.match's own ListJobClosedCandidates scan never picks up this
-// application — avoiding its auto-expire side effect (match() drives the stage
-// to `expired` for every job-closed candidate it finds, which would flip the
-// very stage actionable() re-checks before delivery even runs). The nudge here
-// is inserted directly as an already-pending application_nudges row instead,
-// so only Runner.deliver (claim → actionable re-check → PushNotifier.Send) is
-// exercised, exactly what this task is about.
+// The listing is old enough to skip new closure notifications. Tracker settlement
+// still expires the application; the seeded pending notification must survive it.
 //
 // Run with: go test -tags=integration ./internal/engage/nudge/
 // Requires Docker (testcontainers spins up a throwaway Postgres with the
@@ -30,9 +20,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/engage/notify"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // integrationPushTransport is a DB-free pushnotify.Notifier recording every send.
@@ -56,8 +46,7 @@ func seedNudgeIntegrationUser(t *testing.T, pool *pgxpool.Pool, email string) in
 }
 
 // seedClosedJob inserts a job that closed well outside the default
-// JobClosedWindowDays (7 days), so Runner.match's own candidate scan never
-// picks it up (see the package doc above for why that matters here).
+// JobClosedWindowDays (7 days), so settlement does not create a new notification.
 func seedClosedJob(t *testing.T, pool *pgxpool.Pool, externalID string) int64 {
 	t.Helper()
 	var id int64
@@ -97,7 +86,7 @@ func seedPendingJobClosedNudge(t *testing.T, pool *pgxpool.Pool, userID, jobID i
 	var id int64
 	if err := pool.QueryRow(context.Background(),
 		`INSERT INTO application_nudges (user_id, job_id, kind, episode_key, status)
-		 VALUES ($1, $2, 'job_closed', now(), 'pending') RETURNING id`,
+		 SELECT $1, $2, 'job_closed', closed_at, 'pending' FROM jobs WHERE id = $2 RETURNING id`,
 		userID, jobID).Scan(&id); err != nil {
 		t.Fatalf("insert application_nudges: %v", err)
 	}
@@ -154,7 +143,7 @@ func TestPushNotifier_Integration_DeliversToARegisteredDevice(t *testing.T) {
 	}
 }
 
-func TestPushNotifier_Integration_SoftSkipsWithNoRegisteredDevice(t *testing.T) {
+func TestPushNotifier_Integration_CancelsWithNoRegisteredDevice(t *testing.T) {
 	pool := testdb.Pool(t)
 	queries := db.New(pool)
 	ctx := context.Background()
@@ -163,8 +152,9 @@ func TestPushNotifier_Integration_SoftSkipsWithNoRegisteredDevice(t *testing.T) 
 	jobID := seedClosedJob(t, pool, "push-nudge-softskip")
 	seedApplication(t, pool, userID, jobID, "applied")
 	seedNotificationSettings(t, pool, userID, []string{"push"})
-	// No user_push_tokens row: HasPushDevice reads false, so recipient() should
-	// soft-skip the push channel without ever calling the transport.
+	// No user_push_tokens row: HasPushDevice reads false, so no channel has a
+	// destination and the nudge is cancelled rather than released, without
+	// ever calling the transport.
 	nudgeID := seedPendingJobClosedNudge(t, pool, userID, jobID)
 
 	transport := &integrationPushTransport{}
@@ -175,13 +165,13 @@ func TestPushNotifier_Integration_SoftSkipsWithNoRegisteredDevice(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.SoftSkips != 1 {
-		t.Errorf("stats.SoftSkips = %d, want 1", stats.SoftSkips)
+	if stats.Cancelled != 1 || stats.SoftSkips != 0 {
+		t.Errorf("stats = %+v, want Cancelled=1 SoftSkips=0", stats)
 	}
 	if len(transport.sent) != 0 {
 		t.Errorf("sent = %v, want none (no registered device)", transport.sent)
 	}
-	if status := nudgeStatus(t, pool, nudgeID); status != "pending" {
-		t.Errorf("nudge status = %q, want %q (retried next pass, not failed)", status, "pending")
+	if status := nudgeStatus(t, pool, nudgeID); status != "cancelled" {
+		t.Errorf("nudge status = %q, want %q (undeliverable, not retried)", status, "cancelled")
 	}
 }

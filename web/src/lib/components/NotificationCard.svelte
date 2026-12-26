@@ -1,23 +1,26 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import {
-    Search,
-    Clock,
-    Target,
-    Archive,
-    MessageCircle,
-    FileText,
-    Bell,
-    CheckCircle2,
     AlertTriangle,
+    Archive,
+    Bell,
+    CalendarClock,
+    CheckCircle2,
+    Clock,
+    FileText,
+    Heart,
+    MessageCircle,
+    MessagesSquare,
+    Search,
+    Target,
     XCircle,
   } from '@lucide/svelte';
-  import { notificationCenter } from '$lib/notificationCenter.svelte';
-  import { notificationTarget } from '$lib/notificationTarget';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { timeAgo } from '$lib/utils';
-  import { cn } from '$lib/ui';
-  import type { NotificationItem, NotificationKind } from '$lib/types';
+  import { notificationCenter } from '#lib/notificationCenter.svelte.js';
+  import { notificationTarget } from '#lib/notificationTarget.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { timeAgo } from '#lib/utils.js';
+  import { cn } from '#lib/ui/index.js';
+  import type { NotificationItem, NotificationKind } from '#lib/types.js';
 
   // One notification-center row, shared by the header bell's dropdown and the
   // full /my/notifications history list so the two never drift. Renders as a
@@ -39,25 +42,47 @@
     nudge_auto_apply_failed: XCircle,
     auto_apply_tailor_ready: FileText,
     auto_apply_ready_for_review: FileText,
+    auto_apply_tailoring_failed: AlertTriangle,
+    buddy_mock_booked: CalendarClock,
+    buddy_mock_cancelled: CalendarClock,
+    buddy_mock_reminder: CalendarClock,
+    buddy_reaction: Heart,
+    buddy_message: MessagesSquare,
+    buddy_invitation: MessagesSquare,
+    booking_link_cancelled: CalendarClock,
   };
 
   const target = $derived(notificationTarget(item));
-  const href = $derived(
-    target.kind === 'job'
-      ? resolve('/jobs/[slug]', { slug: target.slug })
-      : target.kind === 'tracking'
-        ? // A slug opens the same deep-link route the inbox already uses
-          // (/my/tracking/[id] — see JobBoard.svelte's own initialId prop) so the
-          // board paints with that application's drawer open, not just the board.
-          target.slug
-          ? resolve('/my/tracking/[id]', { id: target.slug })
-          : resolve('/my/tracking')
-        : target.kind === 'digest'
-          ? resolve('/my/notifications/[id]/jobs', { id: String(target.id) })
-          : target.kind === 'tailor'
-            ? resolve('/tailor/[slug]', { slug: target.slug })
-            : null,
-  );
+  const href = $derived(hrefFor(target));
+
+  function hrefFor(t: typeof target): string | null {
+    switch (t.kind) {
+      case 'job':
+        return resolve('/jobs/[slug]', { slug: t.slug });
+      case 'tracking':
+        // A slug opens the same deep-link route the inbox already uses
+        // (/my/tracking/[id] — see JobBoard.svelte's own initialId prop) so the
+        // board paints with that application's drawer open, not just the board.
+        if (!t.slug) return resolve('/my/tracking');
+        return t.chat
+          ? resolve('/my/tracking/[id]?tab=auto_apply', { id: t.slug })
+          : resolve('/my/tracking/[id]', { id: t.slug });
+      case 'digest':
+        return resolve('/my/notifications/[id]/jobs', { id: String(t.id) });
+      case 'tailor':
+        return resolve('/tailor/[slug]', { slug: t.slug });
+      case 'mocks':
+        return resolve('/buddies/mocks');
+      case 'interviews':
+        return resolve('/my/interviews');
+      case 'buddies':
+        return resolve('/buddies');
+      case 'buddy_chats':
+        return resolve('/buddies/chats');
+      case 'none':
+        return null;
+    }
+  }
   const unread = $derived(item.read_at == null);
   const Icon = $derived(KIND_ICON[item.kind]);
 
@@ -86,7 +111,8 @@
     <span class="mt-1 block text-[11px] text-muted-foreground">{timeAgo(item.created_at, locale())}</span>
   </span>
   {#if unread}
-    <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-label="unread"></span>
+    <span class="sr-only">unread</span>
+    <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true"></span>
   {/if}
 {/snippet}
 

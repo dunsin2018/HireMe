@@ -1,9 +1,9 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
-// `BOARD_COLUMNS`'s own labels (Preparing/Applied/Interview/Offer/Closed) come from
-// the generated pipeline-stage vocabulary (`$lib/board.ts` → `STAGE_GROUPS`), shared
-// with the funnel and `JobDrawer`'s stage picker — that vocabulary stays English
-// everywhere until it gets its own pass, the same boundary `emailStatus.ts` drew.
+// `BOARD_COLUMNS`'s own labels (Preparing/Applied/Interview/Offer/Closed) and the stage
+// names come from the generated pipeline-stage vocabulary (`#lib/board.ts` →
+// `STAGE_GROUPS`), shared with the funnel and `JobDrawer`'s stage picker; their
+// translations live in `#lib/stages.messages.ts`, not here.
 export const messages = defineMessages(
   {
     loadError: "Couldn't load your board.",
@@ -11,9 +11,36 @@ export const messages = defineMessages(
     searchAria: 'Search applications by company or role',
     clearSearchAria: 'Clear search',
     needsAttention: 'Needs attention',
+    stageFilterAria: 'Filter applications by stage',
+    boardStage: 'Go to stage',
+    sortAria: 'Sort applications',
+    sortDefault: 'Default order',
+    sortCompany: 'Company A–Z',
+    sortAdded: 'Recently added',
+    sortDeadline: 'Application deadline',
+    allStages: 'All stages',
+    noStage: 'No stage',
+    columnEmpty: 'Drag a job here',
+    noMatches: 'No matching applications',
+    noMatchesDescription: 'Try another company or role, or clear your filters.',
+    clearFilters: 'Clear filters',
     matchedOfTotal: '{matched} of {total}',
-    rehearsalFailed: 'Could not start the rehearsal.',
-    debriefFailed: 'Could not start the debrief.',
+    untitledJob: 'Untitled role',
+    movedTo: 'Moved {job} to {stage}.',
+    moveFailed: "Couldn't move {job} — it's back in {stage}. Try again.",
+    moveFailedNoStage: "Couldn't move {job}. Try again.",
+    notesFailed: "Couldn't save your notes for {job}. Open it to try again.",
+    removeFailed: "Couldn't remove it from your board. Try again.",
+    removed: 'Removed {job} from your board.',
+    dismissError: 'Dismiss',
+    emptyTitle: 'Your board is empty',
+    emptyDescription:
+      'Track every application from first save to offer in one place. Save a job from any listing, or add one you applied to elsewhere.',
+    emptyFindJobs: 'Find jobs',
+    emptyUploadCv: 'Upload your CV',
+    addApplication: 'Add application',
+    added: 'Added {job} to your board.',
+    addedNotShown: "Your application was added, but the board couldn't refresh. Reload the page to see it.",
   },
   {
     ru: {
@@ -22,9 +49,36 @@ export const messages = defineMessages(
       searchAria: 'Поиск заявок по компании или роли',
       clearSearchAria: 'Очистить поиск',
       needsAttention: 'Требует внимания',
+      stageFilterAria: 'Фильтр заявок по этапу',
+      boardStage: 'Перейти к этапу',
+      sortAria: 'Сортировка заявок',
+      sortDefault: 'Обычный порядок',
+      sortCompany: 'Компания А–Я',
+      sortAdded: 'Недавно добавленные',
+      sortDeadline: 'Срок подачи',
+      allStages: 'Все этапы',
+      noStage: 'Без этапа',
+      columnEmpty: 'Перетащите вакансию сюда',
+      noMatches: 'Подходящих заявок нет',
+      noMatchesDescription: 'Попробуйте другую компанию или роль либо сбросьте фильтры.',
+      clearFilters: 'Сбросить фильтры',
       matchedOfTotal: '{matched} из {total}',
-      rehearsalFailed: 'Не удалось начать репетицию.',
-      debriefFailed: 'Не удалось начать обсуждение.',
+      untitledJob: 'Без названия',
+      movedTo: '{job}: перенесено в «{stage}».',
+      moveFailed: 'Не удалось перенести {job} — карточка вернулась в «{stage}». Попробуйте ещё раз.',
+      moveFailedNoStage: 'Не удалось перенести {job}. Попробуйте ещё раз.',
+      notesFailed: 'Не удалось сохранить заметки к {job}. Откройте карточку, чтобы повторить.',
+      removeFailed: 'Не удалось убрать с доски. Попробуйте ещё раз.',
+      removed: '{job}: убрано с доски.',
+      dismissError: 'Закрыть',
+      emptyTitle: 'Доска пока пуста',
+      emptyDescription:
+        'Здесь видно каждую заявку — от сохранения до оффера. Сохраните вакансию из любого списка или добавьте ту, на которую откликнулись в другом месте.',
+      emptyFindJobs: 'Найти вакансии',
+      emptyUploadCv: 'Загрузить CV',
+      addApplication: 'Добавить заявку',
+      added: '{job}: добавлено на доску.',
+      addedNotShown: 'Заявка добавлена, но доску не удалось обновить. Перезагрузите страницу.',
     },
   },
 );

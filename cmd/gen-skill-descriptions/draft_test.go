@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // fakeDrafter answers with a canned body and records the prompts it was given.

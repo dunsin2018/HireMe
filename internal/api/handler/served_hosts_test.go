@@ -15,9 +15,9 @@ func TestNeedsExplicitServedHosts(t *testing.T) {
 		cookieDomains []string
 		want          bool
 	}{
-		{"multi-domain deployment with no allowlist", nil, []string{"hireme.dev", "hiremetoday.ca"}, true},
+		{"multi-domain deployment with no allowlist", nil, []string{"hiremetoday.ca", "www.hiremetoday.ca"}, true},
 		{"single-domain dev deployment", nil, nil, false},
-		{"allowlist configured", []string{"hireme.dev"}, []string{"hireme.dev"}, false},
+		{"allowlist configured", []string{"hiremetoday.ca"}, []string{"hiremetoday.ca"}, false},
 	}
 	for _, tc := range cases {
 		if got := needsExplicitServedHosts(tc.served, tc.cookieDomains); got != tc.want {

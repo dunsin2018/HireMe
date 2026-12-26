@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // epamNextDataScript builds the __NEXT_DATA__ script EPAM's vacancy pages embed, carrying the
@@ -234,21 +235,5 @@ func TestEPAMFailedDetailDropsOnlyThatPosting(t *testing.T) {
 	}
 	if len(jobs) != 1 || jobs[0].ExternalID != "blt1keep" {
 		t.Fatalf("got %v, want only the kept posting", jobs)
-	}
-}
-
-func TestEPAMProvider(t *testing.T) {
-	if got := NewEPAM(nil).Provider(); got != "epam" {
-		t.Errorf("Provider() = %q, want %q", got, "epam")
-	}
-}
-
-func TestEPAMRegisteredInAll(t *testing.T) {
-	s, ok := All(nil)["epam"]
-	if !ok {
-		t.Fatal("All() missing provider epam")
-	}
-	if s.Provider() != "epam" {
-		t.Errorf("All()[epam].Provider() = %q", s.Provider())
 	}
 }

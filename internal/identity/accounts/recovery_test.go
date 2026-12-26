@@ -109,7 +109,7 @@ func TestResetPasswordSetsTheHashAndRevokesSessions(t *testing.T) {
 	}
 }
 
-// hireme#3114: "A password reset deletes them" (MCP OAuth grants) — literally,
+// HireMe#3114: "A password reset deletes them" (MCP OAuth grants) — literally,
 // not merely via the token_version mismatch every revoked session already relies
 // on. A reset is exactly the moment a user suspects someone else is signed in.
 func TestResetPasswordDeletesOAuthGrants(t *testing.T) {

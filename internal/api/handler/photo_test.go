@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -17,11 +16,12 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/headshot"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/headshot"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakePhotoBlobs is an in-memory blobstore.Store for the headshot handler tests.
@@ -49,6 +49,8 @@ func (f *fakePhotoBlobs) Get(_ context.Context, key string) (io.ReadCloser, erro
 	}
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
+
+func (f *fakePhotoBlobs) List(context.Context, string) ([]string, error) { return nil, nil }
 
 func (f *fakePhotoBlobs) Delete(_ context.Context, key string) error {
 	delete(f.objs, key)

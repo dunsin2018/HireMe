@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import NotificationsLandingView from '$lib/components/NotificationsLandingView.svelte';
-  import { faqPageJsonLd, jsonLdScript } from '$lib/seo';
-  import { NOTIFICATIONS_FAQ } from '$lib/notificationsFaq';
+  import Seo from '#lib/components/Seo.svelte';
+  import NotificationsLandingView from '#lib/components/NotificationsLandingView.svelte';
+  import { faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { NOTIFICATIONS_FAQ } from '#lib/notificationsFaq.js';
 
   const canonical = $derived(`${page.url.origin}/features/notifications`);
   // The FAQ block and this payload render from the same NOTIFICATIONS_FAQ array, so the
@@ -12,8 +12,8 @@
 </script>
 
 <Seo
-  title="Notifications — job alerts and tracking nudges, on your channel | hireme"
-  description="Save a search and get told about a new match instantly or as a daily digest, over email, Telegram or push. The same settings carry your tracking nudges — a saved job you haven't applied to, an application gone quiet, an interview coming up — with quiet hours to keep it out of your evening."
+  title="Notifications — job alerts and tracking nudges, on your channel | HireMeToday"
+  description="Save a search and get a daily digest of new matches, or sooner with Pro, over email, Telegram or push. The same settings carry your tracking nudges — a saved job you haven't applied to, an application gone quiet, an interview coming up — with quiet hours to keep it out of your evening."
   {canonical}
 />
 

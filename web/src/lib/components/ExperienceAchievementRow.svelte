@@ -5,11 +5,13 @@
    * component only reports intent and holds the transient edit/promote drafts, which are
    * inherently per-row and were never meant to be shared across achievements.
    */
+  import { tick } from 'svelte';
   import { Trash2, Pencil, Check, X } from '@lucide/svelte';
-  import { Button, Chip, FormField, Input } from '$lib/ui';
-  import SkillIcon from '$lib/components/SkillIcon.svelte';
-  import { isUnconfirmed } from '$lib/experienceBank';
-  import type { ExperienceAtom, ExperienceProvenance } from '$lib/types';
+  import { scrollBehavior } from '#lib/motion.js';
+  import { Button, Chip, FormField, Input } from '#lib/ui/index.js';
+  import SkillIcon from '#lib/components/SkillIcon.svelte';
+  import { isUnconfirmed } from '#lib/experienceBank.js';
+  import type { ExperienceAtom, ExperienceProvenance } from '#lib/types.js';
 
   let {
     atom,
@@ -30,12 +32,7 @@
     scrollToAtomId?: string;
     onToggleSelect: (id: string) => void;
     onConfirm: (atom: ExperienceAtom) => void;
-    onSaveEdit: (
-      atom: ExperienceAtom,
-      claim: string,
-      context: string,
-      metricsRaw: string,
-    ) => Promise<boolean>;
+    onSaveEdit: (atom: ExperienceAtom, claim: string, context: string, metricsRaw: string) => Promise<boolean>;
     onSavePromote: (atom: ExperienceAtom, name: string, link: string) => Promise<boolean>;
     onRemove: (atom: ExperienceAtom) => void;
   } = $props();
@@ -61,26 +58,38 @@
   // reach for instead (see design.md), so this mirrors it by hand for the three fields
   // below rather than drifting across three separately-typed class strings.
   const textareaClass =
-    'w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50';
+    'w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
   let isEditing = $state(false);
   let draftClaim = $state('');
   let draftContext = $state('');
   let draftMetrics = $state('');
 
+  // Opening a form swaps the row's buttons for its fields, and closing it swaps them back —
+  // either way the focused element leaves the page. So focus follows: into the first field
+  // on open, back to the button that opened the form on close.
+  async function focusIn(selector: string) {
+    await tick();
+    rowEl?.querySelector<HTMLElement>(selector)?.focus();
+  }
+
   function startEdit() {
     draftClaim = atom.claim;
     draftContext = atom.context ?? '';
     draftMetrics = (atom.metrics ?? []).join('\n');
     isEditing = true;
+    void focusIn('textarea, input');
+  }
+
+  function closeEdit() {
+    isEditing = false;
+    void focusIn('[data-row-action="edit"]');
   }
 
   async function saveEdit() {
     const claim = draftClaim.trim();
     if (!claim || busy) return;
-    if (await onSaveEdit(atom, claim, draftContext.trim(), draftMetrics)) {
-      isEditing = false;
-    }
+    if (await onSaveEdit(atom, claim, draftContext.trim(), draftMetrics)) closeEdit();
   }
 
   let isPromoting = $state(false);
@@ -92,6 +101,12 @@
     promoteName = (atom.context ?? '').trim().slice(0, 80);
     promoteLink = '';
     isPromoting = true;
+    void focusIn('input');
+  }
+
+  function cancelPromote() {
+    isPromoting = false;
+    void focusIn('[data-row-action="promote"]');
   }
 
   async function savePromote() {
@@ -105,38 +120,24 @@
 
   $effect(() => {
     if (scrollToAtomId === atom.id && rowEl) {
-      rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      rowEl.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
       rowEl.focus();
     }
   });
 </script>
 
-<li
-  bind:this={rowEl}
-  tabindex="-1"
-  class="rounded-md py-2 pl-1 pr-2 {rowBackground}"
->
+<li bind:this={rowEl} data-atom-id={atom.id} tabindex="-1" class="rounded-md py-2 pl-1 pr-2 {rowBackground}">
   {#if isEditing}
     <div class="flex flex-col gap-2">
       <FormField label="Achievement">
         {#snippet children({ id, describedBy })}
-          <textarea
-            {id}
-            aria-describedby={describedBy}
-            bind:value={draftClaim}
-            rows="2"
-            class={textareaClass}
+          <textarea {id} aria-describedby={describedBy} bind:value={draftClaim} rows="2" class={textareaClass}
           ></textarea>
         {/snippet}
       </FormField>
       <FormField label="Context" hint="Where this happened — team, product, constraint…">
         {#snippet children({ id, describedBy })}
-          <textarea
-            {id}
-            aria-describedby={describedBy}
-            bind:value={draftContext}
-            rows="2"
-            class={textareaClass}
+          <textarea {id} aria-describedby={describedBy} bind:value={draftContext} rows="2" class={textareaClass}
           ></textarea>
         {/snippet}
       </FormField>
@@ -147,16 +148,15 @@
             aria-describedby={describedBy}
             bind:value={draftMetrics}
             rows="2"
-            class="{textareaClass} font-mono"
-          ></textarea>
+            class="{textareaClass} font-mono"></textarea>
         {/snippet}
       </FormField>
       <div class="flex items-center gap-2">
-        <Button size="sm" onclick={saveEdit} disabled={busy || !draftClaim.trim()}>
+        <Button size="sm" variant="primary" onclick={saveEdit} disabled={busy || !draftClaim.trim()}>
           <Check class="size-4" />
           Save — this makes it yours
         </Button>
-        <Button size="sm" variant="ghost" onclick={() => (isEditing = false)}>
+        <Button size="sm" variant="ghost" onclick={closeEdit}>
           <X class="size-4" />
           Cancel
         </Button>
@@ -167,7 +167,12 @@
       <p class="text-sm text-foreground">{atom.claim}</p>
       <FormField label="Project name">
         {#snippet children({ id, describedBy })}
-          <Input {id} aria-describedby={describedBy} bind:value={promoteName} placeholder="e.g. Sandrock, Git helpers" />
+          <Input
+            {id}
+            aria-describedby={describedBy}
+            bind:value={promoteName}
+            placeholder="e.g. Sandrock, Git helpers"
+          />
         {/snippet}
       </FormField>
       <FormField label="Link (optional)">
@@ -176,11 +181,11 @@
         {/snippet}
       </FormField>
       <div class="flex items-center gap-2">
-        <Button size="sm" onclick={savePromote} disabled={busy || !promoteName.trim()}>
+        <Button size="sm" variant="primary" onclick={savePromote} disabled={busy || !promoteName.trim()}>
           <Check class="size-4" />
           Save as project
         </Button>
-        <Button size="sm" variant="ghost" onclick={() => (isPromoting = false)}>
+        <Button size="sm" variant="ghost" onclick={cancelPromote}>
           <X class="size-4" />
           Cancel
         </Button>
@@ -232,7 +237,13 @@
         {/if}
         {#if !atom.employment_id}
           <div class="mt-2">
-            <Button size="sm" variant="secondary" onclick={startPromote} disabled={busy || turnActive}>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-row-action="promote"
+              onclick={startPromote}
+              disabled={busy || turnActive}
+            >
               Save as project
             </Button>
           </div>
@@ -255,7 +266,7 @@
             <Check class="size-4" />
           </Button>
         {/if}
-        <Button size="icon" variant="ghost" onclick={startEdit} aria-label="Edit achievement">
+        <Button size="icon" variant="ghost" data-row-action="edit" onclick={startEdit} aria-label="Edit achievement">
           <Pencil class="size-4" />
         </Button>
         <Button

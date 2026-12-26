@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import { Radar, X } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import type { TalentNetworkVisibility } from '$lib/types';
-  import { isTalentNetworkMember } from '$lib/talentMembership';
-  import { dismissTalentInvite, isTalentInviteDismissed } from '$lib/talentInvite';
-  import { Button, Card } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import type { TalentNetworkVisibility } from '#lib/types.js';
+  import { isTalentNetworkMember } from '#lib/talentMembership.js';
+  import { dismissTalentInvite, isTalentInviteDismissed } from '#lib/talentInvite.js';
+  import { Button, Card } from '#lib/ui/index.js';
 
   // The invitation into the Talent Network, mounted by the ACCOUNT shell (`my/+layout`)
   // above whatever section is open — not by Profile's layout, where it used to live.
@@ -76,27 +76,32 @@
        around it: a wrapper is there whether or not this draws anything, and an empty
        block with a bottom margin is 16px of dead space above every section heading for
        everyone who dismissed this — and for everyone else until the fetch resolves. -->
-  <Card class="mb-4 flex flex-wrap items-center justify-between gap-4 p-5">
-    <div class="flex min-w-0 items-start gap-3">
-      <Radar class="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  <!-- One row on a phone — the headline, the action and the close — because the shell
+       renders this above the section's own heading: as a wrapped card (description,
+       then the buttons on a line of their own) it cost ~200px of a 780px screen before
+       the page had begun. The description and the secondary View link come back from
+       `sm` up, where there is room for them beside the actions. -->
+  <Card
+    class="mb-6 flex items-center justify-between gap-3 bg-secondary/40 p-3 shadow-none sm:flex-wrap sm:gap-4 sm:px-4 sm:py-3"
+  >
+    <div class="flex min-w-0 items-center gap-3 sm:items-start">
+      <Radar class="size-5 shrink-0 text-muted-foreground sm:mt-0.5" aria-hidden="true" />
       <div class="flex min-w-0 flex-col gap-0.5">
-        <span class="text-sm font-medium text-foreground">
+        <span class="text-sm font-medium leading-snug text-foreground">
           {isMember ? "You're in the Talent Network" : 'Get found without applying'}
         </span>
-        <span class="text-sm text-muted-foreground">
+        <span class="hidden text-sm text-muted-foreground sm:block">
           {#if !isMember}
             <!-- "employer" used to be in this list and no longer is: role titles are
                  published verbatim, so one that names an employer names it. The full
                  statement belongs on the page where the decision is made
                  (/my/talent-network); what this teaser must not do is promise more than
                  that page delivers. -->
-            Appear in a public catalogue — your skills and experience, never your name or
-            contacts.
+            Appear in a public catalogue — your skills and experience, never your name or contacts.
           {:else if listed}
             Your anonymous profile is in the public catalogue.
           {:else}
-            You're in, but not shown yet — your profile needs a CV we have finished
-            reading.
+            You're in, but not shown yet — your profile needs a CV we have finished reading.
           {/if}
         </span>
       </div>
@@ -106,6 +111,7 @@
       {#if isMember && listed && handle}
         <Button
           variant="ghost"
+          class="hidden sm:inline-flex"
           href={resolve('/talent/[handle]', { handle })}
           target="_blank"
           rel="noopener noreferrer"
@@ -113,7 +119,8 @@
           View
         </Button>
       {/if}
-      <Button variant={isMember ? 'secondary' : 'primary'} href={resolve('/my/talent-network')}>
+      <!-- Outline: it rides above every section, so a brand fill here outshouted each page's own action. -->
+      <Button variant={isMember ? 'secondary' : 'outline'} size="sm" href={resolve('/my/talent-network')}>
         {isMember ? 'Manage' : 'Join'}
       </Button>
       <button

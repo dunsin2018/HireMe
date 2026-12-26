@@ -2,38 +2,14 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
-
-func TestTaleoProvider(t *testing.T) {
-	if got := NewTaleo(nil).Provider(); got != "taleo" {
-		t.Errorf("Provider() = %q, want %q", got, "taleo")
-	}
-}
-
-func TestTaleoMarkers(t *testing.T) {
-	s := NewTaleo(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("taleo should implement the fullBoardListing marker")
-	}
-}
-
-func TestTaleoRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["taleo"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include taleo")
-	}
-}
-
-func TestTaleoInRegistry(t *testing.T) {
-	if s, ok := All(nil)["taleo"]; !ok || s.Provider() != "taleo" {
-		t.Fatal("All() missing provider taleo")
-	}
-}
 
 func TestTaleoBoardValidation(t *testing.T) {
 	for _, board := range []string{"", "valero.taleo.net", "/2", "valero.taleo.net/"} {
@@ -137,12 +113,6 @@ func TestTaleoDescriptionLiteralPercent(t *testing.T) {
 			t.Errorf("description missing %q: %q", want, got)
 		}
 	}
-}
-
-// TestTaleoImplementsStreaming pins the compile-time contract: taleo is a StreamingSource so
-// the pipeline persists a long crawl incrementally instead of buffering the whole board.
-func TestTaleoImplementsStreaming(t *testing.T) {
-	var _ StreamingSource = taleo{}
 }
 
 // TestTaleoFetchStreamEmitsAll checks FetchStream emits every job (order-independent), the
@@ -374,8 +344,8 @@ func (f *taleoEndlessFake) GetText(context.Context, string) (string, error) {
 
 // A listing still yielding new requisitions past taleoMaxPages is a truncated walk, not a
 // genuinely exhausted one, and must fail rather than silently return the requisitions
-// gathered so far — the same partial-success shape that forced hireme#2337's revert (see
-// the fullBoardListing marker's bar, internal/ingest/sources/source.go).
+// gathered so far — the same partial-success shape that forced HireMe#2337's revert (see
+// the fullBoardListing marker's bar, internal/ingest/sources/markers.go).
 func TestTaleoListRequisitionsFailsWhenListingExceedsThePageCap(t *testing.T) {
 	fake := &taleoEndlessFake{}
 	_, err := taleo{http: fake}.listRequisitions(context.Background(), taleoBoard{host: "acme.taleo.net", section: "2"}, "12345")

@@ -30,12 +30,6 @@ func odooDetailHTML(title string) string {
 </body></html>`
 }
 
-func TestOdooProvider(t *testing.T) {
-	if got := NewOdoo(nil).Provider(); got != "odoo" {
-		t.Errorf("Provider() = %q, want odoo", got)
-	}
-}
-
 func TestOdooJobID(t *testing.T) {
 	cases := map[string]string{
 		"https://jobs.acme.com/jobs/detail/recruiter-157":         "157",
@@ -113,12 +107,19 @@ func TestOdooListingErrorIsBoardError(t *testing.T) {
 	}
 }
 
-func TestOdooRegisteredInAll(t *testing.T) {
-	s, ok := All(nil)["odoo"]
-	if !ok {
-		t.Fatal("All() missing provider odoo")
+func TestOdooFetchesCustomRecruitmentSnippets(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("/jobs/detail/engineer-5", `<h1>Engineer</h1><section data-snippet="s_text_block">Outside the job</section>
+<div itemscope itemtype="https://schema.org/JobPosting">
+<section data-snippet="s_text_block"><p>Build software.</p><section data-snippet="s_call_to_action"><p>Nested apply now.</p></section></section>
+<section data-snippet="s_call_to_action"><p>Apply now.</p></section>
+</div>`).
+		route("/jobs", odooListingHTML("engineer-5"))
+	jobs, err := NewOdoo(fake).Fetch(context.Background(), CompanyEntry{Board: "acme.com"})
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("Fetch got %v, %v", jobs, err)
 	}
-	if s.Provider() != "odoo" {
-		t.Errorf("Provider() = %q", s.Provider())
+	if got := jobs[0].Description; got != "<p>Build software.</p>" {
+		t.Fatalf("description = %q", got)
 	}
 }

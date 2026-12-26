@@ -1,14 +1,14 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { signinUrl } from '$lib/signin';
-  import { communityFormError } from '$lib/community';
-  import type { CommunityThread, CommunityReply } from '$lib/types';
-  import { Button } from '$lib/ui';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { timeAgo } from '$lib/utils';
+  import { api } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { signinUrl } from '#lib/signin.js';
+  import { communityFormError } from '#lib/community.js';
+  import type { CommunityThread, CommunityReply } from '#lib/types.js';
+  import { Button } from '#lib/ui/index.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { timeAgo } from '#lib/utils.js';
   import ReplyNode from './ReplyNode.svelte';
 
   let {
@@ -105,7 +105,8 @@
     <p class="closed-note">This thread is closed.</p>
   {:else if isAuthenticated()}
     <form class="reply-form" onsubmit={submit}>
-      <textarea bind:value={body} rows="3" placeholder="Add a reply…" class="reply-form__body"></textarea>
+      <textarea bind:value={body} rows="3" placeholder="Add a reply…" aria-label="Your reply" class="reply-form__body"
+      ></textarea>
       {#if formError}<p class="reply-form__error">{formError}</p>{/if}
       <div class="reply-form__actions">
         <Button type="submit" disabled={!canSubmit}>{submitting ? 'Posting…' : 'Reply'}</Button>
@@ -114,7 +115,8 @@
   {:else}
     <p class="signin-hint">
       <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- signinUrl() wraps resolve('/signin'); the rule can't see through the appended query -->
-      <a class="linklike" href={signinUrl({ returnTo: page.url.pathname + page.url.search, mode: 'login' })}>Sign in</a> to reply.
+      <a class="linklike" href={signinUrl({ returnTo: page.url.pathname + page.url.search, mode: 'login' })}>Sign in</a> to
+      reply.
     </p>
   {/if}
 </article>

@@ -17,10 +17,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // startedTailorSession creates a tailoring session and pays for its first ceiling, which

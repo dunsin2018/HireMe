@@ -38,7 +38,7 @@ export function parseAuthRedirect(responseUrl: string, expectedState: string): s
   return token;
 }
 
-/** Runs the "Sign in with hireme" flow and stores the resulting token. */
+/** Runs the "Sign in with HireMeToday" flow and stores the resulting token. */
 export async function signIn(): Promise<string> {
   const redirectUri = browser.identity.getRedirectURL();
   const state = crypto.randomUUID();

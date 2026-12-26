@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/ingest/telegram"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/ingest/telegram"
 )
 
 // linkResolver adapts the linksource registry to telegram.LinkResolver: it follows a

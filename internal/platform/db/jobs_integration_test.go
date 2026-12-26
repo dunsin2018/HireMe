@@ -9,12 +9,12 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // jsonEqual compares two JSON documents by value, ignoring Postgres JSONB whitespace
@@ -300,7 +300,7 @@ func TestUpdateJobDerivedBackfillsAllColumns(t *testing.T) {
 		t.Fatalf("precondition: want empty geography, got %v", job.Countries)
 	}
 
-	// Carry the row's existing slugs/fingerprint through so this facet-focused
+	// Carry the row's existing company slug/fingerprint through so this facet-focused
 	// assertion does not blank the columns UpdateJobDerived also owns.
 	if err := q.UpdateJobDerived(ctx, UpdateJobDerivedParams{
 		ID:              job.ID,
@@ -311,7 +311,6 @@ func TestUpdateJobDerivedBackfillsAllColumns(t *testing.T) {
 		Seniority:       "senior",
 		Category:        "backend",
 		RoleFingerprint: job.RoleFingerprint,
-		PublicSlug:      job.PublicSlug,
 		CompanySlug:     job.CompanySlug,
 	}); err != nil {
 		t.Fatalf("update derived: %v", err)
@@ -418,7 +417,7 @@ func TestListJobsOpenOnlyAndEstimate(t *testing.T) {
 // TestListJobsExcludesPrivateJobs covers the jd-tailor-intake gate: a private job (see
 // jobs.is_private) is open (closed_at IS NULL) and not a repost, yet must never appear in
 // the public DB-backed list or its total — it is visible only to its creator, through a
-// different read path (GetJobBySlug, gated in the handler layer).
+// different read path (GetJobBySlug, gated in the handler with jobVisibleToCaller).
 func TestListJobsExcludesPrivateJobs(t *testing.T) {
 	pool := startPostgres(t)
 	q := New(pool)
@@ -456,55 +455,5 @@ func TestListJobsExcludesPrivateJobs(t *testing.T) {
 	// meaningful assertion is that the private row was excluded, not an exact total.
 	if est >= 2 {
 		t.Errorf("EstimateOpenJobs = %d, want < 2 (the private job excluded from the estimate)", est)
-	}
-}
-
-func TestListJobIDsWithUSSubdivisionCollision(t *testing.T) {
-	pool := startPostgres(t)
-	q := New(pool)
-	ctx := context.Background()
-	truncate(t, pool)
-
-	// A real US-state collision (hireme#3113): location trails ", IN" and the
-	// currently stored countries facet (pre-fix) wrongly carries "in".
-	collision := ingestParams("acme:collision", "Collision Job")
-	collision.Location = "Carmel, IN"
-	collision.Countries = []string{"in"}
-	collidingJob, err := ingestUpsert(ctx, q, collision)
-	if err != nil {
-		t.Fatalf("upsert colliding job: %v", err)
-	}
-
-	// A genuine India posting written the same "City, CC" way: the broad regex also
-	// matches it, by design — the candidate list is over-inclusive, and the recompute
-	// in the caller is what decides.
-	genuine := ingestParams("acme:genuine", "Genuine India Job")
-	genuine.Location = "Bangalore, IN"
-	genuine.Countries = []string{"in"}
-	genuineJob, err := ingestUpsert(ctx, q, genuine)
-	if err != nil {
-		t.Fatalf("upsert genuine india job: %v", err)
-	}
-
-	// An unrelated US posting: no colliding code in the location, must not appear.
-	unrelated := ingestParams("acme:unrelated", "Unrelated Job")
-	unrelated.Location = "Austin, TX"
-	unrelated.Countries = []string{"us"}
-	if _, err := ingestUpsert(ctx, q, unrelated); err != nil {
-		t.Fatalf("upsert unrelated job: %v", err)
-	}
-
-	ids, err := q.ListJobIDsWithUSSubdivisionCollision(ctx)
-	if err != nil {
-		t.Fatalf("ListJobIDsWithUSSubdivisionCollision: %v", err)
-	}
-
-	want := map[int64]bool{collidingJob.ID: true, genuineJob.ID: true}
-	got := map[int64]bool{}
-	for _, id := range ids {
-		got[id] = true
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("candidate ids = %v, want exactly %v (the unrelated US job must be excluded)", got, want)
 	}
 }

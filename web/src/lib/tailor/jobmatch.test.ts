@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { viewJobMatch, impactOf, scoreTone } from './jobmatch';
-import type { CvJobMatch } from '$lib/cv';
+import type { CvJobMatch } from '#lib/cv.js';
 
 function resp(over: Partial<NonNullable<CvJobMatch['score']>> = {}): CvJobMatch {
   return {
@@ -98,7 +98,13 @@ describe('viewJobMatch', () => {
       resp({
         requirements: [
           { text: 'Proficiency in Python', priority: 'required', coverage: 'covered', skills: ['python'] },
-          { text: 'Experience with Terraform', priority: 'required', coverage: 'missing', skills: ['terraform'], missing: ['terraform'] },
+          {
+            text: 'Experience with Terraform',
+            priority: 'required',
+            coverage: 'missing',
+            skills: ['terraform'],
+            missing: ['terraform'],
+          },
           { text: 'Strong communication', priority: 'preferred', coverage: 'unverifiable', cached_status: 'covered' },
         ],
       }),

@@ -12,7 +12,7 @@ const speedrunBaseURL = "https://speedrun-talent-network.com/api/v1"
 
 // speedrunSourceTag identifies our crawler to the API, which asks every integration to name
 // itself so it can tell agent traffic apart.
-const speedrunSourceTag = "hireme"
+const speedrunSourceTag = "HireMe"
 
 // speedrun adapts the a16z speedrun talent-network API. The network is mostly a federating
 // directory — a portfolio company's roles usually live on its own Ashby/Greenhouse/Lever board,
@@ -130,7 +130,7 @@ func speedrunDescription(compSummary, text string) string {
 	return sanitizeHTML(b.String())
 }
 
-// speedrunEmploymentType maps the network's employmentType enum onto the hireme vocabulary,
+// speedrunEmploymentType maps the network's employmentType enum onto the HireMeToday vocabulary,
 // returning "" for an unknown/absent value so the description parser decides.
 func speedrunEmploymentType(t string) string {
 	switch t {

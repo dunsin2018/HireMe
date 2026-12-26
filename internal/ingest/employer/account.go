@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/job/logodomain"
+	"github.com/strelov1/freehire/internal/dict/location"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/identity/accounts"
 )
 
 // codeIssuer is the slice of *accounts.Service this package needs: mint/mail and confirm a
@@ -42,6 +42,11 @@ type Service struct {
 
 	jobs   JobRepository
 	minter Minter
+
+	// The company team (team.go), set by WithTeam.
+	team    TeamRepository
+	invites InviteMailer
+	joinURL string
 }
 
 // New creates a Service backed by the given account Repository, code issuer, claim mailer,
@@ -57,21 +62,12 @@ func New(repo Repository, codes codeIssuer, mailer ClaimMailer, jobs JobReposito
 // (this user already holds an account) or ErrCompanyAlreadyClaimed (the slug is taken).
 func (s *Service) Claim(ctx context.Context, userID int64, companyName, workEmail string) (Account, error) {
 	companyName = strings.TrimSpace(companyName)
-	workEmail = strings.TrimSpace(workEmail)
 	if companyName == "" {
 		return Account{}, fmt.Errorf("%w: company name is required", ErrInvalid)
 	}
-	if workEmail == "" {
-		return Account{}, fmt.Errorf("%w: work email is required", ErrInvalid)
-	}
-	if isPublicWebmailDomain(workEmail) {
-		return Account{}, ErrPublicWebmailDomain
-	}
-	// s.mailer.SendClaimVerificationCode below is a method VALUE, evaluated eagerly as a
-	// call argument — taking one from a nil interface panics before accounts.Service ever
-	// gets to run its own "is mail configured" check, so this package needs its own guard.
-	if s.mailer == nil {
-		return Account{}, ErrMailUnavailable
+	workEmail, err := s.checkClaimEmail(workEmail)
+	if err != nil {
+		return Account{}, err
 	}
 
 	candidate := normalize.CompanySlug(companyName)
@@ -89,12 +85,57 @@ func (s *Service) Claim(ctx context.Context, userID int64, companyName, workEmai
 	} else if found && existingName != "" {
 		name = existingName
 	}
+	return s.reserve(ctx, userID, slug, name, workEmail)
+}
 
+// ClaimBySlug is Claim for a company the catalogue already lists, named by its slug (the
+// "I am the employer" link on a company page). The slug is the identity ingest
+// attached the crawled vacancies to, so the claim cannot land on a new company because a
+// typed name normalised differently. An unknown slug is refused with ErrInvalid.
+func (s *Service) ClaimBySlug(ctx context.Context, userID int64, companySlug, workEmail string) (Account, error) {
+	workEmail, err := s.checkClaimEmail(workEmail)
+	if err != nil {
+		return Account{}, err
+	}
+	slug, err := s.repo.ResolveCanonicalSlug(ctx, strings.TrimSpace(companySlug))
+	if err != nil {
+		return Account{}, err
+	}
+	name, _, found, err := s.repo.ExistingCompany(ctx, slug)
+	if err != nil {
+		return Account{}, err
+	}
+	if !found || name == "" {
+		return Account{}, fmt.Errorf("%w: unknown company", ErrInvalid)
+	}
+	return s.reserve(ctx, userID, slug, name, workEmail)
+}
+
+// checkClaimEmail trims workEmail and refuses an empty or public-webmail one, or a
+// service with no mail transport.
+func (s *Service) checkClaimEmail(workEmail string) (string, error) {
+	workEmail = strings.TrimSpace(workEmail)
+	if workEmail == "" {
+		return "", fmt.Errorf("%w: work email is required", ErrInvalid)
+	}
+	if isPublicWebmailDomain(workEmail) {
+		return "", ErrPublicWebmailDomain
+	}
+	// s.mailer.SendClaimVerificationCode in reserve is a method VALUE, evaluated eagerly as a
+	// call argument — taking one from a nil interface panics before accounts.Service ever
+	// gets to run its own "is mail configured" check, so this package needs its own guard.
+	if s.mailer == nil {
+		return "", ErrMailUnavailable
+	}
+	return workEmail, nil
+}
+
+// reserve holds the slug as a pending account and mails the verification code.
+func (s *Service) reserve(ctx context.Context, userID int64, slug, name, workEmail string) (Account, error) {
 	acc, err := s.repo.InsertPending(ctx, userID, slug, name, workEmail)
 	if err != nil {
 		return Account{}, err
 	}
-
 	if err := s.codes.IssueCode(ctx, userID, accounts.PurposeVerifyWorkEmail, workEmail, s.mailer.SendClaimVerificationCode); err != nil {
 		return Account{}, err
 	}
@@ -123,9 +164,7 @@ func (s *Service) ConfirmClaim(ctx context.Context, userID int64, code string) (
 	if err != nil {
 		return Account{}, err
 	}
-	knownDomain := logodomain.Domain(website)
-	workDomain := emailDomain(acc.WorkEmail)
-	if !found || knownDomain == "" || knownDomain != workDomain || isAcademicDomain(workDomain) {
+	if !found || !domainVerified(website, acc.WorkEmail) {
 		return acc, nil
 	}
 	return s.repo.Activate(ctx, userID)
@@ -159,8 +198,21 @@ func (s *Service) ResendClaimCode(ctx context.Context, userID int64) (Account, e
 // ListPendingClaims is the moderator review queue: pending claims whose work email is
 // confirmed. A claim whose code was never entered is not shown — nobody proved they can read
 // that address, so there is nothing for a moderator to vouch for yet.
-func (s *Service) ListPendingClaims(ctx context.Context) ([]Account, error) {
-	return s.repo.ListPending(ctx)
+func (s *Service) ListPendingClaims(ctx context.Context) ([]PendingClaim, error) {
+	rows, err := s.repo.ListPending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	claims := make([]PendingClaim, len(rows))
+	for i, row := range rows {
+		// The reason is derived here, never stored: reading the queue must not activate a claim
+		// whose domains have since come to match, so it stays listed as ReviewManual.
+		claims[i] = PendingClaim{
+			PendingAccount: row,
+			ReviewReason:   reviewReasonOf(row.Website, row.WorkEmail),
+		}
+	}
+	return claims, nil
 }
 
 // ApproveClaim activates a pending claim on a moderator's say-so and, when the company's
@@ -194,9 +246,19 @@ func (s *Service) RevokeAccount(ctx context.Context, userID int64) (Account, err
 // company's curated profile. Gated by ActiveAccount like every other employer-facing
 // capability.
 func (s *Service) UpdateCompanyProfile(ctx context.Context, userID int64, patch CompanyProfilePatch) (Account, error) {
-	acc, err := s.ActiveAccount(ctx, userID)
+	acc, err := s.managementAccount(ctx, userID)
 	if err != nil {
 		return Account{}, err
+	}
+	// hq_country is read as an ISO code (the facts card draws its flag), so it is stored
+	// in the same canonical alpha-2 form every other writer uses. A value no country
+	// resolves from is refused rather than stored and rendered as one.
+	if patch.HqCountry != nil && strings.TrimSpace(*patch.HqCountry) != "" {
+		code := location.NormalizeCountry(*patch.HqCountry)
+		if code == "" {
+			return Account{}, fmt.Errorf("%w: headquarters country %q is not a country code or name", ErrInvalid, *patch.HqCountry)
+		}
+		patch.HqCountry = &code
 	}
 	if err := s.repo.UpdateCompanyProfile(ctx, acc.CompanySlug, patch); err != nil {
 		return Account{}, err
@@ -216,6 +278,14 @@ func (s *Service) ActiveAccount(ctx context.Context, userID int64) (Account, err
 		return Account{}, ErrNotActive
 	}
 	return acc, nil
+}
+
+func (s *Service) managementAccount(ctx context.Context, userID int64) (Account, error) {
+	acc, err := s.ActiveAccount(ctx, userID)
+	if err == nil && acc.Role == RoleRecruiter {
+		return Account{}, ErrManagementRequired
+	}
+	return acc, err
 }
 
 // MyAccount returns the caller's own account in whatever status it is in — pending, active,

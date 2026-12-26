@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Bookmark, X } from '@lucide/svelte';
-  import { Alert } from '$lib/ui';
+  import { Alert } from '#lib/ui/index.js';
   import SaveSearchAlert from '../filters/SaveSearchAlert.svelte';
 
   // The ephemeral post-onboarding nudge: after the wizard configures a feed, offer to
@@ -25,7 +25,9 @@
   </div>
   <div class="min-w-0 flex-1">
     <p class="text-sm font-semibold tracking-tight">Save this feed</p>
-    <p class="mb-2 text-xs text-muted-foreground">Keep it — then get its new jobs in Telegram or email, no need to check back.</p>
+    <p class="mb-2 text-xs text-muted-foreground">
+      Keep it — then get its new jobs in Telegram or email, no need to check back.
+    </p>
     <SaveSearchAlert {query} {autostart} variant="quick" />
   </div>
   <button

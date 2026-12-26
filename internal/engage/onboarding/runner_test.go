@@ -3,20 +3,25 @@ package onboarding_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/onboarding"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/maildaily"
+	"github.com/strelov1/freehire/internal/engage/onboarding"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeStore serves fixed candidate lists and records what was written back.
 type fakeStore struct {
-	welcome, advancedSearch, noAlert, extension, openSource []int64
-	recorded                                                []db.RecordOnboardingEmailParams
-	listErr                                                 error
-	recordErr                                               error
+	// Memory is the shared daily claim; Hold on it stands in for another sender.
+	maildaily.Memory
+
+	welcome, advancedSearch, noAlert, extension, openSource, tailor, buddies []int64
+	recorded                                                                 []db.RecordOnboardingEmailParams
+	listErr                                                                  error
+	recordErr                                                                error
 
 	// params captures what the runner asked for, so the tests can assert on the
 	// window and caps rather than trusting them.
@@ -24,6 +29,8 @@ type fakeStore struct {
 	advancedSearchParams db.ListAdvancedSearchCandidatesParams
 	noAlertParams        db.ListNoAlertCandidatesParams
 	extensionParams      db.ListExtensionCandidatesParams
+	tailorParams         db.ListTailorCandidatesParams
+	buddiesParams        db.ListBuddiesCandidatesParams
 }
 
 func rows(ids []int64) []db.ListWelcomeCandidatesRow {
@@ -74,6 +81,24 @@ func (s *fakeStore) ListOpenSourceCandidates(_ context.Context, _ db.ListOpenSou
 	return out, nil
 }
 
+func (s *fakeStore) ListTailorCandidates(_ context.Context, arg db.ListTailorCandidatesParams) ([]db.ListTailorCandidatesRow, error) {
+	s.tailorParams = arg
+	out := make([]db.ListTailorCandidatesRow, 0, len(s.tailor))
+	for _, id := range s.tailor {
+		out = append(out, db.ListTailorCandidatesRow{ID: id, Email: "user@example.test"})
+	}
+	return out, nil
+}
+
+func (s *fakeStore) ListBuddiesCandidates(_ context.Context, arg db.ListBuddiesCandidatesParams) ([]db.ListBuddiesCandidatesRow, error) {
+	s.buddiesParams = arg
+	out := make([]db.ListBuddiesCandidatesRow, 0, len(s.buddies))
+	for _, id := range s.buddies {
+		out = append(out, db.ListBuddiesCandidatesRow{ID: id, Email: "user@example.test"})
+	}
+	return out, nil
+}
+
 func (s *fakeStore) RecordOnboardingEmail(_ context.Context, arg db.RecordOnboardingEmailParams) error {
 	s.recorded = append(s.recorded, arg)
 	return s.recordErr
@@ -93,7 +118,7 @@ func (f *fakeSender) Send(_ context.Context, m emailnotify.Message) error {
 }
 
 func newRunner(store *fakeStore, sender *fakeSender) *onboarding.Runner {
-	mailer := onboarding.NewMailer(sender, "notifications@hiremetoday.ca", "ilya@example.test", "https://hiremetoday.ca", testLinks())
+	mailer := onboarding.NewMailer(sender, "team@hiremetoday.ca", "ilya@example.test", "https://hiremetoday.ca", testLinks())
 	return onboarding.New(store, mailer, onboarding.DefaultConfig())
 }
 
@@ -136,6 +161,27 @@ func TestRun_RecordsTheLedgerEvenWhenTheSendFails(t *testing.T) {
 	}
 	if !strings.Contains(store.recorded[0].Error, "ses is down") {
 		t.Errorf("ledger error = %q, want the transport failure kept for diagnosis", store.recorded[0].Error)
+	}
+}
+
+// SES refusing the whole account says nothing about any address, so the pass stops
+// after one attempt and burns no slot: the next pass finds the same people again.
+func TestRun_AccountLevelRefusalEndsThePassAndWritesNoLedgerRow(t *testing.T) {
+	store := &fakeStore{welcome: []int64{1, 2, 3}, advancedSearch: []int64{4}}
+	sender := &fakeSender{err: fmt.Errorf("send: %w", emailnotify.ErrSendingPaused)}
+
+	stats, err := newRunner(store, sender).Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Errorf("attempted %d sends, want the pass to end after the first", len(sender.sent))
+	}
+	if len(store.recorded) != 0 {
+		t.Errorf("recorded %d ledger rows, want none: a paused account must not burn slots", len(store.recorded))
+	}
+	if stats.Failed[onboarding.StepWelcome] != 1 {
+		t.Errorf("stats.Failed = %+v, want the one refused attempt counted so the run reports it", stats.Failed)
 	}
 }
 
@@ -200,11 +246,17 @@ func TestRun_MailsCarryTheReplyToAddress(t *testing.T) {
 }
 
 func TestRun_EachStepHasItsOwnSubjectAndBothBodies(t *testing.T) {
-	store := &fakeStore{welcome: []int64{1}, advancedSearch: []int64{4}, noAlert: []int64{2}, openSource: []int64{3}}
+	store := &fakeStore{
+		welcome: []int64{1}, advancedSearch: []int64{4}, noAlert: []int64{2}, extension: []int64{5},
+		openSource: []int64{3}, tailor: []int64{6}, buddies: []int64{7},
+	}
 	sender := &fakeSender{}
 
 	if _, err := newRunner(store, sender).Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 7 {
+		t.Fatalf("sent %d mails, want one per step", len(sender.sent))
 	}
 
 	seen := map[string]bool{}
@@ -256,8 +308,160 @@ func TestRun_LaterStepsArePacedFromTheGreeting(t *testing.T) {
 		t.Errorf("step delays must increase: extension %d, open_source %d",
 			cfg.ExtensionAfterDays, cfg.OpenSourceAfterDays)
 	}
-	if cfg.OpenSourceAfterDays >= cfg.WindowDays {
-		t.Errorf("open_source at day %d never fires inside a %d-day window",
-			cfg.OpenSourceAfterDays, cfg.WindowDays)
+	if store.tailorParams.AfterDays != cfg.TailorAfterDays {
+		t.Fatalf("tailor delay = %d, want %d", store.tailorParams.AfterDays, cfg.TailorAfterDays)
+	}
+	if cfg.OpenSourceAfterDays >= cfg.TailorAfterDays {
+		t.Errorf("step delays must increase: open_source %d, tailor %d",
+			cfg.OpenSourceAfterDays, cfg.TailorAfterDays)
+	}
+	if cfg.TailorAfterDays >= cfg.WindowDays {
+		t.Errorf("tailor at day %d never fires inside a %d-day window",
+			cfg.TailorAfterDays, cfg.WindowDays)
+	}
+	if store.buddiesParams.AfterDays != cfg.BuddiesAfterDays {
+		t.Fatalf("buddies delay = %d, want %d", store.buddiesParams.AfterDays, cfg.BuddiesAfterDays)
+	}
+	if cfg.TailorAfterDays >= cfg.BuddiesAfterDays {
+		t.Errorf("step delays must increase: tailor %d, buddies %d",
+			cfg.TailorAfterDays, cfg.BuddiesAfterDays)
+	}
+	if cfg.BuddiesAfterDays >= cfg.BuddiesWindowDays {
+		t.Errorf("buddies at day %d never fires inside its %d-day window",
+			cfg.BuddiesAfterDays, cfg.BuddiesWindowDays)
+	}
+}
+
+// The buddies letter is due on day 14, past the shared window, so it reads its own.
+// The shared window must stay where it is: widened, every earlier step's query would
+// reach accounts aged 14-21 days that never got those steps (the tailor letter shipped
+// after they aged out), and mail them all at once.
+func TestRun_BuddiesStepHasItsOwnWindow(t *testing.T) {
+	store := &fakeStore{}
+	if _, err := newRunner(store, &fakeSender{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	cfg := onboarding.DefaultConfig()
+	if store.buddiesParams.WindowDays != cfg.BuddiesWindowDays {
+		t.Errorf("buddies window = %d days, want %d", store.buddiesParams.WindowDays, cfg.BuddiesWindowDays)
+	}
+	if store.tailorParams.WindowDays != cfg.WindowDays {
+		t.Errorf("tailor window = %d days, want the shared %d", store.tailorParams.WindowDays, cfg.WindowDays)
+	}
+	if cfg.WindowDays != 14 {
+		t.Errorf("shared window = %d days; widening it re-mails earlier steps to older accounts", cfg.WindowDays)
+	}
+	if store.buddiesParams.MaxRows != cfg.MaxPerStep {
+		t.Errorf("buddies cap = %d, want %d", store.buddiesParams.MaxRows, cfg.MaxPerStep)
+	}
+}
+
+// The letter links the feature's landing, in both bodies.
+func TestRun_BuddiesLetterLinksTheLanding(t *testing.T) {
+	store := &fakeStore{buddies: []int64{9}}
+	sender := &fakeSender{}
+	if _, err := newRunner(store, sender).Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d mails, want 1", len(sender.sent))
+	}
+	m := sender.sent[0]
+	if m.subject != "Someone just had the interview you’re preparing for" {
+		t.Errorf("subject = %q", m.subject)
+	}
+	for name, body := range map[string]string{"html": m.html, "text": m.text} {
+		if !strings.Contains(body, "https://hiremetoday.ca/features/interview-buddies") {
+			t.Errorf("%s body does not link the interview-buddies landing", name)
+		}
+	}
+	if len(store.recorded) != 1 || store.recorded[0].Step != string(onboarding.StepBuddies) {
+		t.Errorf("recorded = %+v, want one 'buddies' ledger row", store.recorded)
+	}
+}
+
+// Another sender already took the account's mail for today: the step is left pending
+// with no send and no ledger row, so tomorrow's pass finds it again.
+func TestRun_LostDailyClaimLeavesTheStepPending(t *testing.T) {
+	store := &fakeStore{welcome: []int64{1, 2}}
+	store.Hold(1, maildaily.SourceBroadcast)
+	sender := &fakeSender{}
+
+	stats, err := newRunner(store, sender).Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 1 {
+		t.Fatalf("sent %d mails, want only the unclaimed account's", len(sender.sent))
+	}
+	if len(store.recorded) != 1 || store.recorded[0].UserID != 2 {
+		t.Errorf("recorded = %+v, want a ledger row for user 2 only", store.recorded)
+	}
+	if stats.Deferred[onboarding.StepWelcome] != 1 || stats.Failed[onboarding.StepWelcome] != 0 {
+		t.Errorf("stats = %+v, want one deferral and no failure", stats)
+	}
+	if got := store.Holder(1); got != maildaily.SourceBroadcast {
+		t.Errorf("holder of user 1 = %q, want the other sender's claim left alone", got)
+	}
+}
+
+// The claim is taken and kept for a send that worked.
+func TestRun_SuccessfulSendKeepsTheDailyClaim(t *testing.T) {
+	store := &fakeStore{welcome: []int64{1}}
+	if _, err := newRunner(store, &fakeSender{}).Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := store.Holder(1); got != maildaily.SourceOnboarding {
+		t.Errorf("holder = %q, want onboarding to hold the day it used", got)
+	}
+}
+
+// A definite failure gives the day back; so does SES refusing the whole account.
+func TestRun_FailedSendReleasesTheDailyClaim(t *testing.T) {
+	for name, sendErr := range map[string]error{
+		"definite failure": errors.New("bounce"),
+		"paused account":   fmt.Errorf("send: %w", emailnotify.ErrSendingPaused),
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeStore{welcome: []int64{1}}
+			if _, err := newRunner(store, &fakeSender{err: sendErr}).Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if got := store.Holder(1); got != "" {
+				t.Errorf("holder = %q, want the claim released", got)
+			}
+		})
+	}
+}
+
+// A claim that cannot be recorded bounds nothing, so nothing is sent.
+func TestRun_ClaimErrorSendsNothing(t *testing.T) {
+	store := &fakeStore{welcome: []int64{1}}
+	store.ClaimErr = errors.New("connection reset")
+	sender := &fakeSender{}
+
+	stats, err := newRunner(store, sender).Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 0 || len(store.recorded) != 0 {
+		t.Errorf("sent %d, recorded %d; want neither without a claim", len(sender.sent), len(store.recorded))
+	}
+	if stats.Failed[onboarding.StepWelcome] != 1 {
+		t.Errorf("stats = %+v, want the failure counted", stats)
+	}
+}
+
+// A release that fails is logged and costs one letter fewer, not the pass.
+func TestRun_ReleaseErrorDoesNotStopThePass(t *testing.T) {
+	store := &fakeStore{welcome: []int64{1, 2}}
+	store.ReleaseErr = errors.New("connection reset")
+	sender := &fakeSender{err: errors.New("bounce")}
+
+	if _, err := newRunner(store, sender).Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sender.sent) != 2 {
+		t.Errorf("attempted %d sends, want both tried", len(sender.sent))
 	}
 }

@@ -2,13 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -59,28 +58,6 @@ func topcoPage(flightBody string) string {
 // RSC content, so bracketSlice must isolate the array).
 func topcoFlight(vacanciesJSON string) string {
 	return `["$","div",null,{"products":[{"name":"Wallet"}],"vacancies":` + vacanciesJSON + `}],"footer":1`
-}
-
-func TestTopcoProvider(t *testing.T) {
-	if got := NewTopco(nil).Provider(); got != "topco" {
-		t.Errorf("Provider() = %q, want %q", got, "topco")
-	}
-}
-
-func TestTopcoRegisteredInAllBoardlessAggregator(t *testing.T) {
-	s, ok := All(nil)["topco"]
-	if !ok {
-		t.Fatal(`All(nil)["topco"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("topco should be boardless (one careers page, no board id)")
-	}
-	if _, isAggregator := s.(aggregator); !isAggregator {
-		t.Error("topco should be an aggregator (many portfolio companies)")
-	}
-	if !slices.Contains(FilterableProviders(), "topco") {
-		t.Error("FilterableProviders() should include the topco aggregator")
-	}
 }
 
 func TestTopcoNoFlightIsError(t *testing.T) {

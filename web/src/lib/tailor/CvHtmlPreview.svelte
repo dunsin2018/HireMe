@@ -6,14 +6,14 @@
   // inter-page gap. Page geometry — content width, sheet padding, and the page body height used for
   // pagination — is derived from the document's per-side margins, so preview and PDF agree. The look
   // tracks the selected template (classic / centered / modern-sans / sidebar / portrait / headshot).
-  // `zoom` scales the whole stack. String composition lives in $lib/cv (unit-tested); this file is
+  // `zoom` scales the whole stack. String composition lives in #lib/cv (unit-tested); this file is
   // layout only — `photoSrc` is handed in rather than fetched here, since the headshot belongs to the
   // profile, not to the document being rendered.
-  import type { Document, ExperienceItem, Project } from '$lib/generated/contracts';
-  import { experienceHeader, educationLine, languageLabel, certificationLine, type CvFont } from '$lib/cv';
-  import HeadshotSilhouette from '$lib/components/HeadshotSilhouette.svelte';
-  import { paginateBlocks, previewTypography } from './geometry';
-  import { must } from '$lib/utils';
+  import type { Document, ExperienceItem, Project } from '#lib/generated/contracts.js';
+  import { experienceHeader, educationLine, languageLabel, certificationLine, type CvFont } from '#lib/cv.js';
+  import HeadshotSilhouette from '#lib/components/HeadshotSilhouette.svelte';
+  import { A4_WIDTH_PX, paginateBlocks, previewTypography, printedPageCount } from '#lib/cvGeometry.js';
+  import { must } from '#lib/utils.js';
   import { keepIndex, makeHighlighter, makeContainerHighlighter } from './revisions';
 
   let {
@@ -23,6 +23,7 @@
     fonts = [],
     photoSrc = null,
     highlightPaths = [],
+    onPageCount,
   }: {
     doc: Document;
     templateId?: string;
@@ -32,6 +33,9 @@
     /** Addresses a revision touched, e.g. `experience[2].bullets[1]`. The nodes they name are
      *  underlined, so "what changed" is answerable by looking at the page. */
     highlightPaths?: string[];
+    /** Told how many pages the PDF will have, or null until the blocks have been measured —
+     *  before that everything sits on one sheet, and a "1 page" read off it would be a guess. */
+    onPageCount?: (pages: number | null) => void;
   } = $props();
 
   // Whether a given address was touched by whatever the history has selected.
@@ -41,7 +45,7 @@
   const litInside = $derived(makeContainerHighlighter(highlightPaths));
 
   // A4 at 96dpi, and the inch→pixel factor margins convert through.
-  const PAGE_W = 794;
+  const PAGE_W = A4_WIDTH_PX;
   const PAGE_H = 1123;
   const PX_PER_IN = 96;
   const COL_GAP = 24; // matches the sidebar grid's gap-6
@@ -122,7 +126,12 @@
   );
   const projects = $derived(keepIndex(doc.projects ?? [], (p) => (p.name ?? '').trim() !== ''));
   const education = $derived(keepIndex((doc.education ?? []).map(educationLine), (l) => l !== ''));
-  const skills = $derived((doc.skills ?? []).flatMap((g) => g.items ?? []).map((s) => s.trim()).filter((s) => s !== ''));
+  const skills = $derived(
+    (doc.skills ?? [])
+      .flatMap((g) => g.items ?? [])
+      .map((s) => s.trim())
+      .filter((s) => s !== ''),
+  );
   const languages = $derived((doc.languages ?? []).map(languageLabel).filter((l) => l !== ''));
   const certifications = $derived((doc.certifications ?? []).map(certificationLine).filter((l) => l !== ''));
   const isLink = (c: string) => /^https?:\/\//i.test(c);
@@ -147,9 +156,19 @@
     if (education.length) bl.push({ id: 'education', kind: 'education' });
     // In the two-column layouts skills/languages/certs live in the narrow column, not the main flow.
     if (!twoColumn) {
-      if (skills.length) bl.push({ id: 'skills', kind: 'list', title: 'Skills', items: skills, sep: ', ', path: 'skills' });
-      if (languages.length) bl.push({ id: 'languages', kind: 'list', title: 'Languages', items: languages, sep: ', ', path: 'languages' });
-      if (certifications.length) bl.push({ id: 'certs', kind: 'list', title: 'Certifications', items: certifications, sep: '; ', path: 'certifications' });
+      if (skills.length)
+        bl.push({ id: 'skills', kind: 'list', title: 'Skills', items: skills, sep: ', ', path: 'skills' });
+      if (languages.length)
+        bl.push({ id: 'languages', kind: 'list', title: 'Languages', items: languages, sep: ', ', path: 'languages' });
+      if (certifications.length)
+        bl.push({
+          id: 'certs',
+          kind: 'list',
+          title: 'Certifications',
+          items: certifications,
+          sep: '; ',
+          path: 'certifications',
+        });
     }
     return bl;
   });
@@ -167,9 +186,7 @@
     // page pack slightly past its body.
     const measure = () => {
       const tops = present.map((el) => el.offsetTop);
-      heights = present.map((el, i) =>
-        i + 1 < present.length ? must(tops[i + 1]) - must(tops[i]) : el.offsetHeight,
-      );
+      heights = present.map((el, i) => (i + 1 < present.length ? must(tops[i + 1]) - must(tops[i]) : el.offsetHeight));
     };
     const ro = new ResizeObserver(measure);
     present.forEach((el) => ro.observe(el));
@@ -181,6 +198,9 @@
   // re-paginate once real heights land.
   const measured = $derived(heights.length === blocks.length ? heights : blocks.map(() => 0));
   const pages = $derived(paginateBlocks(measured, pageBodyHeight));
+  $effect(() => {
+    onPageCount?.(heights.length === blocks.length ? printedPageCount(pages, heights, pageBodyHeight) : null);
+  });
   // Resolve each page's block indices to the blocks themselves for type-safe iteration.
   const pageBlocks = $derived<Block[][]>(pages.map((pg) => pg.map((i) => blocks[i]).filter((b): b is Block => !!b)));
 </script>
@@ -217,27 +237,23 @@
 {#snippet headerBlock()}
   <header class={['mb-1', isCentered ? 'text-center' : '', isHeadshot ? 'flex items-start gap-5' : '']}>
     <div class={isHeadshot ? 'min-w-0 flex-1' : ''}>
-    <h1
-      class={['leading-[1.333] font-bold', isSans ? 'uppercase tracking-wider' : 'tracking-tight']}
-      style="font-size: calc({nameSizeRatio} * 1em);"
-    >
-      {header.full_name || 'Your Name'}
-    </h1>
-    {#if !twoColumn && contacts.length}
-      <div class="mt-1">{@render contactLine()}</div>
-    {/if}
-    {#if (doc.summary ?? '').trim()}
-      <p
-        class:cv-lit={lit('summary')}
-        class={[
-          'mt-1 text-neutral-800',
-          isCentered ? 'mx-auto max-w-[62ch] italic' : '',
-          twoColumn ? 'italic' : '',
-        ]}
+      <h1
+        class={['leading-[1.333] font-bold', isSans ? 'uppercase tracking-wider' : 'tracking-tight']}
+        style="font-size: calc({nameSizeRatio} * 1em);"
       >
-        {doc.summary}
-      </p>
-    {/if}
+        {header.full_name || 'Your Name'}
+      </h1>
+      {#if !twoColumn && contacts.length}
+        <div class="mt-1">{@render contactLine()}</div>
+      {/if}
+      {#if (doc.summary ?? '').trim()}
+        <p
+          class:cv-lit={lit('summary')}
+          class={['mt-1 text-neutral-800', isCentered ? 'mx-auto max-w-[62ch] italic' : '', twoColumn ? 'italic' : '']}
+        >
+          {doc.summary}
+        </p>
+      {/if}
     </div>
     {#if isHeadshot}{@render photoFrame('size-[98px]')}{/if}
   </header>
@@ -267,7 +283,8 @@
     {/if}
     {#if stack.length}
       <p class="mt-0.5" class:cv-lit={lit(`experience[${at}].stack`)}>
-        <span class="font-bold">Stack:</span> {stack.join(', ')}
+        <span class="font-bold">Stack:</span>
+        {stack.join(', ')}
       </p>
     {/if}
   </div>
@@ -276,7 +293,10 @@
 {#snippet projectItem(p: Project, at: number)}
   {@const bullets = (p.bullets ?? []).filter((b) => b.trim())}
   <ul class="ml-4 list-disc">
-    <li class="mb-0.5" class:cv-lit={lit(`projects[${at}]`) || lit(`projects[${at}].bullets`) || litInside(`projects[${at}]`)}>
+    <li
+      class="mb-0.5"
+      class:cv-lit={lit(`projects[${at}]`) || lit(`projects[${at}].bullets`) || litInside(`projects[${at}]`)}
+    >
       <span class="font-bold">{p.name}</span>{#if bullets.length}: {bullets.join(' ')}{/if}
       {#if (p.link ?? '').trim()}
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL from the user's CV, not an internal route -->
@@ -328,8 +348,11 @@
       {@render sectionHeading('Contact')}
       {#each contacts as c, i (i)}
         {#if isLink(c)}
-          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external URL from the user's CV, not an internal route -->
-          <p class="mb-0.5 break-words"><a href={c} target="_blank" rel="noopener" class="text-[#2b6cb0] hover:underline">{c}</a></p>
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- external URL from the user's CV, not an internal route -->
+          <p class="mb-0.5 break-words">
+            <a href={c} target="_blank" rel="noopener" class="text-[#2b6cb0] hover:underline">{c}</a>
+          </p>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
         {:else}<p class="mb-0.5 break-words">{c}</p>{/if}
       {/each}
     </section>
@@ -357,9 +380,11 @@
 
 <!-- Visible A4 sheets, stacked. The CSS `zoom` property scales the whole stack — layout included —
      so the scroll container reserves the scaled size (transform: scale would keep the 794px box and
-     clip the left edge on first paint). `items-center` centres each sheet when it fits and lets it
-     overflow-scroll when zoomed past the column width. -->
-<div class="flex flex-col items-center gap-6" style="zoom: {zoom};">
+     clip the left edge on first paint). `items-center-safe` centres each sheet when it fits and,
+     once the sheet is wider than the column (a phone, or zoomed in), falls back to the start edge
+     so it overflow-scrolls to the right — plain `items-center` overflows BOTH sides, and the left
+     half sits past the scroll origin where no scrollbar can reach it. -->
+<div class="flex flex-col items-center-safe gap-6" style="zoom: {zoom};">
   {#each pageBlocks as page, p (p)}
     <article
       class={['bg-white text-neutral-900 shadow-sm', useTemplateFace && (isSans ? 'font-sans' : 'font-serif')]}
@@ -367,7 +392,9 @@
     >
       {#if twoColumn}
         <div class="grid grid-cols-[35%_1fr] gap-6">
-          <div>{#if p === 0}{@render sidebarColumn()}{/if}</div>
+          <div>
+            {#if p === 0}{@render sidebarColumn()}{/if}
+          </div>
           <div>
             {#each page as b (b.id)}{@render blockView(b)}{/each}
           </div>

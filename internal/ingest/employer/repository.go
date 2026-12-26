@@ -1,19 +1,21 @@
 package employer
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
 // Compile-time proof that QueriesRepository satisfies both Repository and JobRepository —
@@ -36,12 +38,19 @@ func NewQueriesRepository(q *db.Queries, pool *pgxpool.Pool) *QueriesRepository 
 	return &QueriesRepository{q: q, pool: pool}
 }
 
+// InsertPending reserves the slug, under the per-user actor lock (LockEmployerActor) that
+// keeps a concurrent invitation acceptance from making the same user a member elsewhere.
 func (r *QueriesRepository) InsertPending(ctx context.Context, userID int64, companySlug, companyName, workEmail string) (Account, error) {
-	row, err := r.q.InsertPendingCompanyAccount(ctx, db.InsertPendingCompanyAccountParams{
-		UserID:      userID,
-		CompanySlug: companySlug,
-		CompanyName: companyName,
-		WorkEmail:   workEmail,
+	var row db.CompanyAccount
+	err := r.asActor(ctx, userID, func(q *db.Queries) error {
+		var err error
+		row, err = q.InsertPendingCompanyAccount(ctx, db.InsertPendingCompanyAccountParams{
+			UserID:      userID,
+			CompanySlug: companySlug,
+			CompanyName: companyName,
+			WorkEmail:   workEmail,
+		})
+		return err
 	})
 	if name, ok := pgerr.UniqueViolationConstraint(err); ok {
 		if name == "company_accounts_pkey" {
@@ -49,31 +58,48 @@ func (r *QueriesRepository) InsertPending(ctx context.Context, userID int64, com
 		}
 		return Account{}, ErrCompanyAlreadyClaimed
 	}
+	// No row: the user is a member of another company's team.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrAlreadyHasAccount
+	}
 	if err != nil {
 		return Account{}, err
 	}
 	return fromRow(row), nil
 }
 
+// GetByUserID reads the account the user acts for, as its claimant or as a member. A
+// member's Account is the company's, with WorkEmail set to the member's own address.
 func (r *QueriesRepository) GetByUserID(ctx context.Context, userID int64) (Account, error) {
-	row, err := r.q.GetCompanyAccountByUserID(ctx, userID)
+	row, err := r.q.GetCompanyAccountForUser(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrNotFound
 	}
 	if err != nil {
 		return Account{}, err
 	}
-	return fromRow(row), nil
+	return Account{
+		UserID:           row.UserID,
+		CompanySlug:      row.CompanySlug,
+		CompanyName:      row.CompanyName,
+		WorkEmail:        row.ActingEmail,
+		Member:           row.Member,
+		Role:             row.Role,
+		Status:           Status(row.Status),
+		VerifiedAt:       pgconv.TimePtr(row.VerifiedAt),
+		EmailConfirmedAt: pgconv.TimePtr(row.EmailConfirmedAt),
+		CreatedAt:        row.CreatedAt.Time,
+	}, nil
 }
 
-func (r *QueriesRepository) ListPending(ctx context.Context) ([]Account, error) {
+func (r *QueriesRepository) ListPending(ctx context.Context) ([]PendingAccount, error) {
 	rows, err := r.q.ListPendingCompanyAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Account, len(rows))
+	out := make([]PendingAccount, len(rows))
 	for i, row := range rows {
-		out[i] = fromRow(row)
+		out[i] = PendingAccount{Account: fromRow(row.CompanyAccount), Website: row.Website}
 	}
 	return out, nil
 }
@@ -177,12 +203,12 @@ func (r *QueriesRepository) UpdateCompanyProfile(ctx context.Context, slug strin
 
 	if err := r.q.SetCompanyAccountProfile(ctx, db.SetCompanyAccountProfileParams{
 		Slug:             slug,
-		Tagline:          nullableText(patch.Tagline),
+		Tagline:          pgconv.TextFromPtr(patch.Tagline),
 		CompanyInfoPatch: infoJSON,
 		YearFounded:      pgconv.Int4(patch.YearFounded),
 		EmployeeCount:    pgconv.Int4(patch.EmployeeCount),
-		HqCountry:        nullableText(patch.HqCountry),
-		Subindustry:      nullableText(patch.Subindustry),
+		HqCountry:        pgconv.TextFromPtr(patch.HqCountry),
+		Subindustry:      pgconv.TextFromPtr(patch.Subindustry),
 	}); err != nil {
 		return err
 	}
@@ -198,28 +224,10 @@ func (r *QueriesRepository) UpdateCompanyProfile(ctx context.Context, slug strin
 	return nil
 }
 
-// Owner reports who created the job at (jobSource, externalID) — the URL-collision guard
-// CreateVacancy runs before ever delegating to the Minter.
-func (r *QueriesRepository) Owner(ctx context.Context, externalID string) (int64, bool, error) {
-	row, err := r.q.GetJobBySourceExternalID(ctx, db.GetJobBySourceExternalIDParams{
-		Source:     jobSource,
-		ExternalID: externalID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	// created_by is NOT NULL for every jobSource row (Create always stamps it), so an
-	// invalid value here would be a bug in the write path, not a case to handle quietly.
-	return row.CreatedBy.Int64, true, nil
-}
-
-// BySlug loads an employer-owned job by its public slug. Scoped in Go, not SQL, matching
-// moderation.QueriesRepository.BySlug's own shape: a missing row, a different owner, a
-// different source, or (defensively — jobSource rows are never private) is_private all
-// collapse to the one ErrJobNotFound the caller cannot distinguish further anyway.
+// BySlug loads a job of the actor's company team by its public slug. Scoped in Go, not
+// SQL, matching moderation.QueriesRepository.BySlug's own shape: a missing row, a creator
+// outside the team, a different source, or (defensively — jobSource rows are never private)
+// is_private all collapse to the one ErrJobNotFound the caller cannot distinguish further.
 func (r *QueriesRepository) BySlug(ctx context.Context, actorID int64, slug string) (job.Job, job.Extras, error) {
 	row, err := r.q.GetJobBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -228,19 +236,44 @@ func (r *QueriesRepository) BySlug(ctx context.Context, actorID int64, slug stri
 	if err != nil {
 		return job.Job{}, job.Extras{}, err
 	}
-	if row.Source != jobSource || !row.CreatedBy.Valid || row.CreatedBy.Int64 != actorID || row.IsPrivate {
+	if row.Source != jobSource || !row.CreatedBy.Valid || row.IsPrivate {
+		return job.Job{}, job.Extras{}, ErrJobNotFound
+	}
+	ours, err := r.Teammates(ctx, actorID, row.CreatedBy.Int64)
+	if err != nil {
+		return job.Job{}, job.Extras{}, err
+	}
+	if !ours {
 		return job.Job{}, job.Extras{}, ErrJobNotFound
 	}
 	return job.FromRow(row)
 }
 
-// ListMine returns every jobSource-authored job actorID created, newest first, mapping each
-// row through the same job.FromRow every other read path uses.
+// Teammates reports whether other is actorID or acts for the same company (employer_team).
+func (r *QueriesRepository) Teammates(ctx context.Context, actorID, otherID int64) (bool, error) {
+	return r.q.EmployerTeamIncludes(ctx, db.EmployerTeamIncludesParams{ActorID: actorID, OtherID: otherID})
+}
+
+// ListMine returns the vacancies of actorID's company: the ones its team authored (open and
+// closed) and the open ones collected from other sources, open first. Each row goes through
+// the same job.FromRow every other read path uses.
 func (r *QueriesRepository) ListMine(ctx context.Context, actorID int64) ([]job.Job, []job.Extras, error) {
-	rows, err := r.q.ListEmployerJobs(ctx, actorID)
+	own, err := r.q.ListEmployerJobs(ctx, actorID)
 	if err != nil {
 		return nil, nil, err
 	}
+	collected, err := r.q.ListEmployerCollectedJobs(ctx, actorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows := slices.Concat(own, collected)
+	// Open first, then newest first, across the two sets.
+	slices.SortStableFunc(rows, func(a, b db.Job) int {
+		return cmp.Or(
+			cmp.Compare(btoi(a.ClosedAt.Valid), btoi(b.ClosedAt.Valid)),
+			b.CreatedAt.Time.Compare(a.CreatedAt.Time),
+		)
+	})
 	jobs := make([]job.Job, len(rows))
 	extras := make([]job.Extras, len(rows))
 	for i, row := range rows {
@@ -251,6 +284,13 @@ func (r *QueriesRepository) ListMine(ctx context.Context, actorID int64) ([]job.
 		jobs[i], extras[i] = j, x
 	}
 	return jobs, extras, nil
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Update writes the full resulting row for an employer-owned job and enqueues it to
@@ -270,20 +310,39 @@ func (r *QueriesRepository) Update(ctx context.Context, actorID int64, slug stri
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	qtx := r.q.WithTx(tx)
-	row, err := qtx.UpdateEmployerJob(ctx, f.UpdateEmployerParams(slug, actorID))
+	id, err := qtx.UpdateEmployerJob(ctx, f.UpdateEmployerParams(slug, actorID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return job.Job{}, job.Extras{}, ErrJobNotFound
 	}
 	if err != nil {
 		return job.Job{}, job.Extras{}, err
 	}
-	if err := qtx.EnqueueSearchOutbox(ctx, row.ID); err != nil {
+	if err := qtx.EnqueueSearchOutbox(ctx, id); err != nil {
 		return job.Job{}, job.Extras{}, fmt.Errorf("enqueue search outbox: %w", err)
+	}
+	// The write returns the id only; read the complete row back in the same transaction.
+	row, err := qtx.GetJob(ctx, id)
+	if err != nil {
+		return job.Job{}, job.Extras{}, fmt.Errorf("read back employer job: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return job.Job{}, job.Extras{}, err
 	}
 	return job.FromRow(row)
+}
+
+// SaveForm stores the questions of an on-site vacancy, replacing any it had: apply_forms is
+// keyed by job_id, so one vacancy has at most one current form.
+func (r *QueriesRepository) SaveForm(ctx context.Context, j job.Job, form applyform.Form) error {
+	payload, err := json.Marshal(form)
+	if err != nil {
+		return fmt.Errorf("encode questions: %w", err)
+	}
+	return r.q.UpsertApplyForm(ctx, db.UpsertApplyFormParams{
+		JobID:    j.Fields().ID,
+		Provider: form.Provider,
+		Payload:  payload,
+	})
 }
 
 // Close soft-closes an employer-owned job. closedCount is 0 both when the row does not
@@ -299,6 +358,13 @@ func (r *QueriesRepository) Close(ctx context.Context, actorID int64, slug strin
 	return err
 }
 
+// Delete soft-deletes an employer-owned job (DeleteEmployerJob). As with Close, ownership was
+// settled by BySlug first, so there is nothing to report when no row changed.
+func (r *QueriesRepository) Delete(ctx context.Context, actorID int64, slug string) error {
+	_, err := r.q.DeleteEmployerJob(ctx, db.DeleteEmployerJobParams{PublicSlug: slug, ActorID: actorID})
+	return err
+}
+
 // fromRow maps the generated db row to the package domain type.
 func fromRow(row db.CompanyAccount) Account {
 	return Account{
@@ -306,24 +372,11 @@ func fromRow(row db.CompanyAccount) Account {
 		CompanySlug:      row.CompanySlug,
 		CompanyName:      row.CompanyName,
 		WorkEmail:        row.WorkEmail,
-		Status:           row.Status,
+		Status:           Status(row.Status),
 		VerifiedAt:       pgconv.TimePtr(row.VerifiedAt),
 		EmailConfirmedAt: pgconv.TimePtr(row.EmailConfirmedAt),
 		CreatedAt:        row.CreatedAt.Time,
 	}
-}
-
-// nullableText maps a CompanyProfilePatch field's *string ("the request did not supply
-// this" = nil) to the pgtype SetCompanyAccountProfile's COALESCE guard expects: invalid
-// means "leave the stored value alone." The inverse of pgconv.TextPtr, which this package
-// does not otherwise need — internal/platform/pgconv has no *string-typed write-side
-// adapter today, since every existing nullable-text write path has a natural "" zero value
-// (pgconv.Text) rather than a real nil/unset distinction like a PATCH's own fields have.
-func nullableText(s *string) pgtype.Text {
-	if s == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *s, Valid: true}
 }
 
 // websiteOf reads company_info's "website" key, "" when absent, blank, or the JSON is
@@ -340,4 +393,29 @@ func websiteOf(companyInfo json.RawMessage) string {
 		return ""
 	}
 	return fields.Website
+}
+
+// Reopen undoes this actor's own close (ReopenEmployerJob) and queues the row for search.
+func (r *QueriesRepository) Reopen(ctx context.Context, actorID int64, slug string) (bool, error) {
+	n, err := r.q.ReopenEmployerJob(ctx, db.ReopenEmployerJobParams{PublicSlug: slug, ActorID: actorID})
+	return n > 0, err
+}
+
+// asActor runs fn in a transaction holding userID's employer-actor lock, so a claim and an
+// invitation acceptance for the same user never both pass their "acts for no company yet"
+// checks.
+func (r *QueriesRepository) asActor(ctx context.Context, userID int64, fn func(q *db.Queries) error) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := r.q.WithTx(tx)
+	if err := q.LockEmployerActor(ctx, userID); err != nil {
+		return err
+	}
+	if err := fn(q); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

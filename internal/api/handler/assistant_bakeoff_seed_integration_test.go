@@ -19,13 +19,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvmatch"
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvmatch"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // seedBakeoffCase writes one case's posting and a CV bound to it, and opens the tailoring

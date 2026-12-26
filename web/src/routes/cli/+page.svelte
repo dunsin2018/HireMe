@@ -1,9 +1,10 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { CLI_REPO, MCP_REPO } from '$lib/cliLinks';
-  import CliView from '$lib/components/CliView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { breadcrumbJsonLd, cliApplicationJsonLd, jsonLdScript } from '$lib/seo';
+  import { CLI_REPO, MCP_REPO } from '#lib/cliLinks.js';
+  import CliView from '#lib/components/CliView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { breadcrumbJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { cliApplicationJsonLd } from '#lib/seoAppJsonLd.js';
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/cli`);
@@ -11,16 +12,16 @@
     jsonLdScript([
       cliApplicationJsonLd(origin, [CLI_REPO, MCP_REPO]),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'CLI', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="hireme CLI & MCP — search and track jobs from the terminal"
-  description="A small Go CLI and an MCP server over the hireme job API, built so an AI agent or a script can search, open and track jobs — no browser. One API key drives both CLI and MCP."
+  title="HireMeToday CLI & MCP — search and track jobs from the terminal"
+  description="A small Go CLI and an MCP server over the HireMeToday job API, built so an AI agent or a script can search, open and track jobs — no browser. One API key drives both CLI and MCP."
   {canonical}
 />
 

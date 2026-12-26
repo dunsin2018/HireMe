@@ -20,6 +20,28 @@ function okFetch(seen: { init?: RequestInit } = {}): typeof fetch {
   }) as unknown as typeof fetch;
 }
 
+it('accepts bodyless success responses for feed writes', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 204 }));
+  const client = createApi(fetcher);
+  await client.setFeedSource({ source: 'saved_search', saved_search_id: 7 });
+  await client.markFeedSeen('opaque');
+  expect(fetcher).toHaveBeenCalledWith('/api/v1/me/feed/source', expect.objectContaining({ method: 'PUT' }));
+  expect(fetcher).toHaveBeenCalledWith('/api/v1/me/feed/seen', expect.objectContaining({ method: 'POST' }));
+});
+
+it('sends employer vacancy Apply clicks without credentials and keeps it alive during navigation', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  await createApi(fetcher).recordEmployerVacancyApplyClick('a/b');
+  expect(fetcher).toHaveBeenCalledWith(
+    '/api/v1/jobs/a%2Fb/apply-click',
+    expect.objectContaining({
+      credentials: 'omit',
+      keepalive: true,
+      method: 'POST',
+    }),
+  );
+});
+
 describe('createApi request timeout', () => {
   // Without a bound timeout an unanswered call hangs forever, and on the server that
   // means the SvelteKit handler never finishes: nginx gives up at 60s and returns 504,
@@ -96,11 +118,19 @@ describe('job path segment encoding', () => {
   // covered without anyone remembering to add it here.
   it('treats a non-job body as a missing job', async () => {
     const listBody = '{"data":[{"public_slug":"a-job"}],"meta":{"total":1}}';
-    const fetcher = (() =>
-      Promise.resolve(new Response(listBody, { status: 200 }))) as unknown as typeof fetch;
+    const fetcher = (() => Promise.resolve(new Response(listBody, { status: 200 }))) as unknown as typeof fetch;
     const client = createApi(fetcher);
 
     await expect(client.getJob('search')).rejects.toMatchObject({ status: 404 });
+  });
+
+  // `/api/v1/events/sitemap` is the same trap for the event page: a static sibling
+  // of `/events/:slug` answering a list where one event belongs.
+  it('treats a non-event body as a missing event', async () => {
+    const listBody = '{"data":[{"slug":"a","lastmod":"2026-12-01T00:00:00Z"}]}';
+    const fetcher = (() => Promise.resolve(new Response(listBody, { status: 200 }))) as unknown as typeof fetch;
+
+    await expect(createApi(fetcher).getEvent('sitemap')).rejects.toMatchObject({ status: 404 });
   });
 });
 
@@ -109,8 +139,11 @@ describe('recent authentication adapters', () => {
     let seenURL = '';
     let seenInit: RequestInit | undefined;
     const fetcher = ((url: string, init?: RequestInit) => {
-      seenURL = url; seenInit = init;
-      return Promise.resolve(new Response('{"data":{"recent_auth_expires_at":"2026-08-11T00:00:00Z"}}',{status:200}));
+      seenURL = url;
+      seenInit = init;
+      return Promise.resolve(
+        new Response('{"data":{"recent_auth_expires_at":"2026-08-11T00:00:00Z"}}', { status: 200 }),
+      );
     }) as unknown as typeof fetch;
     const expires = await createApi(fetcher).reauthenticatePassword('correct horse');
     expect(seenURL).toBe('/api/v2/auth/reauth/password');
@@ -127,8 +160,9 @@ describe('recent authentication adapters', () => {
   // action was refused.
   it('reads an empty identity list as an array, not null', async () => {
     const fetcher = (() =>
-      Promise.resolve(new Response('{"data":{"has_password":true,"identities":null}}', { status: 200 }))
-    ) as unknown as typeof fetch;
+      Promise.resolve(
+        new Response('{"data":{"has_password":true,"identities":null}}', { status: 200 }),
+      )) as unknown as typeof fetch;
     const result = await createApi(fetcher).connectedIdentities();
     expect(result.identities).toEqual([]);
     expect(result.has_password).toBe(true);
@@ -197,4 +231,37 @@ describe('plan refusal telemetry', () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
+});
+
+describe('buddy mock paths', () => {
+  it('encodes the member handle and the mock id', async () => {
+    const urls: string[] = [];
+    const fetcher = ((url: string) => {
+      urls.push(url);
+      return Promise.resolve(new Response('{"data":null}', { status: 200 }));
+    }) as unknown as typeof fetch;
+    const client = createApi(fetcher, '', {});
+    await client.getBuddyMockSummary('a/b');
+    await client.cancelBuddyMock('x/y');
+    expect(urls).toEqual(['/api/v1/me/buddies/profiles/a%2Fb/mock-reviews', '/api/v1/me/buddies/mocks/x%2Fy/cancel']);
+  });
+});
+
+describe('timezone adoption', () => {
+  it('makes automatic adoption conditional while explicit edits remain unconditional', async () => {
+    const seen: { init?: RequestInit } = {};
+    const client = createApi(okFetch(seen), '', {});
+    await client.updateTimezone('Asia/Karachi', true);
+    expect(JSON.parse(String(seen.init?.body))).toEqual({ timezone: 'Asia/Karachi', only_if_unset: true });
+    await client.updateTimezone('Europe/Berlin');
+    expect(JSON.parse(String(seen.init?.body))).toEqual({ timezone: 'Europe/Berlin', only_if_unset: false });
+  });
+});
+
+it.each([
+  [{ total: 4 }, false],
+  [{ total: 1000, total_capped: true }, true],
+])('reads whether a copies total is a lower bound from meta %o', async (meta, totalCapped) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [], meta }));
+  expect(await createApi(fetcher).getJobCopies('a', 10)).toEqual({ copies: [], total: meta.total, totalCapped });
 });

@@ -1,13 +1,14 @@
 package tracerlink
 
 import (
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // The hosts a deployment serves, as configuration would supply them.
-var ourHosts = []string{"hiremetoday.ca", "hireme.dev"}
+var ourHosts = []string{"hiremetoday.ca", "www.hiremetoday.ca"}
 
 func TestTargetsFindsHeaderAndProjectLinks(t *testing.T) {
 	got := Targets(ourHosts,
@@ -87,9 +88,8 @@ func TestTargetsKeepsIndexesOfTheOriginalSlice(t *testing.T) {
 func TestTargetsSkipsEveryHostWeServe(t *testing.T) {
 	for _, in := range []string{
 		"hiremetoday.ca/cv/acme-x7abc",
-		"https://hireme.dev/jobs",
 		"https://www.hiremetoday.ca/jobs",
-		"HTTPS://HireMe.me/jobs",
+		"HTTPS://HireMeToday.ca/jobs",
 		// A trailing dot names the same host to DNS, and is the cheapest way past a
 		// string comparison.
 		"https://hiremetoday.ca./jobs",
@@ -103,7 +103,7 @@ func TestTargetsSkipsEveryHostWeServe(t *testing.T) {
 
 // A host that merely contains ours is somebody else's.
 func TestTargetsTracesLookalikeHosts(t *testing.T) {
-	for _, in := range []string{"https://hiremetoday.ca.evil.com/x", "https://nothiremetoday.ca/x"} {
+	for _, in := range []string{"https://hiremetoday.ca.evil.com/x", "https://notfreehire.me/x"} {
 		if got := Targets(ourHosts, []string{in}, nil); len(got) != 1 {
 			t.Errorf("Targets(%q) = %+v, want it traced — that host is not ours", in, got)
 		}
@@ -205,11 +205,26 @@ func TestClassifyFlagsAutomatedTraffic(t *testing.T) {
 		"facebookexternalhit/1.1",
 		"curl/8.4.0",
 		"Mozilla/5.0 HeadlessChrome/120.0.0.0",
+		// Page-view counting used to carry its own, shorter list; these were on it only.
+		"Mozilla/5.0 (compatible; Yahoo! Slurp)",
+		"Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+		"Twitterbot/1.0",
+		"Embedly/0.2",
+		"Prerender (+https://github.com/prerender/prerender)",
 		"",
 	} {
 		if got := Classify("GET", ua); !got.IsBot {
 			t.Errorf("Classify(GET, %q).IsBot = false, want true", ua)
 		}
+	}
+}
+
+func TestIsBotUserAgentTakesNoMethodAndAnEmptyAgentIsNoBot(t *testing.T) {
+	if IsBotUserAgent("") {
+		t.Error("an empty agent is unknown, not a bot: the log has none for some real readers")
+	}
+	if !IsBotUserAgent("GOOGLEBOT/2.1") {
+		t.Error("matching is case-insensitive")
 	}
 }
 

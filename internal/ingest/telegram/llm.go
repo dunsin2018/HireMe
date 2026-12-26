@@ -2,11 +2,11 @@ package telegram
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // maxInputRunes caps the post text sent to the model. Channel posts are short; this
@@ -104,6 +104,8 @@ func extractSystemPrompt(kind Kind) string {
 	case KindAuthored:
 		b.WriteString("This channel posts editorial stories that may describe SEVERAL distinct roles at one company ")
 		b.WriteString("in a single post. Extract each distinct role as its own job.\n\n")
+	case KindBoard:
+		fallthrough
 	default:
 		b.WriteString("This channel is a job board: a post normally describes exactly one vacancy.\n\n")
 	}

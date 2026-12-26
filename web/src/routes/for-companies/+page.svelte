@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import ForCompaniesView from '$lib/components/ForCompaniesView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { FOR_COMPANIES_FAQ } from '$lib/forCompaniesFaq';
-  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '$lib/seo';
+  import ForCompaniesView from '#lib/components/ForCompaniesView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { FOR_COMPANIES_FAQ } from '#lib/forCompaniesFaq.js';
+  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/for-companies`);
@@ -13,16 +13,16 @@
     jsonLdScript([
       faqPageJsonLd(FOR_COMPANIES_FAQ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'For companies', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="List your job board — hireme for companies"
-  description="Get your company's whole ATS board indexed by hireme, the free, open-source IT job aggregator. Add a supported board with one line, or contribute an adapter — we crawl it regularly and close roles you take down."
+  title="List your job board — HireMeToday for companies"
+  description="Get your company's whole ATS board indexed by HireMeToday, the free, open-source tech job aggregator. Add a supported board with one line, or contribute an adapter — we crawl it regularly and close roles you take down."
   {canonical}
 />
 

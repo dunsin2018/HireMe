@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ const subscriptionsBody = `{
       "id": "sub_1",
       "status": "active",
       "cancel_at": null,
+      "latest_invoice": { "id": "in_1", "status": "open", "billing_reason": "subscription_cycle" },
       "items": { "data": [ { "id": "si_1", "current_period_end": 1790812800, "price": { "id": "price_pro_monthly" } } ] }
     }
   ]
@@ -34,7 +36,8 @@ func testClient(t *testing.T, h http.HandlerFunc) *client {
 func TestClientSubscriberState(t *testing.T) {
 	var gotPath, gotQuery, gotAuth string
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotQuery, gotAuth = r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization")
+		gotPath, gotAuth = r.URL.Path, r.Header.Get("Authorization")
+		gotQuery, _ = url.QueryUnescape(r.URL.RawQuery)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(subscriptionsBody))
 	})
@@ -52,7 +55,10 @@ func TestClientSubscriberState(t *testing.T) {
 	}
 	// status=all on purpose: filtering server-side would split the entitling rule between a
 	// query parameter and entitlingStatuses.
-	for _, want := range []string{"customer=cus_9", "status=all", "expand"} {
+	for _, want := range []string{
+		"customer=cus_9", "status=all",
+		"expand[]=data.items.data.price", "expand[]=data.latest_invoice",
+	} {
 		if !strings.Contains(gotQuery, want) {
 			t.Errorf("query %q is missing %q", gotQuery, want)
 		}
@@ -82,6 +88,10 @@ func TestClientSubscriberState(t *testing.T) {
 	// match a configured price against.
 	if len(s.PriceIDs) != 1 || s.PriceIDs[0] != "price_pro_monthly" {
 		t.Errorf("prices not read: %v", s.PriceIDs)
+	}
+	// What cancelledUnpaid decides from.
+	if s.InvoiceID != "in_1" || s.InvoiceStatus != "open" || s.InvoiceReason != renewalInvoice {
+		t.Errorf("latest invoice not read: %q %q %q", s.InvoiceID, s.InvoiceStatus, s.InvoiceReason)
 	}
 }
 
@@ -137,15 +147,15 @@ func TestClientCheckoutSession(t *testing.T) {
 		_, _ = w.Write([]byte(`{"url":"https://checkout.stripe.com/c/pay/cs_test_123"}`))
 	})
 
-	url, err := c.createCheckoutSession(context.Background(), 601, "buyer@example.com",
-		"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", "", "")
+	session, err := c.createCheckoutSession(context.Background(), 601, "buyer@example.com",
+		"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", "", "", map[string]string{"checkout_source": "/pricing"})
 	if err != nil {
 		t.Fatalf("want no error, got %v", err)
 	}
-	if url != "https://checkout.stripe.com/c/pay/cs_test_123" {
-		t.Fatalf("url: got %q", url)
+	if session.URL != "https://checkout.stripe.com/c/pay/cs_test_123" {
+		t.Fatalf("url: got %q", session.URL)
 	}
-	for _, want := range []string{"client_reference_id=601", "hireme_user_id", "mode=subscription", "price_pro_monthly"} {
+	for _, want := range []string{"client_reference_id=601", "freehire_user_id", "mode=subscription", "price_pro_monthly", "metadata%5Bcheckout_source%5D=%2Fpricing"} {
 		if !strings.Contains(gotForm, want) {
 			t.Errorf("form %q is missing %q", gotForm, want)
 		}
@@ -163,7 +173,7 @@ func TestClientCheckoutReusesAKnownCustomer(t *testing.T) {
 	})
 
 	if _, err := c.createCheckoutSession(context.Background(), 601, "buyer@example.com",
-		"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", "cus_9", ""); err != nil {
+		"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", "cus_9", "", nil); err != nil {
 		t.Fatalf("want no error, got %v", err)
 	}
 	if !strings.Contains(gotForm, "customer=cus_9") {
@@ -188,7 +198,7 @@ func TestClientCheckoutNeverSendsCustomerCreation(t *testing.T) {
 		})
 
 		if _, err := c.createCheckoutSession(context.Background(), 601, "buyer@example.com",
-			"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", existing, ""); err != nil {
+			"price_pro_monthly", "https://hiremetoday.ca/my/plan", "https://hiremetoday.ca/my/plan", existing, "", nil); err != nil {
 			t.Fatalf("want no error, got %v", err)
 		}
 		if strings.Contains(gotForm, "customer_creation") {
@@ -197,7 +207,7 @@ func TestClientCheckoutNeverSendsCustomerCreation(t *testing.T) {
 	}
 }
 
-// TestClientUpdateSubscriptionPrice guards the fix for hireme's duplicate-subscription
+// TestClientUpdateSubscriptionPrice guards the fix for HireMeToday's duplicate-subscription
 // bug: an upgrade or downgrade must change the existing subscription's item, never open a
 // second subscription.
 func TestClientUpdateSubscriptionPrice(t *testing.T) {
@@ -310,5 +320,128 @@ func TestClientReadsThePeriodEndFromEitherPlace(t *testing.T) {
 				t.Fatalf("want 2026-10-01T00:00:00Z, got %s", got)
 			}
 		})
+	}
+}
+
+func TestClientCreatePaymentCheckoutSession(t *testing.T) {
+	var form url.Values
+	var path, idem string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		path, idem = r.URL.Path, r.Header.Get("Idempotency-Key")
+		_ = r.ParseForm()
+		form = r.PostForm
+		_, _ = w.Write([]byte(`{"url":"https://checkout.example/pay"}`))
+	})
+
+	got, err := c.createPaymentCheckoutSession(context.Background(), paymentCheckout{
+		Name: "Sponsored job budget", Cents: 2900,
+		Metadata:        map[string]string{"kind": "sponsored_topup", "campaign_id": "42", "user_id": "7"},
+		ClientReference: "7", Customer: "cus_1",
+		SuccessURL: "https://site/my/sponsored?topup=success", CancelURL: "https://site/my/sponsored?topup=cancel",
+	}, "key-1")
+	if err != nil || got != "https://checkout.example/pay" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if path != "/checkout/sessions" || idem != "key-1" {
+		t.Errorf("path %q, idempotency key %q", path, idem)
+	}
+	want := map[string]string{
+		"mode":                                          "payment",
+		"line_items[0][quantity]":                       "1",
+		"line_items[0][price_data][currency]":           "usd",
+		"line_items[0][price_data][unit_amount]":        "2900",
+		"line_items[0][price_data][product_data][name]": "Sponsored job budget",
+		"client_reference_id":                           "7",
+		"customer":                                      "cus_1",
+		"metadata[kind]":                                "sponsored_topup",
+		"metadata[campaign_id]":                         "42",
+		"metadata[user_id]":                             "7",
+		"payment_intent_data[metadata][kind]":           "sponsored_topup",
+		"payment_intent_data[metadata][campaign_id]":    "42",
+		"payment_intent_data[metadata][user_id]":        "7",
+		"success_url":                                   "https://site/my/sponsored?topup=success",
+		"cancel_url":                                    "https://site/my/sponsored?topup=cancel",
+	}
+	for k, v := range want {
+		if form.Get(k) != v {
+			t.Errorf("%s: want %q, got %q", k, v, form.Get(k))
+		}
+	}
+}
+
+func TestClientCreatePaymentCheckoutSessionWithoutAccount(t *testing.T) {
+	var form url.Values
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		form = r.PostForm
+		_, _ = w.Write([]byte(`{"url":"https://checkout.example/pay"}`))
+	})
+	if _, err := c.createPaymentCheckoutSession(context.Background(), paymentCheckout{Name: "x", Cents: 3000}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"customer", "client_reference_id"} {
+		if _, ok := form[k]; ok {
+			t.Errorf("%s must not be sent when unknown", k)
+		}
+	}
+}
+
+func TestClientReadsPaidCheckoutSession(t *testing.T) {
+	var method, path string
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		method, path = r.Method, r.URL.Path
+		_, _ = w.Write([]byte(`{"id":"cs_1","mode":"payment","payment_status":"paid","currency":"usd","amount_total":2900,
+			"payment_intent":"pi_1","metadata":{"kind":"sponsored_topup","campaign_id":"42","user_id":"7"},
+			"customer_details":{"email":"payer@example.com"}}`))
+	})
+	s, err := c.checkoutSession(context.Background(), "cs_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodGet || path != "/checkout/sessions/cs_1" {
+		t.Errorf("%s %s", method, path)
+	}
+	if s.Mode != "payment" || s.PaymentStatus != "paid" || s.Currency != "usd" || s.AmountTotal != 2900 ||
+		s.PaymentIntent != "pi_1" || s.Metadata["campaign_id"] != "42" || s.CustomerDetails.Email != "payer@example.com" {
+		t.Errorf("decoded %+v", s)
+	}
+}
+
+func TestClientRefundPaymentIntent(t *testing.T) {
+	var method, path, idem string
+	var form url.Values
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		method, path, idem = r.Method, r.URL.Path, r.Header.Get("Idempotency-Key")
+		_ = r.ParseForm()
+		form = r.PostForm
+		_, _ = w.Write([]byte(`{"id":"re_1","status":"succeeded"}`))
+	})
+	if err := c.refundPaymentIntent(context.Background(), "pi_9", "sponsored-refund-3"); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPost || path != "/refunds" || idem != "sponsored-refund-3" || form.Get("payment_intent") != "pi_9" {
+		t.Errorf("%s %s key=%q form=%v", method, path, idem, form)
+	}
+}
+
+// A payment already refunded by hand in the dashboard is the outcome we wanted, not a failure:
+// treating it as one would retry it every reconciler pass forever.
+func TestClientRefundPaymentIntentAlreadyRefunded(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"charge_already_refunded","message":"Charge ch_1 has already been refunded.","type":"invalid_request_error"}}`))
+	})
+	if err := c.refundPaymentIntent(context.Background(), "pi_9", "sponsored-refund-3"); err != nil {
+		t.Fatalf("already refunded must succeed, got %v", err)
+	}
+}
+
+func TestClientRefundPaymentIntentOtherErrorFails(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"resource_missing","type":"invalid_request_error"}}`))
+	})
+	if err := c.refundPaymentIntent(context.Background(), "pi_9", "k"); err == nil {
+		t.Fatal("a refund the provider refused must be an error")
 	}
 }

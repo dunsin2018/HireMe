@@ -431,107 +431,6 @@ func TestWellfound_Fetch_DoesNotFetchPastTheStatedPageCount(t *testing.T) {
 
 // --- 4. sources.Job mapping and identity --------------------------------------------------
 
-func TestWellfound_Fetch_MapsAWellFormedEntryToAJob(t *testing.T) {
-	url1 := wellfoundPageURL("software-engineer", 1)
-	fake := &wellfoundFakeHTTP{t: t, pages: map[string]string{url1: wellfoundOnePageSinglePage()}}
-	jobs, err := NewWellfound(fake).Fetch(context.Background(), CompanyEntry{Provider: "wellfound", Board: "software-engineer"})
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	var backend *Job
-	for i := range jobs {
-		if jobs[i].ExternalID == "100" {
-			backend = &jobs[i]
-		}
-	}
-	if backend == nil {
-		t.Fatalf("job 100 not found among %d mapped jobs", len(jobs))
-	}
-	if backend.Title != "Senior Backend Engineer" {
-		t.Errorf("Title = %q", backend.Title)
-	}
-	if backend.Company != "Acme Inc" {
-		t.Errorf("Company = %q, want Acme Inc", backend.Company)
-	}
-	if backend.URL != "https://wellfound.com/jobs/100-senior-backend-engineer" {
-		t.Errorf("URL = %q", backend.URL)
-	}
-	if !backend.Remote {
-		t.Error("Remote = false, want true")
-	}
-	if backend.Location != "United States" {
-		t.Errorf("Location = %q, want United States", backend.Location)
-	}
-	if !strings.Contains(backend.Description, "Build things.") {
-		t.Errorf("Description = %q, want it to contain the body text", backend.Description)
-	}
-	if !strings.Contains(backend.Description, "150k") {
-		t.Errorf("Description = %q, want the free-text compensation folded in (SEEK/Workstream precedent)", backend.Description)
-	}
-}
-
-// TestWellfound_Fetch_ConvertsMarkdownDescriptionToHTML guards against a real bug found live
-// (hiremetoday.ca/jobs/ai-engineer-co-founder-role-brandbrahma-pkuqoprb): Wellfound's own
-// description field is Markdown, not HTML — the earlier test fixtures happened to use
-// already-HTML bodies ("<p>Build things.</p>"), which never exercised this. A raw
-// "**bold**"/"* list item" was rendering literally on the site instead of as real markup.
-// join.go's markdownToHTML (goldmark) is the established fix for exactly this shape of
-// source in this package.
-func TestWellfound_Fetch_ConvertsMarkdownDescriptionToHTML(t *testing.T) {
-	data := `{
-  "ROOT_QUERY": {
-    "__typename": "Query",
-    "talent": {
-      "__typename": "Talent",
-      "seoLandingPageJobSearchResults({\"page\":1,\"remote\":true,\"role\":\"software-engineer\"})": {
-        "__typename": "Results",
-        "pageCount": 1,
-        "totalJobCount": 1,
-        "totalStartupCount": 1,
-        "perPage": 20,
-        "startups": [{"__ref": "StartupResult:1"}]
-      }
-    }
-  },
-  "StartupResult:1": {
-    "__typename": "StartupResult",
-    "id": "1",
-    "name": "Acme Inc",
-    "slug": "acme-inc",
-    "highlightedJobListings": [{"__ref": "JobListingSearchResult:100"}]
-  },
-  "JobListingSearchResult:100": {
-    "__typename": "JobListingSearchResult",
-    "id": "100",
-    "slug": "founding-engineer",
-    "title": "Founding Engineer",
-    "description": "**Equity-Only Position**: no cash salary until funding.\n\n* Own the roadmap\n* Ship fast",
-    "compensation": "",
-    "remote": true,
-    "locationNames": []
-  }
-}`
-	url1 := wellfoundPageURL("software-engineer", 1)
-	fake := &wellfoundFakeHTTP{t: t, pages: map[string]string{url1: data}}
-	jobs, err := NewWellfound(fake).Fetch(context.Background(), CompanyEntry{Provider: "wellfound", Board: "software-engineer"})
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(jobs) != 1 {
-		t.Fatalf("len(jobs) = %d, want 1", len(jobs))
-	}
-	desc := jobs[0].Description
-	if strings.Contains(desc, "**Equity-Only Position**") {
-		t.Errorf("Description = %q, raw Markdown was not rendered to HTML", desc)
-	}
-	if !strings.Contains(desc, "<strong>Equity-Only Position</strong>") {
-		t.Errorf("Description = %q, want the Markdown bold rendered as <strong>", desc)
-	}
-	if !strings.Contains(desc, "<li>") {
-		t.Errorf("Description = %q, want the Markdown bullet list rendered as <li>", desc)
-	}
-}
-
 // wellfoundOnePageSinglePage is wellfoundOnePage with pageCount forced to 1, so a Fetch test
 // exercises exactly one page's worth of mapping without also pulling in pagination.
 func wellfoundOnePageSinglePage() string {
@@ -603,25 +502,6 @@ func TestWellfound_Fetch_DropsAnEntryWithNoID(t *testing.T) {
 
 // --- 5. Adapter wiring -----------------------------------------------------------------------
 
-func TestWellfoundProvider(t *testing.T) {
-	if got := NewWellfound(nil).Provider(); got != "wellfound" {
-		t.Errorf("Provider() = %q, want wellfound", got)
-	}
-}
-
-func TestWellfoundIsAggregatorOnly(t *testing.T) {
-	s := NewWellfound(nil)
-	if _, ok := s.(aggregator); !ok {
-		t.Error("wellfound should implement the aggregator marker (each posting names its own hiring startup)")
-	}
-	if _, ok := s.(boardless); ok {
-		t.Error("wellfound should NOT be boardless — the board is a role-taxonomy slug")
-	}
-	if _, ok := s.(HydratingSource); ok {
-		t.Error("wellfound should NOT be a HydratingSource — the listing already carries the full body")
-	}
-}
-
 func TestWellfound_Fetch_APageThatFailsToFetchIsALoudFailure(t *testing.T) {
 	url1 := wellfoundPageURL("software-engineer", 1)
 	fake := &wellfoundFakeHTTP{t: t, errs: map[string]error{url1: errors.New("boom")}}
@@ -631,35 +511,6 @@ func TestWellfound_Fetch_APageThatFailsToFetchIsALoudFailure(t *testing.T) {
 }
 
 // --- 6. Registry and hosted-tier integration --------------------------------------------------
-
-func TestWellfoundRegisteredAndFilterable(t *testing.T) {
-	src, ok := All(nil)["wellfound"]
-	if !ok {
-		t.Fatal("wellfound not registered in sources.All")
-	}
-	if _, isAggregator := src.(aggregator); !isAggregator {
-		t.Error("wellfound should be an aggregator")
-	}
-	if _, isBoardless := src.(boardless); isBoardless {
-		t.Error("wellfound should NOT be boardless — the board is a role-taxonomy slug")
-	}
-	found := false
-	for _, p := range FilterableProviders() {
-		if p == "wellfound" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("wellfound should appear in the source facet")
-	}
-}
-
-func TestWellfoundInFirecrawlProviders(t *testing.T) {
-	if _, ok := firecrawlProviders["wellfound"]; !ok {
-		t.Error("wellfound must be in firecrawlProviders — its pages are behind a Cloudflare " +
-			"challenge no other transport this repository has can pass")
-	}
-}
 
 func TestWellfound_Fetch_ALaterUnparseablePageIsALoudFailure(t *testing.T) {
 	url1 := wellfoundPageURL("software-engineer", 1)

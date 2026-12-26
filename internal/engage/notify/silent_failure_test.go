@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // A pass in which every saved-search query failed printed `queries=53 matched=0 ...
@@ -105,13 +105,17 @@ func TestMatch_CancellationStopsInsteadOfCountingEveryQueryFailed(t *testing.T) 
 	}
 }
 
-// deliverOne's two reads happen before anything is sent and release the claim on
+// deliverMessage's two reads happen before anything is sent and release the claim on
 // failure, so they burn no attempt and leave no dead letter. Without a counter a pass
 // that could not read a single subscription printed `delivered=0 failed=0` and exited 0,
 // which reads as an idle queue.
 func TestDeliver_CountsASubscriptionItCouldNotRead(t *testing.T) {
 	store := &fakeStore{
-		claimed:     []db.ClaimSubscriptionMatchesRow{{SubscriptionID: 1, JobID: 10}},
+		claimed: []db.ClaimSubscriptionMatchesRow{{SubscriptionID: 1, JobID: 10}},
+		// The listing saw it deliverable; the per-subscription read after the claim fails.
+		listed: map[int64]db.GetSubscriptionForDeliveryRow{
+			1: {ID: 1, Channel: ChannelTelegram, TelegramChatID: pgtype.Int8{Int64: 555, Valid: true}},
+		},
 		deliveryErr: errors.New("connection reset"),
 	}
 	r := New(store, &fakeSearcher{}, &fakeNotifier{}, DefaultConfig())
@@ -178,5 +182,17 @@ func TestDeliver_CancellationStopsWalkingClaimedSubscriptions(t *testing.T) {
 	}
 	if stats.Failed != 0 {
 		t.Errorf("failed = %d, want 0 — a cancelled run has not observed any delivery failing", stats.Failed)
+	}
+}
+
+// The run goes red only when queries ran and every one failed: a pass with nothing
+// to search (no active subscriptions, or none due) is not a collapse.
+func TestMatchingCollapsed_AnEmptyPassIsNotACollapse(t *testing.T) {
+	if (Stats{}).MatchingCollapsed() {
+		t.Fatal("an empty pass reads as collapsed")
+	}
+	stats, err := New(&fakeStore{}, &fakeSearcher{}, &fakeNotifier{}, DefaultConfig()).Run(context.Background())
+	if err != nil || stats.MatchingCollapsed() {
+		t.Fatalf("stats = %+v, %v", stats, err)
 	}
 }

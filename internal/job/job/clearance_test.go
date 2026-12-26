@@ -3,8 +3,8 @@ package job_test
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobderive"
 )
 
 // The clearance facet is derived by the aggregate factory, so every write path —

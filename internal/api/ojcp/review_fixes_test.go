@@ -1,9 +1,10 @@
 package ojcp
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestApplyPathPointsAtTheFormNotTheDescription(t *testing.T) {
@@ -22,6 +23,20 @@ func TestApplyPathPointsAtTheFormNotTheDescription(t *testing.T) {
 	}
 }
 
+func TestApplyPathPointsAtManatalsApplyPage(t *testing.T) {
+	// Manatal's posting page only links to its form, on the apply page beside it
+	// (applyform.ManatalFormURL), which is also the page its form is captured from.
+	row := openPostingRow()
+	row.Source = "manatal"
+	row.URL = "https://www.careers-page.com/example-tenant/job/W35YW87W"
+
+	path := projector().JobPosting(viewOf(row), capturedForm("manatal")).ApplyPaths[0]
+
+	if want := row.URL + "/apply"; path.URL != want {
+		t.Errorf("url = %q, want %q", path.URL, want)
+	}
+}
+
 func TestApplyPathLeavesOtherPlatformsAlone(t *testing.T) {
 	// Greenhouse serves the form on the posting page itself. Appending /apply there would
 	// invent a 404.
@@ -29,6 +44,18 @@ func TestApplyPathLeavesOtherPlatformsAlone(t *testing.T) {
 
 	if strings.Contains(path.URL, "/apply") {
 		t.Errorf("url = %q, want the posting page unchanged for greenhouse", path.URL)
+	}
+}
+
+func TestVerifiedDestinationDoesNotReuseTheSourceForm(t *testing.T) {
+	row := openPostingRow()
+	row.Source = "lever"
+	row.URL = "https://jobs.lever.co/acme/123"
+	row.ApplicationUrl = "https://careers.example.org/application?id=7"
+	posting := projector().JobPosting(viewOf(row), capturedForm("lever"))
+	path := posting.ApplyPaths[0]
+	if path.URL != "https://hiremetoday.ca/api/v1/go/"+row.PublicSlug+"?src=ojcp" || path.ATSProvider != "" || path.SupportsAgentSubmission || posting.OfficialJobURL != "" {
+		t.Fatalf("source form claims leaked onto a verified destination: path=%+v official=%q", path, posting.OfficialJobURL)
 	}
 }
 

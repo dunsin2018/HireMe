@@ -1,13 +1,13 @@
 package jobview
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // The authorship audit columns (created_by/updated_by) are internal — FromRow must not

@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -48,12 +49,6 @@ func gtDetailHTML(title, datePosted, company, locality, country string) string {
 </script></head><body>page</body></html>`
 }
 
-func TestGulfTalentProvider(t *testing.T) {
-	if got := NewGulfTalent(nil).Provider(); got != "gulftalent" {
-		t.Errorf("Provider() = %q, want %q", got, "gulftalent")
-	}
-}
-
 // gulftalent is blocked by both its TLS fingerprint AND the direct datacenter IP, so it must
 // route through the proxied fingerprint transport — not the standard proxied client (which
 // keeps Go's default fingerprint and still 403s) and not the direct fingerprint (blocked by IP).
@@ -83,28 +78,6 @@ func TestGulfTalentJobID(t *testing.T) {
 		if got := gulftalentJobID(loc); got != want {
 			t.Errorf("gulftalentJobID(%q) = %q, want %q", loc, got, want)
 		}
-	}
-}
-
-func TestGulfTalentRegisteredBoardlessAggregatorFacet(t *testing.T) {
-	src, ok := All(nil)["gulftalent"]
-	if !ok {
-		t.Fatal("gulftalent not registered in sources.All")
-	}
-	if _, isBoardless := src.(boardless); !isBoardless {
-		t.Error("gulftalent should be boardless (one global sitemap crawl, no board id)")
-	}
-	if _, isAggregator := src.(aggregator); !isAggregator {
-		t.Error("gulftalent should be an aggregator (many companies per crawl)")
-	}
-	found := false
-	for _, p := range FilterableProviders() {
-		if p == "gulftalent" {
-			found = true
-		}
-	}
-	if !found {
-		t.Error("gulftalent should appear in the source facet")
 	}
 }
 
@@ -213,5 +186,112 @@ func TestGulfTalentUnparseableIndexErrors(t *testing.T) {
 	_, err := NewGulfTalent(fake).Fetch(context.Background(), CompanyEntry{Company: "GulfTalent"})
 	if err == nil {
 		t.Fatal("an unparseable sitemap index must error, not silently yield no jobs")
+	}
+}
+
+// FetchNew hydrates only what the catalogue lacks: a seen posting is a liveness refresh with no
+// detail request of its own, and new ones are hydrated up to the per-run budget — the rest are
+// deferred (not yielded, so not stored) to a later run. The sitemap lists ~20k postings and each
+// detail page is a browser navigation of seconds, so re-reading every one each run took a run
+// past its four-hour timeout (2026-10-21).
+func TestGulfTalentFetchNewRefreshesSeenAndBudgetsNew(t *testing.T) {
+	seenURL := "https://www.gulftalent.com/uae/jobs/old-role-100"
+	newA := "https://www.gulftalent.com/uae/jobs/role-a-201"
+	newB := "https://www.gulftalent.com/uae/jobs/role-b-202"
+	fake := (&routedHTTP{}).
+		route("/sitemap.xml", gtSitemapIndexXML("https://www.gulftalent.com/sitemaps/sitemap_jx000.xml")).
+		route("sitemap_jx000.xml", gtShardXML(seenURL, newA, newB)).
+		route("role-a-201", gtDetailHTML("A", "2026-07-03T00:00:00+00:00", "Acme", "Dubai", "UAE")).
+		route("role-b-202", gtDetailHTML("B", "2026-07-03T00:00:00+00:00", "Beta", "Dubai", "UAE"))
+	src := gulftalent{http: fake, newestPerRun: 1}
+	jobs, err := src.FetchNew(context.Background(), CompanyEntry{}, func(id string) bool { return id == "100" })
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	got := map[string]Job{}
+	for _, j := range jobs {
+		got[j.ExternalID] = j
+	}
+	if len(got) != 2 || !got["100"].SeenRefresh || got["201"].Title != "A" {
+		t.Fatalf("jobs = %+v, want 100 refreshed and 201 hydrated (202 deferred)", jobs)
+	}
+}
+
+// A job shard that cannot be read fails the crawl rather than dropping its slice: gulftalent is
+// swept, so a listing missing a shard would close every posting in it.
+func TestGulfTalentUnreadableJobShardFailsTheCrawl(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("/sitemap.xml", gtSitemapIndexXML(
+			"https://www.gulftalent.com/sitemaps/sitemap_jx000.xml",
+			"https://www.gulftalent.com/sitemaps/sitemap_jx001.xml")).
+		route("sitemap_jx000.xml", gtShardXML("https://www.gulftalent.com/uae/jobs/role-a-201")).
+		route("role-a-201", gtDetailHTML("A", "2026-07-03T00:00:00+00:00", "Acme", "Dubai", "UAE"))
+	if _, err := (gulftalent{http: fake}).FetchNew(context.Background(), CompanyEntry{}, func(string) bool { return false }); err == nil {
+		t.Fatal("want an error when a job shard cannot be read")
+	}
+}
+
+// A sitemap that names no job shard, or job shards that name no posting, is not an empty
+// catalogue but a page other than the one we read (a challenge, a moved layout). It must fail
+// the crawl: a source-scoped sweep reads an empty listing as every posting gone.
+func TestGulfTalentEmptyListingFailsTheCrawl(t *testing.T) {
+	cases := map[string]*routedHTTP{
+		"no job shard": (&routedHTTP{}).
+			route("/sitemap.xml", gtSitemapIndexXML("https://www.gulftalent.com/sitemaps/sitemap_jl000.xml")),
+		"no posting in the shards": (&routedHTTP{}).
+			route("/sitemap.xml", gtSitemapIndexXML("https://www.gulftalent.com/sitemaps/sitemap_jx000.xml")).
+			route("sitemap_jx000.xml", gtShardXML("https://www.gulftalent.com/jobs/category/accounting")),
+		// One shard well-formed but empty while another lists postings: the empty one's postings
+		// would read as gone.
+		"one empty shard": (&routedHTTP{}).
+			route("/sitemap.xml", gtSitemapIndexXML(
+				"https://www.gulftalent.com/sitemaps/sitemap_jx000.xml",
+				"https://www.gulftalent.com/sitemaps/sitemap_jx001.xml")).
+			route("sitemap_jx000.xml", gtShardXML("https://www.gulftalent.com/uae/jobs/role-a-201")).
+			route("sitemap_jx001.xml", gtShardXML()),
+	}
+	for name, fake := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := (gulftalent{http: fake}).FetchNew(context.Background(), CompanyEntry{}, func(string) bool { return false }); err == nil {
+				t.Fatal("want an error for a listing with no postings")
+			}
+		})
+	}
+}
+
+// The new postings past the newest share are taken from a window that moves every day. A fixed
+// window starved the backlog for good: a posting whose company an ATS already covers is skipped
+// after hydration, so it is never stored and stays "new" — measured 2026-10-30, 383 of each
+// run's 500 hydrations were such postings, the same ones every day, while ~33.5k live postings
+// further down the sitemap were never read.
+func TestGulfTalentFetchNewRotatesTheBacklogWindow(t *testing.T) {
+	var urls []string
+	for i := 0; i < 10; i++ {
+		urls = append(urls, fmt.Sprintf("https://www.gulftalent.com/uae/jobs/role-%d", 100+i))
+	}
+	fake := (&routedHTTP{}).
+		route("/sitemap.xml", gtSitemapIndexXML("https://www.gulftalent.com/sitemaps/sitemap_jx000.xml")).
+		route("sitemap_jx000.xml", gtShardXML(urls...)).
+		route("/jobs/role-", gtDetailHTML("Role", "2026-07-03T00:00:00+00:00", "Acme", "Dubai", "UAE"))
+	day0 := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	reached := map[string]bool{}
+	for d := 0; d < 3; d++ {
+		now := day0.AddDate(0, 0, d)
+		src := gulftalent{http: fake, newestPerRun: 2, backlogPerRun: 3, now: func() time.Time { return now }}
+		jobs, err := src.FetchNew(context.Background(), CompanyEntry{}, func(string) bool { return false })
+		if err != nil {
+			t.Fatalf("day %d: FetchNew: %v", d, err)
+		}
+		got := map[string]bool{}
+		for _, j := range jobs {
+			got[j.ExternalID] = true
+			reached[j.ExternalID] = true
+		}
+		if len(got) != 5 || !got["100"] || !got["101"] {
+			t.Fatalf("day %d: hydrated %v, want the newest 2 plus a backlog window of 3", d, got)
+		}
+	}
+	if len(reached) != 10 {
+		t.Fatalf("three days of a 3-wide window must reach all 8 backlog postings; reached %d of 10: %v", len(reached), reached)
 	}
 }

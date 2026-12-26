@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/apple"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/mobileauth"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/identity/auth/apple"
+	"github.com/strelov1/freehire/internal/identity/auth/mobileauth"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 type recordingRevoker struct {
@@ -31,7 +31,7 @@ func TestWorkerRevokesThenRemovesGrantAndIdentity(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO users(email) VALUES('apple-worker@example.test') RETURNING id`).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	const subject, clientID, refresh = "apple-subject", "me.hireme.mobile", "refresh-secret"
+	const subject, clientID, refresh = "apple-subject", "me.HireMe.mobile", "refresh-secret"
 	if _, err := pool.Exec(ctx, `INSERT INTO user_identities(provider,provider_user_id,user_id,status) VALUES('apple',$1,$2,'revocation_pending')`, subject, userID); err != nil {
 		t.Fatal(err)
 	}
@@ -93,12 +93,12 @@ func TestWorkerRevokesExchangeCompensationWithoutTouchingIdentity(t *testing.T) 
 	if _, err = pool.Exec(ctx, `INSERT INTO user_identities(provider,provider_user_id,user_id) VALUES('apple','compensation-subject',$1)`, userID); err != nil {
 		t.Fatal(err)
 	}
-	jobID, err := store.CreateAppleCompensation(ctx, ring, "compensation-subject", "me.hireme.mobile", "orphan-refresh")
+	jobID, err := store.CreateAppleCompensation(ctx, ring, "compensation-subject", "me.HireMe.mobile", "orphan-refresh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Simulate a crash after grant finalization but before compensation disarm.
-	if err = store.FinalizeAppleGrant(ctx, userID, "compensation-subject", "me.hireme.mobile", jobID); err != nil {
+	if err = store.FinalizeAppleGrant(ctx, userID, "compensation-subject", "me.HireMe.mobile", jobID); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.ActivateAppleCompensation(ctx, jobID); err != nil {
@@ -149,7 +149,7 @@ func TestWorkerReportsAJobItGaveUpOn(t *testing.T) {
 	if err := pool.QueryRow(ctx, `INSERT INTO users(email) VALUES('apple-permanent@example.test') RETURNING id`).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	const subject, clientID = "apple-permanent-subject", "me.hireme.mobile"
+	const subject, clientID = "apple-permanent-subject", "me.HireMe.mobile"
 	ring, err := apple.NewKeyRing("v1", map[string][]byte{"v1": bytes.Repeat([]byte{3}, 32)})
 	if err != nil {
 		t.Fatal(err)

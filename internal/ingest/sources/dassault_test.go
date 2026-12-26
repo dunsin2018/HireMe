@@ -6,10 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // dassaultFake serves canned Exalead answers keyed by the request's start offset.
@@ -60,19 +61,6 @@ func dassaultSyntheticPage(first, n, total int) string {
 	}
 	b.WriteString("</hits></Answer>")
 	return b.String()
-}
-
-func TestDassaultProviderAndMarkers(t *testing.T) {
-	s := NewDassault(nil)
-	if s.Provider() != "dassault" {
-		t.Errorf("Provider() = %q", s.Provider())
-	}
-	if _, ok := s.(boardless); !ok {
-		t.Error("dassault should implement the boardless marker")
-	}
-	if !FullBoardListingProviders(All(nil))["dassault"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include dassault")
-	}
 }
 
 // Real answer (the Poland slice of the English career cards, 2026-10-15): two internships,

@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // Scoring weights. The ordering between them is the contract, not the absolute values: a

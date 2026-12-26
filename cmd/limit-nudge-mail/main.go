@@ -1,11 +1,6 @@
-// Command limit-nudge-mail nudges every free-tier account that ran into a daily plan
-// ceiling with a one-time, personal email pointing at Pro — see
-// internal/engage/limitnudge for why this touchpoint exists. One run does a single
-// pass and exits; run it hourly, independent of cmd/billing-sync's own cadence — this
-// is not a billing reconciliation.
+// Command limit-nudge-mail nudges every free-tier account that hit a daily plan ceiling with a one-time, personal email pointing at Pro (see internal/engage/limitnudge). One run does a single pass and exits; run it hourly, independent of cmd/billing-sync.
 //
-// It exits non-zero when any send failed, so the timer's failure handling surfaces a
-// broken sender rather than the pass quietly nudging nobody.
+// It exits non-zero when any send failed, so a broken sender surfaces instead of the pass quietly nudging nobody.
 //
 // Needs:
 //
@@ -13,7 +8,7 @@
 //	                                  either is a no-op that never opens the pool — the
 //	                                  gate runs BEFORE worker.Bootstrap, same as
 //	                                  cmd/pro-welcome-mail.
-//	ONBOARDING_REPLY_TO               the same human inbox the founder's other letters
+//	ONBOARDING_REPLY_TO               the same team inbox the other letters
 //	                                  already answer from. Missing this is a hard
 //	                                  failure (exit 1): this letter asks for a reply.
 //	FRONTEND_ORIGIN, JWT_SECRET       where the portrait resolves and the unsubscribe
@@ -27,26 +22,24 @@ import (
 	"context"
 	"log"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
-	"github.com/dunsin2018/HireMe/internal/engage/limitnudge"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/limitnudge"
+	"github.com/strelov1/freehire/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func main() {
-	worker.Main(run)
+	worker.Main(run, emailnotify.HoldKeys("limit-nudge-mail")...)
 }
 
 func run() int {
-	// Gate before Bootstrap, not after — the same reason cmd/pro-welcome-mail does:
-	// with no mail transport there is nothing to send, and an unconfigured deployment
-	// must run without touching the database at all.
+	// Gate before Bootstrap, like cmd/pro-welcome-mail: with no mail transport an unconfigured deployment must run without touching the database.
 	cfg := config.Load()
 	if cfg.AWSRegion == "" || cfg.NotifyEmailFrom == "" {
 		log.Print("limit-nudge-mail: email transport not configured (AWS_REGION / NOTIFY_EMAIL_FROM) — nothing to do")
-		return 0
+		return worker.Skip("AWS_REGION+NOTIFY_EMAIL_FROM")
 	}
 	if cfg.OnboardingReplyTo == "" {
 		log.Print("limit-nudge-mail: ONBOARDING_REPLY_TO is unset — refusing to send a letter that asks for a reply")
@@ -76,6 +69,7 @@ func run() int {
 		log.Printf("limit-nudge-mail: ses: %v", err)
 		return 1
 	}
+	ses = ses.WithSendingBreaker()
 
 	mailer := limitnudge.NewMailer(ses, cfg.NotifyEmailFrom, cfg.OnboardingReplyTo, cfg.FrontendOrigin,
 		emailprefs.NewLinks(cfg.JWTSecret, cfg.FrontendOrigin))

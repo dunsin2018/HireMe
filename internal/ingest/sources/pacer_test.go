@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"golang.org/x/net/html"
+	"golang.org/x/time/rate"
 )
 
 // recordingWaiter is a fake rate-limit gate: it counts Wait calls and can force an error.
@@ -70,7 +71,7 @@ func TestRateLimitedHTMLGetter_WaitErrorShortCircuits(t *testing.T) {
 func TestConcurrencyLimitedHTMLGetter_AcquiresThenDelegates(t *testing.T) {
 	node := &html.Node{}
 	inner := &recordingHTMLGetter{node: node}
-	g := concurrencyLimitedHTMLGetter{inner: inner, sem: make(chan struct{}, 2)}
+	g := concurrencyLimitedHTMLGetter{inner: inner, sem: make(inFlight, 2)}
 
 	got, err := g.GetHTML(context.Background(), "https://wellfound.com/role/r/software-engineer?page=1")
 	if err != nil {
@@ -90,7 +91,7 @@ func TestConcurrencyLimitedHTMLGetter_AcquiresThenDelegates(t *testing.T) {
 
 func TestConcurrencyLimitedHTMLGetter_CancelledContextShortCircuits(t *testing.T) {
 	inner := &recordingHTMLGetter{node: &html.Node{}}
-	sem := make(chan struct{}, 1)
+	sem := make(inFlight, 1)
 	sem <- struct{}{} // fill the only slot so the next acquire must wait
 	g := concurrencyLimitedHTMLGetter{inner: inner, sem: sem}
 
@@ -104,8 +105,8 @@ func TestConcurrencyLimitedHTMLGetter_CancelledContextShortCircuits(t *testing.T
 	}
 }
 
-// Wellfound's requests all go through the hosted Firecrawl client, and pacing the request
-// START rate alone (rateLimitedHTMLGetter) was not enough live: crawling 11 role-slice boards
+// Wellfound's requests went through the hosted Firecrawl client when this was found (they now
+// go through the Scrapling tier over a shared proxy IP), and pacing the request START rate alone (rateLimitedHTMLGetter) was not enough live: crawling 11 role-slice boards
 // concurrently still hit "vendor rate limit did not lift after 4 attempts" on 10 of 11 boards
 // within ~3 minutes on 2026-09-14, even paced at one new request every 2 seconds — because a
 // slow in-flight request (Firecrawl bypassing Wellfound's Cloudflare challenge takes several
@@ -122,8 +123,8 @@ func TestLimitedWellfoundGetter_SharesOneInFlightCap(t *testing.T) {
 		t.Errorf("cap = %d, want wellfoundMaxInFlight (%d)", got, wellfoundMaxInFlight)
 	}
 	if wellfoundMaxInFlight != 1 {
-		t.Errorf("wellfoundMaxInFlight = %d, want 1 — Firecrawl's own account-level ceiling is shared "+
-			"with bayt/gulftalent/hh and unmeasured, so this run's share of it must stay minimal",
+		t.Errorf("wellfoundMaxInFlight = %d, want 1 — the proxy's exit IP is shared and the edge's "+
+			"limit unmeasured, so this run's share of it must stay minimal until a run measures it",
 			wellfoundMaxInFlight)
 	}
 }
@@ -138,9 +139,55 @@ func (g *recordingJSONGetter) GetJSON(_ context.Context, url string, _ any) erro
 	return nil
 }
 
+func TestRateLimitedJSONGetter_GatesThenDelegates(t *testing.T) {
+	limiter := &recordingWaiter{}
+	inner := &recordingJSONGetter{}
+	getter := rateLimitedJSONGetter{inner: inner, limiter: limiter}
+	const url = "https://example.com/jobs"
+
+	if err := getter.GetJSON(t.Context(), url, nil); err != nil {
+		t.Fatal(err)
+	}
+	if limiter.calls != 1 || len(inner.urls) != 1 || inner.urls[0] != url {
+		t.Errorf("Wait calls = %d, GetJSON URLs = %v, want one wait and one request to %s", limiter.calls, inner.urls, url)
+	}
+}
+
+func TestRateLimitedJSONGetter_WaitErrorShortCircuits(t *testing.T) {
+	waitErr := errors.New("rate wait cancelled")
+	inner := &recordingJSONGetter{}
+	getter := rateLimitedJSONGetter{inner: inner, limiter: &recordingWaiter{err: waitErr}}
+
+	if err := getter.GetJSON(t.Context(), "https://example.com/jobs", nil); !errors.Is(err, waitErr) {
+		t.Errorf("GetJSON error = %v, want %v", err, waitErr)
+	}
+	if len(inner.urls) != 0 {
+		t.Errorf("GetJSON reached the inner getter despite a wait error: %v", inner.urls)
+	}
+}
+
+func TestADPMyJobsRegistryUsesMeasuredPace(t *testing.T) {
+	source := All(NewClient())["adpmyjobs"]
+	adapter, ok := source.(adpMyJobs)
+	if !ok {
+		t.Fatalf("adpmyjobs registered as %T, want adpMyJobs", source)
+	}
+	getter, ok := adapter.http.(rateLimitedHeaderJSONGetter)
+	if !ok {
+		t.Fatalf("adpmyjobs HTTP client = %T, want rateLimitedHeaderJSONGetter", adapter.http)
+	}
+	limiter, ok := getter.limiter.(*rate.Limiter)
+	if !ok || limiter == nil {
+		t.Fatalf("adpmyjobs limiter = %T, want a rate limiter", getter.limiter)
+	}
+	if got, want := limiter.Limit(), rate.Every(adpRequestInterval); got != want {
+		t.Errorf("adpmyjobs rate = %v, want %v", got, want)
+	}
+}
+
 func TestConcurrencyLimitedJSONGetter_AcquiresThenDelegates(t *testing.T) {
 	inner := &recordingJSONGetter{}
-	g := concurrencyLimitedJSONGetter{inner: inner, sem: make(chan struct{}, 2)}
+	g := concurrencyLimitedJSONGetter{inner: inner, sem: make(inFlight, 2)}
 
 	if err := g.GetJSON(context.Background(), "https://opendata.trudvsem.ru/api/v1/vacancies/region/x", nil); err != nil {
 		t.Fatalf("GetJSON returned error: %v", err)
@@ -219,7 +266,7 @@ func TestPacedDoverGetter_SharesOneBucket(t *testing.T) {
 
 func TestConcurrencyLimitedJSONGetter_CancelledContextShortCircuits(t *testing.T) {
 	inner := &recordingJSONGetter{}
-	sem := make(chan struct{}, 1)
+	sem := make(inFlight, 1)
 	sem <- struct{}{} // fill the only slot so the next acquire must wait
 	g := concurrencyLimitedJSONGetter{inner: inner, sem: sem}
 
@@ -246,7 +293,7 @@ func TestRateLimitedJSONPoster_GatesThenDelegates(t *testing.T) {
 	inner := &recordingJSONPoster{}
 	p := rateLimitedJSONPoster{inner: inner, limiter: waiter}
 
-	if err := p.PostJSON(context.Background(), "https://www.seek.com.au/graphql", nil, nil); err != nil {
+	if err := p.PostJSON(context.Background(), "https://api.example.com/graphql", nil, nil); err != nil {
 		t.Fatalf("PostJSON returned error: %v", err)
 	}
 	if waiter.calls != 1 {
@@ -263,7 +310,7 @@ func TestRateLimitedJSONPoster_WaitErrorShortCircuits(t *testing.T) {
 	inner := &recordingJSONPoster{}
 	p := rateLimitedJSONPoster{inner: inner, limiter: waiter}
 
-	err := p.PostJSON(context.Background(), "https://www.seek.com.au/graphql", nil, nil)
+	err := p.PostJSON(context.Background(), "https://api.example.com/graphql", nil, nil)
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("PostJSON error = %v, want %v", err, sentinel)
 	}
@@ -288,5 +335,72 @@ func TestPacedClinchGetter_PropagatesChallengeError(t *testing.T) {
 	var chErr *ChallengeError
 	if !errors.As(err, &chErr) {
 		t.Fatalf("GetHTML error = %v, want the inner *ChallengeError to propagate unchanged", err)
+	}
+}
+
+type recordingTextGetter struct{ urls []string }
+
+func (g *recordingTextGetter) GetText(_ context.Context, url string) (string, error) {
+	g.urls = append(g.urls, url)
+	return "body", nil
+}
+
+func TestRateLimitedTextGetter_GatesThenDelegates(t *testing.T) {
+	waiter := &recordingWaiter{}
+	inner := &recordingTextGetter{}
+	got, err := rateLimitedTextGetter{inner: inner, limiter: waiter}.GetText(context.Background(), "https://example.test/")
+	if err != nil || got != "body" || waiter.calls != 1 || len(inner.urls) != 1 {
+		t.Fatalf("GetText = %q, %v; waits %d, fetches %d", got, err, waiter.calls, len(inner.urls))
+	}
+}
+
+func TestRateLimitedTextGetter_WaitErrorShortCircuits(t *testing.T) {
+	sentinel := errors.New("rate wait cancelled")
+	inner := &recordingTextGetter{}
+	_, err := rateLimitedTextGetter{inner: inner, limiter: &recordingWaiter{err: sentinel}}.GetText(context.Background(), "https://example.test/")
+	if !errors.Is(err, sentinel) || len(inner.urls) != 0 {
+		t.Fatalf("err = %v, fetches %d", err, len(inner.urls))
+	}
+}
+
+func TestRateLimitedUKGHTTP_GatesBothKindsThenDelegates(t *testing.T) {
+	waiter := &recordingWaiter{}
+	inner := struct {
+		*recordingJSONPoster
+		*recordingHTMLGetter
+	}{&recordingJSONPoster{}, &recordingHTMLGetter{node: &html.Node{}}}
+	g := rateLimitedUKGHTTP{inner: inner, limiter: waiter}
+
+	if err := g.PostJSON(context.Background(), "https://recruiting.ultipro.com/t/g/JobBoard/JobBoardView/LoadSearchResults", nil, nil); err != nil {
+		t.Fatalf("PostJSON returned error: %v", err)
+	}
+	if _, err := g.GetHTML(context.Background(), "https://recruiting.ultipro.com/t/g/JobBoard/OpportunityDetail"); err != nil {
+		t.Fatalf("GetHTML returned error: %v", err)
+	}
+	if waiter.calls != 2 {
+		t.Fatalf("limiter.Wait called %d times, want 2 (one per request kind)", waiter.calls)
+	}
+	if len(inner.recordingJSONPoster.urls) != 1 || len(inner.recordingHTMLGetter.urls) != 1 {
+		t.Fatal("each request kind should delegate exactly once")
+	}
+}
+
+func TestRateLimitedUKGHTTP_WaitErrorShortCircuits(t *testing.T) {
+	sentinel := errors.New("rate wait cancelled")
+	waiter := &recordingWaiter{err: sentinel}
+	inner := struct {
+		*recordingJSONPoster
+		*recordingHTMLGetter
+	}{&recordingJSONPoster{}, &recordingHTMLGetter{node: &html.Node{}}}
+	g := rateLimitedUKGHTTP{inner: inner, limiter: waiter}
+
+	if err := g.PostJSON(context.Background(), "https://recruiting.ultipro.com/x", nil, nil); !errors.Is(err, sentinel) {
+		t.Fatalf("PostJSON error = %v, want %v", err, sentinel)
+	}
+	if _, err := g.GetHTML(context.Background(), "https://recruiting.ultipro.com/x"); !errors.Is(err, sentinel) {
+		t.Fatalf("GetHTML error = %v, want %v", err, sentinel)
+	}
+	if len(inner.recordingJSONPoster.urls) != 0 || len(inner.recordingHTMLGetter.urls) != 0 {
+		t.Fatal("inner must not be called despite a Wait error")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -17,12 +18,10 @@ import (
 // with no JSON API behind them, and the listing carries the board's whole open catalogue in
 // one page — there is no pagination.
 //
-// Only the enumeration reads the listing. Tenants pick among several listing templates and
-// the markup around a posting's title and location differs between them (one theme wraps the
-// whole listing in the employer's own website chrome), but every posting page renders from
-// the same labelled cells. So the adapter takes just the links from the listing — the one
-// thing every template shares — and reads every field from a per-posting detail fetch
-// (bounded-concurrency), like the other HTML detail adapters (jazzhr, betterteam).
+// Only the enumeration reads the listing: tenants pick among several listing templates whose
+// markup around a title and location differs, but every posting page renders from the same
+// labelled cells. So the adapter takes just the links from the listing and reads every field
+// from a per-posting detail fetch (bounded-concurrency), like jazzhr and betterteam.
 //
 // The element ids those cells carry are prefixed "gnewton", after the ATS Paycor built this
 // on. They are the stable hooks: the CSS classes beside them are what a tenant restyles.
@@ -38,9 +37,10 @@ func (paycor) Provider() string { return "paycor" }
 
 const (
 	paycorCareerBase = "https://recruitingbypaycor.com/career"
-	// paycorJobAction is the last path segment of a posting page. Enumeration matches on it
-	// rather than on the markup around the link, which varies by listing template.
-	paycorJobAction = "JobIntroduction.action"
+	// PaycorJobAction is the last path segment of a posting page. Enumeration matches on it
+	// rather than on the markup around the link, which varies by listing template. Exported for
+	// cmd/harvest-boards, whose prober counts postings by the same rule.
+	PaycorJobAction = "JobIntroduction.action"
 )
 
 func (s paycor) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
@@ -77,11 +77,16 @@ func (s paycor) detail(ctx context.Context, e CompanyEntry, id string) (Job, boo
 		description = sanitizeHTML(innerHTML(body))
 	}
 
+	company, key := e.Company, ""
+	if label := PlaceholderLabel(e.Provider, e.Company); label != "" {
+		company, key = label, e.Company
+	}
 	return Job{
 		ExternalID:  id,
 		URL:         jobURL,
 		Title:       title,
-		Company:     e.Company,
+		Company:     company,
+		CompanyKey:  key,
 		Location:    location,
 		Description: description,
 		// Paycor exposes no structured remote flag, so isRemote(location) is the only signal
@@ -100,7 +105,7 @@ func paycorListingURL(board string) string {
 // taken from the href: the stored URL is then the same string on every crawl, whatever the
 // listing appended to it.
 func paycorJobURL(board, id string) string {
-	return fmt.Sprintf("%s/%s?clientId=%s&id=%s", paycorCareerBase, paycorJobAction, board, id)
+	return fmt.Sprintf("%s/%s?clientId=%s&id=%s", paycorCareerBase, PaycorJobAction, board, id)
 }
 
 // paycorPostingIDs returns the ids of the postings a listing links, de-duplicated in
@@ -132,7 +137,7 @@ func paycorPostingIDs(root *html.Node, board string) []string {
 // whatever else that site links to.
 func paycorPostingID(href, board string) string {
 	u, err := url.Parse(href)
-	if err != nil || path.Base(u.Path) != paycorJobAction {
+	if err != nil || path.Base(u.Path) != PaycorJobAction {
 		return ""
 	}
 	q := u.Query()
@@ -173,4 +178,21 @@ func paycorFieldValue(root *html.Node, id string) string {
 		b.WriteByte(' ')
 	}
 	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// paycorNeutralLabel is what a Paycor board named only by its clientId shows users: the vendor
+// publishes no employer name, and a 32-hex id reads as an untrustworthy posting (#4548).
+const paycorNeutralLabel = "Employer via Paycor"
+
+var paycorClientID = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+// PlaceholderLabel is the neutral display name for a board whose company is still its raw
+// board id, or "" when the board has a real name (or the provider has no such label). The
+// company SLUG stays keyed on the id (Job.CompanyKey), so the boards do not merge into one
+// company page; the id remains the board's placeholder until the rename path finds a name.
+func PlaceholderLabel(provider, company string) string {
+	if provider == "paycor" && paycorClientID.MatchString(company) {
+		return paycorNeutralLabel
+	}
+	return ""
 }

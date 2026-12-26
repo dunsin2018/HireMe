@@ -1,9 +1,9 @@
 <script lang="ts">
-  import SwipeDeck from '$lib/components/SwipeDeck.svelte';
+  import SwipeDeck from '#lib/components/SwipeDeck.svelte';
 </script>
 
 <svelte:head>
-  <title>Swipe jobs — hireme</title>
+  <title>Swipe jobs — HireMeToday</title>
   <!-- Personal, interactive triage view: keep it out of search results. -->
   <meta name="robots" content="noindex" />
 </svelte:head>

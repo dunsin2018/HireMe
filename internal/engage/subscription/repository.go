@@ -6,9 +6,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
 // Compile-time proof that QueriesRepository satisfies Repository.
@@ -40,7 +40,8 @@ func (r *QueriesRepository) List(ctx context.Context, userID int64) ([]Subscript
 				Active:        row.Active,
 				CreatedAt:     pgconv.TimePtr(row.CreatedAt),
 			},
-			SavedSearchName: row.SavedSearchName,
+			SavedSearchName:  row.SavedSearchName,
+			SavedSearchQuery: row.SavedSearchQuery,
 		}
 	}
 	return out, nil
@@ -66,10 +67,13 @@ func (r *QueriesRepository) Create(ctx context.Context, userID, savedSearchID in
 	return fromRow(row), nil
 }
 
-// SavedSearchQuery reads the owner-scoped saved search's stored query. It reuses
-// GetSavedSearch rather than adding a narrower query: the read is once per subscribe,
-// and a second SQL statement selecting one column would be a second place to keep the
-// ownership predicate correct.
+// HasPushDevice reports whether the account has a registered push device.
+func (r *QueriesRepository) HasPushDevice(ctx context.Context, userID int64) (bool, error) {
+	return r.q.UserHasPushToken(ctx, userID)
+}
+
+// SavedSearchQuery reads the owner-scoped saved search's stored query. It reuses GetSavedSearch
+// so the ownership predicate lives in one query.
 func (r *QueriesRepository) SavedSearchQuery(ctx context.Context, userID, savedSearchID int64) (string, error) {
 	row, err := r.q.GetSavedSearch(ctx, db.GetSavedSearchParams{ID: savedSearchID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -79,6 +83,18 @@ func (r *QueriesRepository) SavedSearchQuery(ctx context.Context, userID, savedS
 		return "", err
 	}
 	return row.Query, nil
+}
+
+// Target reads an owner-scoped subscription's channel and saved-search query.
+func (r *QueriesRepository) Target(ctx context.Context, userID, id int64) (string, string, error) {
+	row, err := r.q.GetSubscriptionTarget(ctx, db.GetSubscriptionTargetParams{ID: id, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return row.Channel, row.Query, nil
 }
 
 func (r *QueriesRepository) SetActive(ctx context.Context, userID, id int64, active bool) (Subscription, error) {

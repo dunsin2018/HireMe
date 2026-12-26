@@ -34,9 +34,7 @@ const REGIONS: { code: string; short: string }[] = [
   { code: 'cis', short: 'CIS' },
 ];
 
-const REGION_LABELS: Record<string, string> = Object.fromEntries(
-  REGIONS.map((r) => [r.code, r.short]),
-);
+const REGION_LABELS: Record<string, string> = Object.fromEntries(REGIONS.map((r) => [r.code, r.short]));
 
 export function regionLabel(code: string): string {
   return label(REGION_LABELS, code);
@@ -54,6 +52,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   devops: 'DevOps',
   sre: 'SRE',
   network_engineering: 'Network Engineering',
+  it_support: 'IT Support / Help Desk',
   data_engineering: 'Data Engineering',
   data_science: 'Data Science',
   data_analytics: 'Data Analytics',
@@ -78,9 +77,12 @@ const CATEGORY_LABELS: Record<string, string> = {
   education: 'Education',
   personal_services: 'Personal Services',
   administration: 'Administration',
+  social_services: 'Social Services',
+  science: 'Science & Lab',
+  manufacturing: 'Manufacturing',
+  public_safety: 'Public Safety',
   product: 'Product',
   project_management: 'Project Management',
-  management: 'Management',
   marketing: 'Marketing',
   sales: 'Sales',
   support: 'Support',

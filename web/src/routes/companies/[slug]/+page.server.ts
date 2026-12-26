@@ -1,8 +1,9 @@
 import { error, redirect } from '@sveltejs/kit';
-import { ApiError, MovedError } from '$lib/api';
-import { pageExists, pageOffset, pageWithinWindow, parsePage } from '$lib/pagination';
-import { serverApi } from '$lib/server/api';
-import { rethrowUpstream } from '$lib/server/upstream';
+import { ApiError, MovedError } from '#lib/api.js';
+import { pinScope } from '#lib/feedScope.js';
+import { pageExists, pageOffset, pageWithinWindow, parsePage } from '#lib/pagination.js';
+import { serverApi } from '#lib/server/api.js';
+import { rethrowUpstream } from '#lib/server/upstream.js';
 import type { PageServerLoad } from './$types';
 
 const LIMIT = 20;
@@ -26,8 +27,7 @@ const LIMIT = 20;
 // CompanyView renders the error state in place of the list.
 export const load: PageServerLoad = async ({ params, url, fetch }) => {
   const client = serverApi(fetch);
-  const facets = new URLSearchParams(url.searchParams);
-  facets.set('company_slug', params.slug);
+  const facets = pinScope(new URLSearchParams(url.searchParams), { company_slug: params.slug });
   // `page` addresses the feed, it is not a search facet.
   facets.delete('page');
 
@@ -45,8 +45,8 @@ export const load: PageServerLoad = async ({ params, url, fetch }) => {
   let entity;
   try {
     // Only `company` is used (the list comes from `search`), so the returned job
-    // is discarded. We can't ask for zero jobs: the API clamps `limit` to >= 1
-    // (pageParams), so limit=1 is already the minimal fetch. Trimming this fully
+    // is discarded. We can't ask for zero jobs: the API refuses a `limit` below 1
+    // (pageLimit), so limit=1 is already the minimal fetch. Trimming this fully
     // needs a backend company-entity-only path — deferred to the latency follow-up.
     entity = await client.getCompany(params.slug, 1, 0);
   } catch (e) {
@@ -76,5 +76,8 @@ export const load: PageServerLoad = async ({ params, url, fetch }) => {
     slug: params.slug,
     pageNumber,
     referralAvailable: entity.referral_available,
+    claimed: entity.company_claimed,
+    parent: entity.parent ?? null,
+    subsidiaries: entity.subsidiaries ?? [],
   };
 };

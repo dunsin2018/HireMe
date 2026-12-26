@@ -2,22 +2,22 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/application/inbox"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/application/inbox"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // A prompt that names a tool the preset does not register produces an agent describing a

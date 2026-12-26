@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/platform/migrate"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/migrate"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // bootstrapped returns a pool the runner treats as already past its baseline, so a
@@ -155,5 +155,27 @@ func TestNoTxIgnoresAnInvalidIndexItDoesNotName(t *testing.T) {
 	}
 	if !recorded(t, pool, version) {
 		t.Error("the version was not recorded even though its own index built cleanly")
+	}
+}
+
+// initdb gives each file a session of its own, and the runner must too: 0001 is a schema
+// dump that empties search_path for the rest of its session, so on a fresh database every
+// file after it failed with "no schema has been selected to create in". A temporary table
+// one file leaves behind must not reach the next one either.
+func TestEachMigrationStartsWithAFreshSession(t *testing.T) {
+	pool := bootstrapped(t)
+	migs := []migrate.Migration{
+		{Version: "9998_empty_search_path.sql", SQL: "SELECT pg_catalog.set_config('search_path', '', false);"},
+		{Version: "9999_unqualified_create.sql", SQL: "CREATE TABLE session_probe (id int); CREATE TEMP TABLE scratch (id int);"},
+		{Version: "99991_same_temp_table.sql", SQL: "CREATE TEMP TABLE scratch (id int);"},
+	}
+	if _, _, err := migrate.NewRunner(pool).Run(context.Background(), migs, false); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !recorded(t, pool, "9999_unqualified_create.sql") {
+		t.Fatal("the file after the one that emptied search_path was not recorded")
+	}
+	if !recorded(t, pool, "99991_same_temp_table.sql") {
+		t.Fatal("a temporary table one file left behind reached the next file")
 	}
 }

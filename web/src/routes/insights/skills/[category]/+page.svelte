@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import InsightsPageShell from '$lib/components/InsightsPageShell.svelte';
-  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '$lib/seo';
-  import { Table } from '$lib/ui';
+  import Seo from '#lib/components/Seo.svelte';
+  import InsightsPageShell from '#lib/components/InsightsPageShell.svelte';
+  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { Table } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -12,17 +12,15 @@
   const canonical = $derived(`${origin}/insights/skills/${data.category}`);
   // The heading is the page's own name; the title is that plus the brand suffix a
   // browser tab and a SERP need. Kept apart deliberately — one variable serving both
-  // is how "· hireme" ended up inside the <h1>.
+  // is how "· HireMeToday" ended up inside the <h1>.
   const heading = $derived(`Most In-Demand ${data.label} Skills`);
-  const title = $derived(`${heading} · hireme`);
-  const updated = $derived(
-    new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
-  );
+  const title = $derived(`${heading} · HireMeToday`);
+  const updated = $derived(new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }));
   const jsonLd = $derived(
     jsonLdScript([
       datasetJsonLd(`In-demand ${data.label} skills`, data.intro, canonical, origin),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Insights', url: `${origin}/insights` },
         { name: `${data.label} Skills`, url: canonical },
       ]),
@@ -60,7 +58,7 @@
       {#each data.skills as s, i (s.skill)}
         {@const growthTone =
           s.growth > 0
-            ? 'text-green-600 dark:text-green-400'
+            ? 'text-success-strong'
             : s.growth < 0
               ? 'text-red-600 dark:text-red-400'
               : 'text-muted-foreground'}

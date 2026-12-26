@@ -53,7 +53,7 @@ hiring. Built from periodic rollups, so the pages stay fast at catalogue scale.
 
 ### The ghost-job signal
 
-Some postings stay open without being filled. hireme flags the behaviour it
+Some postings stay open without being filled. HireMeToday flags the behaviour it
 can observe — repost patterns, age, how a posting moves — and carries the
 evidence alongside the flag. When there is nothing to say it says nothing: this
 is a signal with its workings shown, never a verdict about an employer.
@@ -68,7 +68,7 @@ Structured CVs rendered to PDF through Typst templates, each marked for whether
 it survives an ATS parser and whether it prints a headshot. Editing is
 revisioned and undoable. Contact details can be masked on a per-CV basis.
 
-**Live:** /my/cvs · **Code:** `internal/candidate/cv`, `internal/candidate/cvsection`, `internal/candidate/headshot`, `internal/candidate/pii` · **Deep dive:** [internal/candidate/cv/AGENTS.md](../internal/candidate/cv/AGENTS.md)
+**Live:** /my/cvs · **Code:** `internal/candidate/cv`, `internal/candidate/cvsection`, `internal/candidate/headshot` · **Deep dive:** [internal/candidate/cv/AGENTS.md](../internal/candidate/cv/AGENTS.md)
 
 ### Match score and fit analysis
 
@@ -122,8 +122,8 @@ referrals, and an opening can be matched to someone able to make one.
 ### The application board
 
 Every job you view, save, apply to or track lands on a board with stages you
-move it through. An application is a durable record of its own: when a posting is
-hard-deleted, `cmd/prune` clears the reference and leaves the application
+move it through. An application is a durable record of its own: if a posting is
+ever hard-deleted, the reference clears and the application stays
 standing, so applying to a role that later vanishes still leaves you a history.
 (Plain views and saves are tied to the posting and go with it.)
 
@@ -191,7 +191,7 @@ user's channel.
 
 ### Contributing a board or a posting
 
-Paste a careers URL and hireme works out which ATS it runs on and whether that
+Paste a careers URL and HireMeToday works out which ATS it runs on and whether that
 board is already covered; a single posting can be submitted directly. Both feed
 the same review queue that onboards new sources.
 

@@ -1,5 +1,5 @@
 # --- build stage ---
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 WORKDIR /src
 
 # Cache dependencies in a separate layer.
@@ -26,11 +26,14 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/hire ./cmd/server
 # PDFs (internal/cv). The musl build is fully static, so it runs on distroless/static;
 # Libertinus Serif is embedded in the binary, so no fonts are bundled separately. Pinned
 # to match the version verified against the ATS extraction test (local == prod output). ---
-FROM alpine:3.20 AS typst
+FROM alpine:3.24 AS typst
 ARG TYPST_VERSION=0.15.0
+ARG TYPST_SHA256=59b207df01be2dab9f13e80f73d04d7ff8273ffd46b3dd1b9eef5c60f3eeabea
 # hadolint ignore=DL3018
 RUN apk add --no-cache curl xz \
  && curl -fsSL "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz" -o /tmp/typst.tar.xz \
+ && printf '%s  /tmp/typst.tar.xz\n' "${TYPST_SHA256}" > /tmp/typst.sha256 \
+ && sha256sum -c /tmp/typst.sha256 \
  && tar -xJf /tmp/typst.tar.xz -C /tmp \
  && install -m 0755 /tmp/typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst \
  && /usr/local/bin/typst --version
@@ -41,7 +44,7 @@ RUN apk add --no-cache curl xz \
 # binaries stay CGO_ENABLED=0 static, so they run here unchanged. ca-certificates backs
 # outbound TLS (LLM/S3/Meili/OAuth); a non-root user (uid 65532, matching the previous
 # distroless nonroot) keeps volume ownership stable.
-FROM debian:stable-slim
+FROM debian:trixie-slim
 WORKDIR /app
 # hadolint ignore=DL3008
 RUN apt-get update \

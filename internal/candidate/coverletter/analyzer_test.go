@@ -9,11 +9,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // scriptedModel answers each successive call with the next scripted response, and keeps

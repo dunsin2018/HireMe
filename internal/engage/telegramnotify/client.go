@@ -3,31 +3,29 @@ package telegramnotify
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // defaultAPIBase is the Telegram Bot API host. A fixed, trusted host — no SSRF
 // surface — so a plain http.Client is used.
 const defaultAPIBase = "https://api.telegram.org"
 
-// ErrChatUnreachable wraps every 403 the Bot API answers a send with: the bot was
-// blocked, the account was deactivated, the bot was removed from the group, or it
-// was never allowed to open the conversation. All four say the same thing — this
-// chat will not accept messages again — and none of them is fixed by retrying.
+// ErrChatUnreachable wraps every 403 the Bot API answers a send with (bot blocked, account
+// deactivated, bot removed, conversation never allowed): this chat will not accept messages
+// again, and retrying does not help.
 //
-// Matched on the status code rather than the description text, which is prose
-// Telegram is free to reword: a rule keyed to "Forbidden: bot was blocked by the
-// user" stops firing the day that sentence changes, and stops silently.
+// Matched on the status code, not the description text, which Telegram may reword.
 var ErrChatUnreachable = errors.New("telegramnotify: chat unreachable")
 
-// Client is a thin Telegram Bot API client over net/http for the handful of
-// methods this feature needs (sendMessage, setWebhook). It deliberately avoids a
-// bot-framework dependency: the surface is tiny and we use a webhook, not polling.
+// Client is a thin Telegram Bot API client over net/http for the methods this feature needs
+// (sendMessage, setWebhook), avoiding a bot-framework dependency.
 type Client struct {
 	token string
 	base  string
@@ -39,8 +37,7 @@ func NewClient(token string) *Client {
 	return NewClientWithBase(token, defaultAPIBase)
 }
 
-// NewClientWithBase builds a Client against a custom API base. Used by tests
-// (pointing at a stub server) and would also serve a self-hosted Bot API.
+// NewClientWithBase builds a Client against a custom API base, e.g. a test stub server.
 func NewClientWithBase(token, baseURL string) *Client {
 	return &Client{token: token, base: baseURL, http: &http.Client{Timeout: 10 * time.Second}}
 }
@@ -76,16 +73,16 @@ func (c *Client) call(ctx context.Context, method string, payload map[string]any
 	if err != nil {
 		return err
 	}
-	url := c.base + "/bot" + c.token + "/" + method
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	endpoint := c.base + "/bot" + c.token + "/" + method
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return fmt.Errorf("telegram %s: %w", method, withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("telegram %s: %w", method, err)
+		return fmt.Errorf("telegram %s: %w", method, withoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -100,6 +97,17 @@ func (c *Client) call(ctx context.Context, method string, payload map[string]any
 		return fmt.Errorf("telegram %s failed (%d): %s", method, resp.StatusCode, r.Description)
 	}
 	return nil
+}
+
+// withoutURL drops the request URL from a net/http error: the bot token is in the path,
+// *url.Error quotes it verbatim, and the error text is persisted and logged. The wrapped cause
+// is kept for errors.Is/As.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return err
 }
 
 // Update is the minimal slice of a Telegram webhook update this feature reads: a

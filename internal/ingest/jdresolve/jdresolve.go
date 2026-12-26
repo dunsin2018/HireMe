@@ -14,11 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/linkimport"
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/privatejob"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ingest/linkimport"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/privatejob"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // Sentinel errors the HTTP handler maps to status codes.

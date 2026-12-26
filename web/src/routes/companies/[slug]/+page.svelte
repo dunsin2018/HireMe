@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import CompanyView from '$lib/components/CompanyView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
+  import CompanyView from '#lib/components/CompanyView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
   import {
     breadcrumbJsonLd,
     companyMetaDescription,
@@ -9,8 +9,8 @@
     jsonLdScript,
     listingRobots,
     organizationJsonLd,
-  } from '$lib/seo';
-  import { Breadcrumbs } from '$lib/ui';
+  } from '#lib/seo.js';
+  import { Breadcrumbs } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -28,16 +28,11 @@
   // listingRobots for why the two counts disagree.
   const robots = $derived(listingRobots(data.initial?.total));
   const pageTitle = $derived(
-    data.pageNumber > 1
-      ? `${data.company.name} — page ${data.pageNumber} · hireme`
-      : listingTitle,
+    data.pageNumber > 1 ? `${data.company.name} — page ${data.pageNumber} · HireMeToday` : listingTitle,
   );
   // The one breadcrumb trail feeding both the visible nav and the structured data below —
   // a single array so the two can never disagree about what the trail is.
-  const breadcrumbItems = $derived([
-    { name: 'Companies', href: '/companies' },
-    { name: data.company.name },
-  ]);
+  const breadcrumbItems = $derived([{ name: 'Companies', href: '/companies' }, { name: data.company.name }]);
   const jsonLd = $derived(
     jsonLdScript([
       organizationJsonLd(data.company, origin),
@@ -47,17 +42,11 @@
           url: item.href ? `${origin}${item.href}` : base,
         })),
       ),
-    ])
+    ]),
   );
 </script>
 
-<Seo
-  title={pageTitle}
-  {description}
-  {canonical}
-  {robots}
-  image={`${origin}/companies/${data.slug}/og.png`}
-/>
+<Seo title={pageTitle} {description} {canonical} {robots} image={`${origin}/companies/${data.slug}/og.png`} />
 
 <svelte:head>
   <!-- eslint-disable-next-line svelte/no-at-html-tags -- non-executable JSON-LD built by jsonLdScript, which escapes `<`; raw injection is the only way to emit a structured-data <script> -->
@@ -75,6 +64,9 @@
       slug={data.slug}
       currentPage={data.pageNumber}
       referralAvailable={data.referralAvailable}
+      claimed={data.claimed}
+      parent={data.parent}
+      subsidiaries={data.subsidiaries}
     />
   {/key}
 </div>

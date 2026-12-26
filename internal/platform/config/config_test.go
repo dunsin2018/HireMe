@@ -24,7 +24,7 @@ func TestLoad_GatewayAdminFromEnv(t *testing.T) {
 	t.Setenv("LLM_ADMIN_URL", "https://gw.example")
 	t.Setenv("LLM_ADMIN_USERNAME", "admin")
 	t.Setenv("LLM_ADMIN_PASSWORD", "admin-123")
-	t.Setenv("LLM_ADMIN_TEMPLATE_KEY", "vk-hireme-service")
+	t.Setenv("LLM_ADMIN_TEMPLATE_KEY", "vk-HireMe-service")
 
 	s := Load()
 	if s.LLMAdminURL != "https://gw.example" || s.LLMAdminUsername != "admin" || s.LLMAdminPassword != "admin-123" {
@@ -34,7 +34,7 @@ func TestLoad_GatewayAdminFromEnv(t *testing.T) {
 	// The template key is what a minted credential copies its provider policy from.
 	// Losing it does not disable attribution loudly — it mints keys the gateway then
 	// refuses every provider — so it is read here rather than left to a nil check.
-	if s.LLMAdminTemplateKey != "vk-hireme-service" {
+	if s.LLMAdminTemplateKey != "vk-HireMe-service" {
 		t.Errorf("template key = %q, want the env value", s.LLMAdminTemplateKey)
 	}
 }
@@ -223,22 +223,6 @@ func TestLoad_RealtimeModelFromEnv(t *testing.T) {
 	}
 }
 
-func TestLoad_PIIFilterURLFromEnv(t *testing.T) {
-	t.Setenv("PII_FILTER_URL", "http://127.0.0.1:8099/detect")
-
-	if s := Load(); s.PIIFilterURL != "http://127.0.0.1:8099/detect" {
-		t.Errorf("PIIFilterURL = %q, want the env value", s.PIIFilterURL)
-	}
-}
-
-func TestLoad_PIIFilterURLEmptyWhenUnset(t *testing.T) {
-	t.Setenv("PII_FILTER_URL", "")
-
-	if s := Load(); s.PIIFilterURL != "" {
-		t.Errorf("PIIFilterURL should be empty when unset, got %q", s.PIIFilterURL)
-	}
-}
-
 func TestLoad_LLMEmptyWhenUnset(t *testing.T) {
 	t.Setenv("LLM_BASE_URL", "")
 	t.Setenv("LLM_API_KEY", "")
@@ -252,12 +236,16 @@ func TestLoad_LLMEmptyWhenUnset(t *testing.T) {
 
 func TestLoad_S3FromEnv(t *testing.T) {
 	t.Setenv("S3_ENDPOINT", "https://hel1.your-objectstorage.com")
-	t.Setenv("S3_BUCKET", "hireme-resumes")
+	t.Setenv("S3_BUCKET", "HireMe-resumes")
 	t.Setenv("S3_ACCESS_KEY", "ak")
 	t.Setenv("S3_SECRET_KEY", "sk")
+	t.Setenv("S3_REGION", "eu-central-1")
 
 	s := Load()
-	if s.S3Endpoint != "https://hel1.your-objectstorage.com" || s.S3Bucket != "hireme-resumes" ||
+	if s.S3Region != "eu-central-1" {
+		t.Errorf("S3Region = %q, want eu-central-1", s.S3Region)
+	}
+	if s.S3Endpoint != "https://hel1.your-objectstorage.com" || s.S3Bucket != "HireMe-resumes" ||
 		s.S3AccessKey != "ak" || s.S3SecretKey != "sk" {
 		t.Errorf("S3 settings = %q/%q/%q/%q, want the env values",
 			s.S3Endpoint, s.S3Bucket, s.S3AccessKey, s.S3SecretKey)
@@ -274,29 +262,6 @@ func TestLoad_S3EmptyWhenUnset(t *testing.T) {
 	if s.S3Endpoint != "" || s.S3Bucket != "" || s.S3AccessKey != "" || s.S3SecretKey != "" {
 		t.Errorf("S3 settings should be empty when unset, got %q/%q/%q/%q",
 			s.S3Endpoint, s.S3Bucket, s.S3AccessKey, s.S3SecretKey)
-	}
-}
-
-func TestLoad_SentryFromEnv(t *testing.T) {
-	t.Setenv("SENTRY_DSN", "https://pub@o1.ingest.sentry.io/42")
-	t.Setenv("SENTRY_ENVIRONMENT", "production")
-
-	s := Load()
-	if s.SentryDSN != "https://pub@o1.ingest.sentry.io/42" || s.SentryEnvironment != "production" {
-		t.Errorf("Sentry settings = %q/%q, want the env values", s.SentryDSN, s.SentryEnvironment)
-	}
-}
-
-func TestLoad_SentryDefaultsWhenUnset(t *testing.T) {
-	t.Setenv("SENTRY_DSN", "")
-	t.Setenv("SENTRY_ENVIRONMENT", "")
-
-	s := Load()
-	if s.SentryDSN != "" {
-		t.Errorf("SentryDSN should be empty when unset, got %q", s.SentryDSN)
-	}
-	if s.SentryEnvironment != "development" {
-		t.Errorf("SentryEnvironment should default to development when unset, got %q", s.SentryEnvironment)
 	}
 }
 
@@ -403,13 +368,13 @@ func TestLoad_OAuthAppleCredentialsFromEnv(t *testing.T) {
 	// EnvironmentFile reliably — like GMAIL_TOKEN_KEY, it is stored base64-encoded
 	// and decoded on load.
 	const pem = "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----"
-	t.Setenv("OAUTH_APPLE_CLIENT_ID", "me.hireme.web")
+	t.Setenv("OAUTH_APPLE_CLIENT_ID", "me.HireMe.web")
 	t.Setenv("OAUTH_APPLE_TEAM_ID", "25U9HN34VM")
 	t.Setenv("OAUTH_APPLE_KEY_ID", "ZC7298D2TR")
 	t.Setenv("OAUTH_APPLE_PRIVATE_KEY", base64.StdEncoding.EncodeToString([]byte(pem)))
 
 	got := Load().OAuth["apple"]
-	if got.ClientID != "me.hireme.web" || got.TeamID != "25U9HN34VM" ||
+	if got.ClientID != "me.HireMe.web" || got.TeamID != "25U9HN34VM" ||
 		got.KeyID != "ZC7298D2TR" || got.PrivateKey != pem {
 		t.Errorf("OAuth[apple] = %+v, want client id/team id/key id/decoded private key", got)
 	}
@@ -427,14 +392,14 @@ func TestLoad_NativeAppleAndAuthV2(t *testing.T) {
 	key := bytes.Repeat([]byte{7}, 32)
 	t.Setenv("AUTH_V2_ENABLED", "true")
 	t.Setenv("MOBILE_AUTH_CALLBACKS", "web=https://hiremetoday.ca/my/reauth,ios=https://hiremetoday.ca/auth/callback")
-	t.Setenv("APPLE_NATIVE_CLIENT_ID", "me.hireme.mobile")
+	t.Setenv("APPLE_NATIVE_CLIENT_ID", "me.HireMe.mobile")
 	t.Setenv("APPLE_GRANT_ACTIVE_KEY_ID", "v2")
 	t.Setenv("APPLE_GRANT_KEYS", "v1:"+base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))+",v2:"+base64.StdEncoding.EncodeToString(key))
 	s := Load()
 	if !s.AuthV2Enabled || s.MobileAuthCallbacks["ios"] != "https://hiremetoday.ca/auth/callback" {
 		t.Fatalf("v2 config not loaded: %+v", s.MobileAuthCallbacks)
 	}
-	if s.AppleNativeClientID != "me.hireme.mobile" || s.AppleGrantActiveKeyID != "v2" || !bytes.Equal(s.AppleGrantKeys["v2"], key) {
+	if s.AppleNativeClientID != "me.HireMe.mobile" || s.AppleGrantActiveKeyID != "v2" || !bytes.Equal(s.AppleGrantKeys["v2"], key) {
 		t.Fatal("native Apple config not loaded")
 	}
 }
@@ -446,7 +411,7 @@ func TestSettingsValidateRejectsUnsafeProductionV2Callbacks(t *testing.T) {
 	for name, callback := range map[string]string{
 		"unknown target": "https://hiremetoday.ca/callback",
 		"insecure":       "http://hiremetoday.ca/callback",
-		"userinfo":       "https://user@hiremetoday.ca/callback",
+		"userinfo":       "https://team@hiremetoday.ca/callback",
 		"fragment":       "https://hiremetoday.ca/callback#token",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -471,7 +436,7 @@ func TestSettingsValidateRequiresSameOriginWebReauthCallback(t *testing.T) {
 }
 
 func TestSettingsValidateRejectsPartialNativeApple(t *testing.T) {
-	s := Settings{JWTSecret: strings.Repeat("x", 32), AppleNativeClientID: "me.hireme.mobile"}
+	s := Settings{JWTSecret: strings.Repeat("x", 32), AppleNativeClientID: "me.HireMe.mobile"}
 	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "APPLE_GRANT") {
 		t.Fatalf("Validate()=%v", err)
 	}
@@ -488,10 +453,10 @@ func TestLoad_OAuthUnsetProviderIsZero(t *testing.T) {
 
 func TestLoad_EmailNotifyFromEnv(t *testing.T) {
 	t.Setenv("AWS_REGION", "eu-central-1")
-	t.Setenv("NOTIFY_EMAIL_FROM", "notifications@hiremetoday.ca")
+	t.Setenv("NOTIFY_EMAIL_FROM", "team@hiremetoday.ca")
 
 	s := Load()
-	if s.AWSRegion != "eu-central-1" || s.NotifyEmailFrom != "notifications@hiremetoday.ca" {
+	if s.AWSRegion != "eu-central-1" || s.NotifyEmailFrom != "team@hiremetoday.ca" {
 		t.Errorf("email-notify settings = %q/%q, want the env values", s.AWSRegion, s.NotifyEmailFrom)
 	}
 }
@@ -615,5 +580,14 @@ func TestSettings_Validate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAuthIntrospectionSecretValidation(t *testing.T) {
+	for _, secret := range []string{"", "short", strings.Repeat("x", 32)} {
+		settings := Settings{JWTSecret: strings.Repeat("j", 32), AuthIntrospectionSecret: secret}
+		if err := settings.Validate(); (err != nil) != (secret == "short") {
+			t.Fatalf("secret length%d: %v", len(secret), err)
+		}
 	}
 }

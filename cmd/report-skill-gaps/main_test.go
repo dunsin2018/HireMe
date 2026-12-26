@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/dictgap"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/dictgap"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func skillRow(id int64, skill string) db.ListJobSkillsForGapReportRow {

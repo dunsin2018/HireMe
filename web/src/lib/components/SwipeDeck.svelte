@@ -4,35 +4,31 @@
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { Heart, RotateCcw, SlidersHorizontal, X } from '@lucide/svelte';
-  import { api } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { cardTags, formatSalary } from '$lib/enrichment';
-  import { FilterStore, filtersToParams } from '$lib/filters';
-  import { toSearchString } from '$lib/urlSearchString';
-  import { latestOnly } from '$lib/latestOnly';
-  import type { Job, FacetCounts } from '$lib/types';
-  import { companyLogoUrl } from '$lib/logo';
-  import { Badge, EntityLogo } from '$lib/ui';
-  import { markViewed } from '$lib/viewedJobs.svelte';
+  import { ApiError, api } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { FilterStore, filtersToParams } from '#lib/filters.js';
+  import { toSearchString } from '#lib/urlSearchString.js';
+  import { latestOnly } from '#lib/latestOnly.js';
+  import type { Job, FacetCounts } from '#lib/types.js';
+  import { markViewed } from '#lib/viewedJobs.svelte.js';
+  import { focusTrap } from '#lib/actions/focusTrap.js';
   import FilterModal from './filters/FilterModal.svelte';
-  import JobMatch from './JobMatch.svelte';
+  import SwipeCard from './SwipeCard.svelte';
+  import SwipeCardBody from './SwipeCardBody.svelte';
+  import { FLY_MS, SwipeGesture } from './swipeGesture.svelte.js';
   import States from './States.svelte';
 
   type Judgement = 'save' | 'dismiss';
 
-  // Batch size and the "top up before it runs dry" threshold. COMMIT_PX is how
-  // far a card must be dragged before the gesture counts as a decision.
+  // Batch size and the "top up before it runs dry" threshold.
   const LIMIT = 12;
   const PREFETCH_AT = 4;
-  const COMMIT_PX = 100;
-  // How long the judged card takes to fly off-screen before it's dropped.
-  const FLY_MS = 300;
 
   // The deck honors the /jobs filters carried in the URL. Unlike the old fixed
   // snapshot, the filters are now editable in-session: a FilterStore mirrors them
   // to the URL and the deck reloads whenever the (debounced) filters change, so the
   // top-left "Filters" button can refine the deck without leaving the page.
-  const filters = new FilterStore(page.url.searchParams);
+  const filters = new FilterStore(new URLSearchParams(page.url.search));
   const deckParams = () => filtersToParams(filters.applied);
 
   // queue holds only UNJUDGED cards; the active one is queue[0]. seen dedups by
@@ -52,12 +48,8 @@
   // under the old filters is discarded instead of appending stale cards.
   let gen = 0;
 
-  // Live drag offset of the active card (px); 0 when settled.
-  let dragX = $state(0);
-  let dragging = $state(false);
-  let startX = 0;
-  // The active card is mid fly-off: guards re-entry and drives the fade-out.
-  let exiting = $state(false);
+  // Drag state of the active card; SwipeCard renders it.
+  const gesture = new SwipeGesture();
 
   // The filter drawer (reuses the shared job FilterModal).
   let modalOpen = $state(false);
@@ -70,17 +62,6 @@
     (c) => (counts = c),
   );
   const previewCount = (params: URLSearchParams) => api.facetCounts(params).then((c) => c.total);
-
-  // The card transitions (springs back or flies off) whenever it isn't tracking
-  // the finger. The grow-in intro is a CSS keyframe on mount, not a transition —
-  // see the `.swipe-card` animation below — so no frame-timing dance is needed.
-  const animate = $derived(!dragging);
-  // Tilt tracks the drag but is capped so the fly-off doesn't spin wildly; the
-  // card fades out as it leaves.
-  const rotation = $derived(Math.max(-18, Math.min(18, dragX / 24)));
-  const cardOpacity = $derived(exiting ? 0 : 1);
-  // Decision stamps fade in with drag distance, reaching full at the commit point.
-  const stampOpacity = $derived(Math.min(1, Math.abs(dragX) / COMMIT_PX));
 
   const current = $derived(queue[0] ?? null);
   const next = $derived(queue[1] ?? null);
@@ -124,9 +105,7 @@
     loading = false;
     error = false;
     exhausted = false;
-    dragX = 0;
-    dragging = false;
-    exiting = false;
+    gesture.reset();
     void loadBatch();
   }
 
@@ -135,14 +114,10 @@
   // the decision isn't silently lost. Guarded against re-entry mid-flight.
   function judge(kind: Judgement) {
     const job = queue[0];
-    if (!job || exiting) return;
+    if (!job || gesture.exiting) return;
 
-    // Fling the card off toward its side. dragging=false lets the transition run;
-    // dragX past the viewport width carries it fully off-screen.
-    const dir = kind === 'save' ? 1 : -1;
-    exiting = true;
-    dragging = false;
-    dragX = dir * (window.innerWidth + 200);
+    // Fling the card off toward its side (fade only under reduced motion).
+    gesture.fling(kind);
     last = { job, kind };
     // Snapshot the reload generation: a resetDeck() mid-flight bumps `gen` and
     // replaces `queue` wholesale, so the deferred slice below must not touch a
@@ -150,7 +125,15 @@
     const myGen = gen;
 
     const send = kind === 'save' ? api.saveJob(job.public_slug) : api.dismissJob(job.public_slug);
-    send.catch(() => {
+    send.catch((err) => {
+      // A 404 means the job is gone: the source renamed it and the slug was
+      // re-minted, so this card can never be judged. Restoring it would trap
+      // the user on a card they can never get past, so it stays dropped - and
+      // `last` is cleared, because undo must not bring a gone job back either.
+      if (err instanceof ApiError && err.status === 404) {
+        if (last?.job.public_slug === job.public_slug) last = null;
+        return;
+      }
       // Restore the card only if it hasn't since been undone (undo() clears `last`)
       // or superseded by a later judge() — re-queuing unconditionally would put back
       // a card the user already restored, leaving a permanent duplicate in the deck.
@@ -166,8 +149,7 @@
     setTimeout(() => {
       if (myGen !== gen) return; // resetDeck() already replaced the queue and its own state
       queue = queue.slice(1);
-      dragX = 0;
-      exiting = false;
+      gesture.settle();
       prefetchIfLow();
     }, FLY_MS);
   }
@@ -178,7 +160,7 @@
     // so without the `exiting` gate an undo mid-flight would re-queue the card while
     // judge()'s deferred slice and failed-send restore are still pending — leaving a
     // duplicate. Undo is available once the card has settled (exiting=false).
-    if (!last || exiting) return;
+    if (!last || gesture.exiting) return;
     const { job, kind } = last;
     last = null;
     queue = [job, ...queue];
@@ -191,59 +173,6 @@
     const qs = toSearchString(deckParams());
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() applied to the path; the rule can't see through the appended query string
     goto(resolve('/jobs') + (qs ? `?${qs}` : ''));
-  }
-
-  // --- Pointer drag on the active card (touch + mouse) ---------------------
-  // The card now both swipes horizontally AND scrolls its content vertically, so a
-  // gesture's axis is locked on first movement: a mostly-vertical drag is left to
-  // native scroll (touch-action: pan-y on the scroll area), a horizontal one drives
-  // the swipe. We therefore defer setPointerCapture/dragging until we know it's a
-  // horizontal swipe — capturing up front would swallow every vertical scroll.
-  let startY = 0;
-  let axis: 'none' | 'x' | 'y' = 'none';
-  let activePointer = -1;
-  const AXIS_LOCK_PX = 8;
-
-  function onPointerDown(e: PointerEvent) {
-    if (!current || exiting) return;
-    // Let clicks on links/buttons inside the card through — capturing the pointer
-    // for a drag would swallow their click (e.g. "Open full details").
-    if ((e.target as HTMLElement).closest('a, button')) return;
-    startX = e.clientX;
-    startY = e.clientY;
-    axis = 'none';
-    activePointer = e.pointerId;
-  }
-  function onPointerMove(e: PointerEvent) {
-    if (e.pointerId !== activePointer || axis === 'y') return;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-    if (axis === 'none') {
-      // Wait for enough travel to reveal intent before committing to an axis.
-      const adx = Math.abs(dx);
-      const ady = Math.abs(dy);
-      if (adx < AXIS_LOCK_PX && ady < AXIS_LOCK_PX) return;
-      if (ady > adx) {
-        axis = 'y'; // vertical intent — hand off to native scroll, never swipe
-        return;
-      }
-      axis = 'x';
-      dragging = true;
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    }
-    dragX = dx;
-  }
-  function onPointerUp() {
-    activePointer = -1;
-    axis = 'none';
-    if (!dragging) return;
-    if (dragX > COMMIT_PX) judge('save');
-    else if (dragX < -COMMIT_PX) judge('dismiss');
-    else {
-      // Not far enough — spring back.
-      dragX = 0;
-      dragging = false;
-    }
   }
 
   // --- Keyboard (desktop) --------------------------------------------------
@@ -311,24 +240,22 @@
       .then(() => markViewed(slug))
       .catch(() => {});
   });
-
-  const salary = $derived(current?.enrichment ? formatSalary(current.enrichment) : null);
-  const tags = $derived(current ? cardTags(current) : []);
-  const skills = $derived(current?.skills?.slice(0, 6) ?? []);
-  // The model-written one-line synopsis (only on enriched jobs); shown as the card's
-  // lead, with the full description kept below as the fallback / detail.
-  const summary = $derived(current?.enrichment?.summary ?? '');
 </script>
 
 <svelte:window onkeydown={onKeydown} />
 
-<!-- Full-screen overlay: covers the app chrome like a modal. Safe-area padding
-     keeps the top bar clear of the notch and the actions clear of the home bar. -->
-<div class="swipe-overlay fixed inset-0 z-50 flex flex-col bg-background text-foreground">
+<!-- Full-screen overlay: covers the app chrome, so it IS a modal — focusTrap keeps Tab
+     off the TopBar/Footer behind it. Safe-area padding keeps the top bar clear of the
+     notch and the actions clear of the home bar. -->
+<div
+  class="swipe-overlay fixed inset-0 z-50 flex flex-col bg-background text-foreground"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="swipe-deck-title"
+  {@attach focusTrap()}
+>
   <!-- Top bar: Filters (left) · Close (right). Safe-area top padding clears the notch. -->
-  <header
-    class="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]"
-  >
+  <header class="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-safe">
     <button
       type="button"
       onclick={() => (modalOpen = true)}
@@ -346,7 +273,8 @@
       {/if}
     </button>
 
-    <span class="text-sm font-medium text-muted-foreground">Swipe to triage</span>
+    <!-- The route's only h1 (the card title below is an h2). -->
+    <h1 id="swipe-deck-title" class="text-sm font-medium text-muted-foreground">Swipe to triage</h1>
 
     <button
       type="button"
@@ -360,139 +288,23 @@
   </header>
 
   {#if current}
-    <!-- Card stage: the card fills the available height, Tinder-style. -->
-    <main class="relative min-h-0 flex-1 px-4 py-3">
-      <div class="relative mx-auto h-full w-full max-w-md select-none md:max-w-2xl">
-        {#if next}
-          <div
-            class="absolute inset-0 scale-95 rounded-3xl border border-border bg-card opacity-60"
-            aria-hidden="true"
-          ></div>
-        {/if}
-
-        {#key current.public_slug}
-          <div
-            role="group"
-            aria-label={`Job: ${current.title} at ${current.company || 'unknown company'}`}
-            class="swipe-card absolute inset-0 flex flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-xl duration-300 ease-out"
-            class:transition={animate}
-            style={`transform: translate3d(${dragX}px, 0, 0) rotate(${rotation}deg); opacity: ${cardOpacity};`}
-            onpointerdown={onPointerDown}
-            onpointermove={onPointerMove}
-            onpointerup={onPointerUp}
-            onpointercancel={onPointerUp}
-          >
-            <!-- Swipe-direction stamps (Tinder-style), fading in with drag distance.
-                 They anchor to the non-scrolling frame so they stay put as the content
-                 below scrolls. -->
-            {#if dragX > 20}
-              <span
-                class="pointer-events-none absolute left-5 top-5 z-10 rotate-[-12deg] rounded-lg border-4 border-brand px-3 py-1 text-2xl font-extrabold uppercase tracking-wider text-brand"
-                style={`opacity: ${stampOpacity}`}
-              >
-                Save
-              </span>
-            {:else if dragX < -20}
-              <span
-                class="pointer-events-none absolute right-5 top-5 z-10 rotate-[12deg] rounded-lg border-4 border-rose-500 px-3 py-1 text-2xl font-extrabold uppercase tracking-wider text-rose-500"
-                style={`opacity: ${stampOpacity}`}
-              >
-                Skip
-              </span>
-            {/if}
-
-            <!-- Scroll container holds the whole card. touch-action: pan-y lets the
-                 browser own vertical scrolling while onPointerMove's axis-lock keeps
-                 horizontal drags as swipes; overscroll-contain stops the scroll from
-                 chaining to the page behind the overlay. -->
-            <div
-              class="swipe-scroll flex min-h-0 flex-1 touch-pan-y flex-col gap-3 overflow-y-auto overscroll-contain p-5"
-            >
-              <div class="flex items-center gap-3">
-                <EntityLogo
-                  name={current.company || 'Unknown company'}
-                  src={companyLogoUrl(current.company) ?? undefined}
-                  shape="square"
-                  size="xs"
-                />
-                <div class="min-w-0">
-                  <div class="truncate font-semibold">{current.company || 'Unknown company'}</div>
-                  {#if current.location}
-                    <div class="truncate text-sm text-muted-foreground">{current.location}</div>
-                  {/if}
-                </div>
-              </div>
-
-              <!-- The wrapper is load-bearing. line-clamp sets display:-webkit-box, and a
-                   -webkit-box collapses to height 0 when it's a direct child of this flex
-                   column (a legacy box reports no intrinsic block size to the modern flex
-                   parent, so the title vanishes). Nesting it in a plain block restores
-                   normal sizing while keeping the 3-line clamp. -->
-              <div>
-                <h2 class="line-clamp-3 text-2xl font-bold tracking-tight">{current.title}</h2>
-              </div>
-
-              {#if salary}
-                <div class="text-lg font-bold tracking-tight text-brand-strong">
-                  {salary}
-                </div>
-              {/if}
-
-              <div class="flex flex-wrap gap-1.5">
-                {#each tags as tag (tag)}
-                  <Badge variant="secondary">{tag}</Badge>
-                {/each}
-                {#each skills as skill (skill)}
-                  <Badge variant="brand">{skill}</Badge>
-                {/each}
-              </div>
-
-              {#if summary}
-                <!-- Model-written synopsis: the card's lead. Short (≤400 chars), plain text. -->
-                <p class="text-sm leading-relaxed text-foreground">{summary}</p>
-              {/if}
-
-              <!-- Personal profile-match block (reuses the detail-page component). Keyed
-                   by slug via the {#key} above, so a fresh instance fetches per card.
-                   No match analysis handed in: the deck is rapid triage with no
-                   call-to-action row of its own, and reading one per card would spend a
-                   request on the cached verdict of a job almost none of which has ever been
-                   analysed. The deterministic coverage bar is what this card is for. -->
-              <JobMatch job={current} matchAnalysis={null} />
-
-              {#if current.description}
-                <!-- Description is server-sanitized HTML (see internal/sources), safe to
-                     render. Now scrolls in full with the rest of the card. -->
-                <div class="job-teaser text-sm leading-relaxed text-muted-foreground">
-                  <!-- eslint-disable-next-line svelte/no-at-html-tags -- server-sanitized; the rule flags every {@html} regardless -->
-                  {@html current.description}
-                </div>
-              {/if}
-
-              <!-- Opens in a new tab so the deck (and your place in it) is preserved —
-                   return by closing/switching back to this tab. -->
-              <a
-                href={resolve('/jobs/[slug]', { slug: current.public_slug })}
-                target="_blank"
-                rel="noopener"
-                class="pt-1 text-left text-sm font-medium text-foreground underline-offset-4 hover:underline"
-              >
-                Open full details →
-              </a>
-            </div>
-          </div>
-        {/key}
-      </div>
-    </main>
+    {#key current.public_slug}
+      <SwipeCard
+        {gesture}
+        label={`Job: ${current.title} at ${current.company || 'unknown company'}`}
+        hasNext={!!next}
+        onCommit={judge}
+      >
+        <SwipeCardBody job={current} />
+      </SwipeCard>
+    {/key}
 
     <!-- Action buttons (a tap alternative to swiping, and the desktop path). -->
-    <footer
-      class="flex shrink-0 items-center justify-center gap-6 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2"
-    >
+    <footer class="flex shrink-0 items-center justify-center gap-6 px-4 pb-safe pt-2">
       <button
         type="button"
         aria-label="Skip (dismiss)"
-        class="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-rose-500 shadow-md transition hover:bg-accent active:scale-95"
+        class="flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-destructive shadow-md transition hover:bg-accent active:scale-95"
         onclick={() => judge('dismiss')}
       >
         <X class="size-7" />
@@ -516,9 +328,7 @@
       </button>
     </footer>
 
-    <p
-      class="hidden shrink-0 pb-3 text-center text-xs text-muted-foreground md:block"
-    >
+    <p class="hidden shrink-0 pb-3 text-center text-xs text-muted-foreground md:block">
       <kbd class="rounded border border-border px-1">←</kbd> skip ·
       <kbd class="rounded border border-border px-1">→</kbd> save ·
       <kbd class="rounded border border-border px-1">↑</kbd> open ·
@@ -567,74 +377,3 @@
   onClose={() => (modalOpen = false)}
   {previewCount}
 />
-
-<style>
-  /* Grow-in intro for each incoming card. Uses the independent `scale` property
-     (not transform: scale) so it composes with the drag/fly-off translate+rotate
-     on `transform` instead of fighting it. Re-triggers per card via {#key slug}. */
-  .swipe-card {
-    animation: card-in 300ms ease-out;
-    /* Force a dedicated GPU compositing layer so per-frame drag updates only
-       recomposite (no main-thread repaint) — kills the mobile drag jitter. The
-       tilt pivots around the card's bottom for a natural Tinder-like arc. */
-    will-change: transform;
-    transform-origin: center bottom;
-    backface-visibility: hidden;
-  }
-
-  @keyframes card-in {
-    from {
-      scale: 0.95;
-      opacity: 0.6;
-    }
-    to {
-      scale: 1;
-      opacity: 1;
-    }
-  }
-
-  /* Scraped HTML: long URLs or nbsp-glued words must wrap, not force a scroll. */
-  .job-teaser {
-    overflow-wrap: break-word;
-  }
-
-  /* Flush the teaser's top with the card's gap — drop the first block's margin. */
-  .job-teaser > :global(:first-child) {
-    margin-top: 0;
-  }
-
-  /* Headings would be oversized in a teaser — render them as plain emphasis. */
-  .job-teaser :global(h1),
-  .job-teaser :global(h2),
-  .job-teaser :global(h3),
-  .job-teaser :global(h4) {
-    margin: 0.5rem 0 0.25rem;
-    font-weight: 600;
-  }
-
-  .job-teaser :global(p) {
-    margin: 0.5rem 0;
-  }
-
-  .job-teaser :global(ul),
-  .job-teaser :global(ol) {
-    margin: 0.5rem 0;
-    padding-left: 1.25rem;
-  }
-
-  .job-teaser :global(li) {
-    display: list-item;
-    list-style: disc outside;
-    margin: 0.25rem 0;
-  }
-
-  /* Some boards wrap each <li> in a <p>; collapse it so the bullet sits inline. */
-  .job-teaser :global(li) > :global(p) {
-    margin: 0;
-  }
-
-  .job-teaser :global(b),
-  .job-teaser :global(strong) {
-    font-weight: 600;
-  }
-</style>

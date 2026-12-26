@@ -1,41 +1,54 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  hiremeSlugFromUrl,
+  freehireSlugFromUrl,
+  isFreehireOrigin,
   resolveNotice,
   apiErrorMessage,
   partitionBlockers,
   pickTailoredCVForJob,
+  runAgentAutofill,
+  getJob,
+  getMatch,
+  getMatchAnalysis,
+  saveJob,
+  unsaveJob,
+  markApplied,
+  resolveJob,
+  findJob,
+  listSavedSlugs,
+  signedInPath,
+  allowanceRefuses,
+  allowanceRemaining,
   type Blocker,
   type TailoredCV,
-} from './hireme';
+} from './HireMe';
+import { PlanRefused } from './planRefused';
 
-describe('hiremeSlugFromUrl', () => {
-  it('extracts the slug from a hireme job URL', () => {
-    expect(hiremeSlugFromUrl('https://hiremetoday.ca/jobs/backend-engineer-stripe-abc')).toBe(
+describe('freehireSlugFromUrl', () => {
+  it('extracts the slug from a HireMeToday job URL', () => {
+    expect(freehireSlugFromUrl('https://hiremetoday.ca/jobs/backend-engineer-stripe-abc')).toBe(
       'backend-engineer-stripe-abc',
     );
   });
 
   it('works on the dev host', () => {
-    expect(hiremeSlugFromUrl('http://localhost:5173/jobs/go-dev-acme-t35nijto')).toBe(
-      'go-dev-acme-t35nijto',
-    );
+    expect(freehireSlugFromUrl('http://localhost:5173/jobs/go-dev-acme-t35nijto')).toBe('go-dev-acme-t35nijto');
   });
 
   it('ignores sub-paths under a job', () => {
-    expect(hiremeSlugFromUrl('https://hiremetoday.ca/jobs/abc/similar')).toBeNull();
+    expect(freehireSlugFromUrl('https://hiremetoday.ca/jobs/abc/similar')).toBeNull();
   });
 
-  it('ignores non-job hireme pages', () => {
-    expect(hiremeSlugFromUrl('https://hiremetoday.ca/companies')).toBeNull();
+  it('ignores non-job HireMeToday pages', () => {
+    expect(freehireSlugFromUrl('https://hiremetoday.ca/companies')).toBeNull();
   });
 
   it('ignores foreign hosts even with a /jobs/ path', () => {
-    expect(hiremeSlugFromUrl('https://jobright.ai/jobs/whatever')).toBeNull();
+    expect(freehireSlugFromUrl('https://jobright.ai/jobs/whatever')).toBeNull();
   });
 
   it('returns null for junk input', () => {
-    expect(hiremeSlugFromUrl('not a url')).toBeNull();
+    expect(freehireSlugFromUrl('not a url')).toBeNull();
   });
 });
 
@@ -43,9 +56,9 @@ describe('apiErrorMessage', () => {
   it("carries the server's own sentence, which is the whole diagnosis", () => {
     // /me/autofill/run answers 409 for three unrelated states; only this
     // sentence says which one.
-    expect(
-      apiErrorMessage('/api/v1/me/autofill/run', 409, '{"error":"the browser extension is not connected"}'),
-    ).toBe('the browser extension is not connected (HTTP 409)');
+    expect(apiErrorMessage('/api/v1/me/autofill/run', 409, '{"error":"the browser extension is not connected"}')).toBe(
+      'the browser extension is not connected (HTTP 409)',
+    );
   });
 
   it('distinguishes the other states behind the same status', () => {
@@ -55,15 +68,11 @@ describe('apiErrorMessage', () => {
   });
 
   it('falls back to the path when the body says nothing', () => {
-    expect(apiErrorMessage('/api/v1/me/autofill-profile', 500, '')).toBe(
-      '/api/v1/me/autofill-profile → HTTP 500',
-    );
+    expect(apiErrorMessage('/api/v1/me/autofill-profile', 500, '')).toBe('/api/v1/me/autofill-profile → HTTP 500');
   });
 
   it('falls back when a proxy answers with something that is not our JSON', () => {
-    expect(apiErrorMessage('/api/v1/jobs/find', 502, '<html>Bad Gateway</html>')).toBe(
-      '/api/v1/jobs/find → HTTP 502',
-    );
+    expect(apiErrorMessage('/api/v1/jobs/find', 502, '<html>Bad Gateway</html>')).toBe('/api/v1/jobs/find → HTTP 502');
   });
 
   it('falls back when the JSON carries no error field', () => {
@@ -84,7 +93,7 @@ describe('resolveNotice', () => {
     expect(resolveNotice('queued')).toMatch(/look/i);
   });
 
-  it('distinguishes a company hireme already follows from a new one', () => {
+  it('distinguishes a company HireMeToday already follows from a new one', () => {
     // Both imported the posting, so both must confirm it landed — but only one of them can
     // promise the company's other roles will appear, and saying that of an uncrawled company
     // would be a promise we cannot keep until its board is onboarded.
@@ -158,5 +167,115 @@ describe('pickTailoredCVForJob', () => {
   it('picks the one match out of several unrelated tailored CVs', () => {
     const cvs = [cv('a', 'frontend-acme'), cv('b', 'backend-acme'), cv('c', 'devops-acme')];
     expect(pickTailoredCVForJob(cvs, 'backend-acme')?.id).toBe('b');
+  });
+});
+
+describe('a 402 from a plain call', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Agent autofill is a model call like the assistant's turn, and the plan refuses it
+  // the same way. Read as an ordinary error it printed "(HTTP 402)" and dropped the
+  // upgrade link the server sent — the one thing the person could act on.
+  it('rejects with a PlanRefused carrying the message and the upgrade link', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: false,
+      status: 402,
+      text: async () => JSON.stringify({ error: "Your plan doesn't include this.", upgrade_url: '/pricing' }),
+    }));
+
+    const err = await runAgentAutofill('tok').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PlanRefused);
+    expect((err as PlanRefused).message).toBe("Your plan doesn't include this.");
+    expect((err as PlanRefused).upgradeUrl).toBe('/pricing');
+  });
+
+  it('still rejects with a PlanRefused when the body is not JSON', async () => {
+    vi.stubGlobal('fetch', async () => ({ ok: false, status: 402, text: async () => '<html>' }));
+
+    const err = await runAgentAutofill('tok').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PlanRefused);
+    expect((err as PlanRefused).upgradeUrl).toBeNull();
+  });
+});
+
+describe('authenticated calls', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('omit cookies and keep the Bearer header on GET and POST', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '{"data":{}}' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await getJob('slug', 'tok');
+    await runAgentAutofill('tok');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls as unknown as [string, RequestInit][]) {
+      expect(call[1].credentials).toBe('omit');
+      expect((call[1].headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    }
+    const post = (fetchMock.mock.calls as unknown as [string, RequestInit][])[1];
+    expect((post?.[1].headers as Record<string, string> | undefined)?.['Content-Type']).toBeTruthy();
+  });
+});
+
+// Cloudflare exempts /api/v1/me/* from its challenge and nothing else these calls reach, so
+// one that leaves the prefix works everywhere except on a VPN.
+describe('calls on a network Cloudflare challenges', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each<[string, (token: string) => Promise<unknown>]>([
+    ['getJob', (t) => getJob('slug', t)],
+    ['getMatch', (t) => getMatch('slug', t)],
+    ['getMatchAnalysis', (t) => getMatchAnalysis('slug', t)],
+    ['saveJob', (t) => saveJob('slug', t)],
+    ['unsaveJob', (t) => unsaveJob('slug', t)],
+    ['markApplied', (t) => markApplied('slug', t)],
+    ['resolveJob', (t) => resolveJob('https://example.com/job', t)],
+    ['findJob', (t) => findJob('https://example.com/job', t)],
+    ['listSavedSlugs', (t) => listSavedSlugs(t)],
+    ['runAgentAutofill', (t) => runAgentAutofill(t)],
+  ])('%s stays under /api/v1/me/', async (_name, call) => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '{"data":{}}' }));
+    vi.stubGlobal('fetch', fetchMock);
+    await call('tok');
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(new URL(url).pathname).toMatch(/^\/api\/v1\/me\//);
+  });
+
+  it('sends a catalogue path through the door with its query, and leaves a /me path alone', () => {
+    expect(signedInPath('/api/v1/jobs/find?url=https%3A%2F%2Fx.test%2Fapi%2Fv1%2Fa')).toBe(
+      '/api/v1/me/api/jobs/find?url=https%3A%2F%2Fx.test%2Fapi%2Fv1%2Fa',
+    );
+    // The door does not nest: /me/api/me/cvs would be served, /me/api/me/api/... is a 404.
+    expect(signedInPath('/api/v1/me/cvs')).toBe('/api/v1/me/cvs');
+  });
+});
+
+describe('match analysis allowance', () => {
+  const a = (o: object) => ({ used: 5, limit: 5, unlimited: false, enforced: true, resets_at: '', ...o });
+  it('refuses only when enforced, limited and exhausted', () => {
+    expect(allowanceRefuses(null)).toBe(false);
+    expect(allowanceRefuses(a({ enforced: false }))).toBe(false);
+    expect(allowanceRefuses(a({}))).toBe(true);
+    expect(allowanceRefuses(a({ used: 4 }))).toBe(false);
+    expect(allowanceRefuses(a({ unlimited: true }))).toBe(false);
+  });
+  it('reports what is left', () => {
+    expect(allowanceRemaining(a({ used: 7 }))).toBe(0);
+    expect(allowanceRemaining(a({ used: 2 }))).toBe(3);
+    expect(allowanceRemaining(a({ unlimited: true }))).toBeNull();
+  });
+});
+
+describe('isFreehireOrigin', () => {
+  it('classifies a bare origin and a full page URL on it alike', () => {
+    expect(isFreehireOrigin('https://hiremetoday.ca')).toBe(true);
+    expect(isFreehireOrigin('https://hiremetoday.ca/my/profile')).toBe(true);
+    expect(isFreehireOrigin('http://localhost:5173')).toBe(true);
+    expect(isFreehireOrigin('http://localhost:5173/my/profile')).toBe(true);
+  });
+
+  it('leaves other sites and look-alike hosts out', () => {
+    expect(isFreehireOrigin('https://www.linkedin.com/jobs/view/1')).toBe(false);
+    expect(isFreehireOrigin('https://hiremetoday.ca.evil.com/')).toBe(false);
+    expect(isFreehireOrigin('not a url')).toBe(false);
   });
 });

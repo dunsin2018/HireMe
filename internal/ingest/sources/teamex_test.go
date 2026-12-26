@@ -2,14 +2,15 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // teamexHTTP is a route-aware test JSONPoster. teamex has a single POST list endpoint
@@ -39,28 +40,6 @@ func (f *teamexHTTP) PostJSON(_ context.Context, url string, _, v any) error {
 		raw = `{"data":{"paging":{"totalCount":0},"data":[]}}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestTeamexProvider(t *testing.T) {
-	if got := NewTeamex(nil).Provider(); got != "teamex" {
-		t.Errorf("Provider() = %q, want %q", got, "teamex")
-	}
-}
-
-func TestTeamexRegisteredInAllBoardlessAggregator(t *testing.T) {
-	s, ok := All(nil)["teamex"]
-	if !ok {
-		t.Fatal(`All(nil)["teamex"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("teamex should be boardless (one global feed, no board id)")
-	}
-	if _, isAggregator := s.(aggregator); !isAggregator {
-		t.Error("teamex should be an aggregator (many employers behind one marketplace)")
-	}
-	if !slices.Contains(FilterableProviders(), "teamex") {
-		t.Error("FilterableProviders() should include the teamex aggregator")
-	}
 }
 
 func TestTeamexFetchMapsJob(t *testing.T) {

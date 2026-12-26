@@ -6,7 +6,7 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // fakeLLM is a stub llms.Model that returns a canned response, letting us test the

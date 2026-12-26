@@ -2,11 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -18,9 +18,9 @@ import (
 // employer comes from the listing item, so its boardless config entry's company is only a
 // validation placeholder.
 //
-// Coverage ceiling: the API reports ~974 vacancies but paginates only to ~748; the cap sits on
-// the result-set itself (every sort ordering, the s[]/qid filters, and the RSS feed return the
-// same ids), so the unreachable remainder needs an authenticated session and is out of scope.
+// Coverage ceiling: the API paginates short of the vacancies it reports; the cap sits on the
+// result-set itself (every sort ordering, the s[]/qid filters, and the RSS feed return the same
+// ids), so the unreachable remainder needs an authenticated session and is out of scope.
 type habrCareer struct {
 	http habrCareerHTTP
 }
@@ -35,14 +35,15 @@ type habrCareerHTTP interface {
 const (
 	habrListURL    = "https://career.habr.com/api/frontend/vacancies?type=all&sort=date&page=%d"
 	habrVacancyURL = "https://career.habr.com/vacancies/%d"
-	// habrMaxPages bounds pagination so a wrong or missing meta.totalPages cannot loop. The API
-	// caps the listing at ~30 pages (the ~748 reachable vacancies of the package-doc ceiling), so
-	// 50 is a safe headroom over that cap.
-	habrMaxPages = 50
+	// habrMaxPages bounds pagination so a wrong or missing meta.totalPages cannot loop. It is a
+	// ceiling that FAILS the crawl, never a place to stop: the listing grew to 63 pages
+	// (2026-11-22) while this was 50, and the walk ended at page 50 as a success, so the
+	// source-scoped sweep closed every live posting past it on every run.
+	habrMaxPages = 200
 )
 
-// habrHeaders mirror what a browser sends to the JSON API; Habr serves the listing without them
-// but the public Career.habr-parser project sends them and they reduce block risk.
+// habrHeaders mirror what a browser sends to the JSON API; Habr serves the listing without
+// them, but they reduce block risk.
 var habrHeaders = map[string]string{
 	"Accept":  "application/json",
 	"Referer": "https://career.habr.com/vacancies",
@@ -54,16 +55,16 @@ func NewHabrCareer(c habrCareerHTTP) Source { return habrCareer{http: c} }
 func (habrCareer) Provider() string { return "habr_career" }
 
 // habr_career has one global listing, so its config entries carry no board.
-func (habrCareer) boardless() {}
+func (habrCareer) Boardless() {}
 
 // habr_career aggregates postings from many companies, so it stays in the source facet.
-func (habrCareer) aggregator() {}
+func (habrCareer) Aggregator() {}
 
 // habr_career lists its whole catalogue every run (one global, date-sorted listing paged to the
 // end), so the post-run sweep may close unseen jobs by source — retiring a company that dropped
 // out of the feed entirely, which the crawled-company scope cannot reach. Sound only because a
 // truncated crawl errors (see Fetch): a partial listing must not be mistaken for a shrunken one.
-func (habrCareer) fullCatalog() {}
+func (habrCareer) FullCatalog() {}
 
 // habrListResponse is one /api/frontend/vacancies page: List is the page, Meta.TotalPages bounds
 // pagination.
@@ -97,14 +98,18 @@ type habrLocation struct {
 
 func (h habrCareer) Fetch(ctx context.Context, _ CompanyEntry) ([]Job, error) {
 	var vacancies []habrVacancy
-	for page := 1; page <= habrMaxPages; page++ {
+	for page := 1; ; page++ {
+		if page > habrMaxPages {
+			// The budget ran out before the listing's end was proven — a truncation like a failed
+			// page below, and failed for the same reason.
+			return nil, fmt.Errorf("habr_career: listing exceeds %d pages without reaching its end", habrMaxPages)
+		}
 		var resp habrListResponse
 		if err := h.http.GetJSONWithHeaders(ctx, fmt.Sprintf(habrListURL, page), habrHeaders, &resp); err != nil {
 			// Any page failing is a board error, not a truncation to salvage: habr_career is a
-			// fullCatalog source, so the post-run sweep closes its unseen jobs by source. A
-			// partial crawl returned as success would look like a shrunken catalogue and
-			// mass-close every posting past the failed page. Fail the whole crawl instead —
-			// Failed>0 makes the sweep fall back to the safe company-scoped close.
+			// fullCatalog source, so a partial crawl returned as success would look like a shrunken
+			// catalogue and mass-close every posting past the failed page. Failed>0 makes the sweep fall
+			// back to the safe company-scoped close.
 			return nil, fmt.Errorf("habr_career: list page %d: %w", page, err)
 		}
 		if len(resp.List) == 0 {

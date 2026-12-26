@@ -52,25 +52,14 @@ func icimsSitemapXML(locs ...string) string {
 	return b.String()
 }
 
-// icimsSitemapIndexXML builds an iCIMS <sitemapindex> pointing at the given sub-sitemap locs.
-func icimsSitemapIndexXML(subLocs ...string) string {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">`)
-	for _, l := range subLocs {
-		b.WriteString(`<sitemap><loc>` + l + `</loc></sitemap>`)
-	}
-	b.WriteString(`</sitemapindex>`)
-	return b.String()
-}
-
 func TestICIMSHost(t *testing.T) {
 	cases := map[string]string{
 		"360care":              "careers-360care.icims.com", // classic slug → icims host
 		"careers.docusign.com": "careers.docusign.com",      // vanity domain passes through
 	}
 	for board, want := range cases {
-		if got := icimsHost(board); got != want {
-			t.Errorf("icimsHost(%q) = %q, want %q", board, got, want)
+		if got := IcimsHost(board); got != want {
+			t.Errorf("IcimsHost(%q) = %q, want %q", board, got, want)
 		}
 	}
 }
@@ -82,7 +71,7 @@ func TestICIMSHost(t *testing.T) {
 func TestICIMSVanityDomainSitemapIndexAndCareersHomeDetail(t *testing.T) {
 	loc := "https://careers.docusign.com/jobs/27897?lang=en-us"
 	fake := (&routedHTTP{}).
-		route("/sitemap.xml", icimsSitemapIndexXML("https://careers.docusign.com/sitemap1.xml")).
+		route("/sitemap.xml", sitemapIndexXML("https://careers.docusign.com/sitemap1.xml")).
 		route("/sitemap1.xml", icimsSitemapXML(loc)).
 		route("/careers-home/jobs/27897?in_iframe=1", icimsDetailHTML)
 
@@ -103,6 +92,26 @@ func TestICIMSVanityDomainSitemapIndexAndCareersHomeDetail(t *testing.T) {
 	}
 	if jobs[0].Title != "Mobile Medical Assistant" {
 		t.Errorf("Title = %q — detail fragment not fetched via careers-home path", jobs[0].Title)
+	}
+}
+
+// A board stored as a full *.icims.com host still runs the classic product: its sitemap
+// locs are /jobs/<id>/<slug>/job and the fragment is <loc>?in_iframe=1. The careers-home
+// path 404s there, so the fragment URL must follow the loc's form, not the dot in the board.
+func TestICIMSFullHostBoardWithClassicLocs(t *testing.T) {
+	loc := "https://cantonoaks-careers-fundltc.icims.com/jobs/8104/dietary-aide/job"
+	fake := (&routedHTTP{}).
+		route("/sitemap.xml", icimsSitemapXML(loc)).
+		route("/jobs/8104/dietary-aide/job?in_iframe=1", icimsDetailHTML)
+
+	jobs, err := NewICIMS(fake).Fetch(context.Background(), CompanyEntry{
+		Company: "Canton Oaks", Provider: "icims", Board: "cantonoaks-careers-fundltc.icims.com",
+	})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].Title != "Mobile Medical Assistant" {
+		t.Fatalf("got %+v, want the posting read from the classic fragment", jobs)
 	}
 }
 
@@ -130,12 +139,12 @@ func TestICIMSJobLocationAsSingleObject(t *testing.T) {
 // A vanity board's sitemap index names two sub-sitemaps; the second has no route (fetch
 // fails). The board's full posting list depends on both, so the whole Fetch must fail rather
 // than silently return only the first sub-sitemap's postings as a complete board — the same
-// partial-success shape that forced hireme#2337's revert (see the fullBoardListing marker's
-// bar, internal/ingest/sources/source.go).
+// partial-success shape that forced HireMe#2337's revert (see the fullBoardListing marker's
+// bar, internal/ingest/sources/markers.go).
 func TestICIMSFetchFailsWhenASubSitemapFails(t *testing.T) {
 	loc := "https://careers.docusign.com/jobs/1?lang=en-us"
 	fake := (&routedHTTP{}).
-		route("/sitemap.xml", icimsSitemapIndexXML(
+		route("/sitemap.xml", sitemapIndexXML(
 			"https://careers.docusign.com/sitemap1.xml",
 			"https://careers.docusign.com/sitemap2.xml",
 		)).
@@ -147,25 +156,6 @@ func TestICIMSFetchFailsWhenASubSitemapFails(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("Fetch succeeded despite a sub-sitemap failing — a board whose full listing depends on it must not return a partial result as success")
-	}
-}
-
-func TestICIMSMarkers(t *testing.T) {
-	s := NewICIMS(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("icims should implement the fullBoardListing marker")
-	}
-}
-
-func TestICIMSRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["icims"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include icims")
-	}
-}
-
-func TestICIMSProvider(t *testing.T) {
-	if got := NewICIMS(nil).Provider(); got != "icims" {
-		t.Errorf("Provider() = %q, want %q", got, "icims")
 	}
 }
 
@@ -270,48 +260,57 @@ func TestICIMSDropsUnavailableLocationParts(t *testing.T) {
 }
 
 func TestICIMSCompanyFallsBackToEntry(t *testing.T) {
-	detail := `<html><body><script type="application/ld+json">
+	// An empty name and the "UNAVAILABLE" placeholder both mean the posting names no company.
+	for _, name := range []string{"", "UNAVAILABLE"} {
+		detail := `<html><body><script type="application/ld+json">
 {"@type":"JobPosting","title":"Role","datePosted":"2026-01-01T00:00:00.000Z",
-"hiringOrganization":{"name":""},
+"hiringOrganization":{"name":"` + name + `"},
 "jobLocation":[{"address":{"addressLocality":"Austin","addressCountry":"US"}}]}
 </script></body></html>`
-	loc := "https://careers-acme.icims.com/jobs/9/role/job"
-	fake := (&routedHTTP{}).
-		route("/sitemap.xml", icimsSitemapXML(loc)).
-		route("/jobs/9/role/job?in_iframe=1", detail)
+		loc := "https://careers-acme.icims.com/jobs/9/role/job"
+		fake := (&routedHTTP{}).
+			route("/sitemap.xml", icimsSitemapXML(loc)).
+			route("/jobs/9/role/job?in_iframe=1", detail)
 
-	jobs, err := NewICIMS(fake).Fetch(context.Background(), CompanyEntry{Company: "Acme Corp", Board: "acme"})
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(jobs) != 1 || jobs[0].Company != "Acme Corp" {
-		t.Fatalf("Company = %q, want fallback %q", jobs[0].Company, "Acme Corp")
+		jobs, err := NewICIMS(fake).Fetch(context.Background(), CompanyEntry{Company: "Acme Corp", Board: "acme"})
+		if err != nil {
+			t.Fatalf("name %q: Fetch: %v", name, err)
+		}
+		if len(jobs) != 1 || jobs[0].Company != "Acme Corp" {
+			t.Fatalf("name %q: Company = %q, want fallback %q", name, jobs[0].Company, "Acme Corp")
+		}
 	}
 }
 
+// jobLocationType is icims' only structured remote signal. Some boards write the enum in
+// lower case, so the comparison is case-insensitive: a lower-case flag is still remote.
 func TestICIMSRemoteFromJobLocationType(t *testing.T) {
-	detail := `<html><body><script type="application/ld+json">
+	for _, locType := range []string{"TELECOMMUTE", "telecommute"} {
+		t.Run(locType, func(t *testing.T) {
+			detail := `<html><body><script type="application/ld+json">
 {"@type":"JobPosting","title":"Remote Role","datePosted":"2026-01-01T00:00:00.000Z",
-"jobLocationType":"TELECOMMUTE",
+"jobLocationType":"` + locType + `",
 "jobLocation":[{"address":{"addressCountry":"US"}}]}
 </script></body></html>`
-	loc := "https://careers-acme.icims.com/jobs/9/remote-role/job"
-	fake := (&routedHTTP{}).
-		route("/sitemap.xml", icimsSitemapXML(loc)).
-		route("/jobs/9/remote-role/job?in_iframe=1", detail)
+			loc := "https://careers-acme.icims.com/jobs/9/remote-role/job"
+			fake := (&routedHTTP{}).
+				route("/sitemap.xml", icimsSitemapXML(loc)).
+				route("/jobs/9/remote-role/job?in_iframe=1", detail)
 
-	jobs, err := NewICIMS(fake).Fetch(context.Background(), CompanyEntry{Board: "acme"})
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(jobs) != 1 {
-		t.Fatalf("got %d jobs, want 1", len(jobs))
-	}
-	if !jobs[0].Remote {
-		t.Errorf("Remote = false, want true (TELECOMMUTE)")
-	}
-	if jobs[0].WorkMode != "remote" {
-		t.Errorf("WorkMode = %q, want remote", jobs[0].WorkMode)
+			jobs, err := NewICIMS(fake).Fetch(context.Background(), CompanyEntry{Board: "acme"})
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			if len(jobs) != 1 {
+				t.Fatalf("got %d jobs, want 1", len(jobs))
+			}
+			if !jobs[0].Remote {
+				t.Errorf("Remote = false, want true (TELECOMMUTE)")
+			}
+			if jobs[0].WorkMode != "remote" {
+				t.Errorf("WorkMode = %q, want remote", jobs[0].WorkMode)
+			}
+		})
 	}
 }
 

@@ -3,14 +3,14 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // lesta adapts Lesta Games' careers site (join.lesta.team), a single-company source with no
@@ -32,8 +32,7 @@ type lestaHTTP interface {
 const (
 	lestaListURL    = "https://join.lesta.team/filters?offset=%d"
 	lestaVacancyURL = "https://join.lesta.team/vacancy/%s/%d"
-	// lestaMaxPages is a safety ceiling for a listing that never reaches its own total; at 15 a
-	// page it is far above the ~40 postings the site carries. Reaching it fails the crawl.
+	// lestaMaxPages is a safety ceiling for a listing that never reaches its own total; reaching it fails the crawl.
 	lestaMaxPages = 100
 )
 
@@ -43,7 +42,7 @@ func NewLesta(c lestaHTTP) Source { return lesta{http: c} }
 func (lesta) Provider() string { return "lesta" }
 
 // lesta is single-company, so its config entries carry no board.
-func (lesta) boardless() {}
+func (lesta) Boardless() {}
 
 // lestaItem is one vacancy from the listing. category_name ("Dev", "Art", "General") and
 // project_name (the game) are not read: the rubric is too coarse to be a category — an

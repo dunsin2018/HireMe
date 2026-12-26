@@ -1,11 +1,11 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { Button, SectionLabel } from '$lib/ui';
-  import Disclosure from '$lib/components/ghost/Disclosure.svelte';
-  import SourcesField from '$lib/components/pipeline/SourcesField.svelte';
-  import StageIllustration from '$lib/components/pipeline/StageIllustration.svelte';
-  import { PIPELINE_STAGES } from '$lib/pipelineStages';
-  import { PIPELINE_FAQ } from '$lib/pipelineFaq';
+  import { Button, SectionLabel } from '#lib/ui/index.js';
+  import Disclosure from '#lib/components/ghost/Disclosure.svelte';
+  import SourcesField from '#lib/components/pipeline/SourcesField.svelte';
+  import StageIllustration from '#lib/components/pipeline/StageIllustration.svelte';
+  import { PIPELINE_STAGES } from '#lib/pipelineStages.js';
+  import { PIPELINE_FAQ } from '#lib/pipelineFaq.js';
 
   // The page a reader reaches wanting to know why they can trust the catalogue: is it
   // current, is it the same ten jobs copied across ten boards, is a filter actually
@@ -17,13 +17,13 @@
 
 <article class="flex flex-col gap-14">
   <header class="flex flex-col items-start gap-5">
-    <SectionLabel text="how it works" />
+    <SectionLabel text="How it works" />
     <h1 class="max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">
       Five steps before a posting reaches you.
     </h1>
     <p class="max-w-xl text-base leading-relaxed text-muted-foreground">
-      Crawled, tagged, checked for duplicates, and rebuilt into the index you search —
-      automatically, with no person touching an individual listing.
+      Crawled, tagged, checked for duplicates, and rebuilt into the index you search — automatically, with no person
+      touching an individual listing.
     </p>
     <div class="flex flex-wrap gap-3">
       <Button href={resolve('/jobs')} variant="primary" size="lg">Browse jobs</Button>
@@ -38,7 +38,7 @@
        facts stay the same specific example end to end (StageIllustration's five cards)
        so the sequence reads as one job's actual journey, not five unrelated icons. -->
   <section class="flex flex-col gap-6">
-    <SectionLabel text="the pipeline" />
+    <SectionLabel text="The pipeline" as="h2" />
     <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
       Follow one posting below — the picture at each step is that same job, at that stage.
     </p>
@@ -83,7 +83,7 @@
   <!-- FAQ; shares PIPELINE_FAQ with the page's JSON-LD. Collapsed with <details>, so every
        answer is still in the served HTML and the structured data cannot disagree with it. -->
   <section class="flex flex-col gap-4">
-    <SectionLabel text="questions" />
+    <SectionLabel as="h2" text="Questions" />
     <div class="flex flex-col divide-y divide-border border-y border-border">
       {#each PIPELINE_FAQ as item (item.question)}
         <Disclosure summary={item.question} class="py-3">

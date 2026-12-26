@@ -9,10 +9,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/application/userjob"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // stubTrackingRepo is a DB-free jobtracking.Repository for the handler unit
@@ -21,7 +22,7 @@ import (
 // the validation order ever regresses and a request unexpectedly reaches them).
 type stubTrackingRepo struct{}
 
-func (stubTrackingRepo) JobIDBySlug(context.Context, string) (int64, error) { return 1, nil }
+func (stubTrackingRepo) JobIDBySlug(context.Context, int64, string) (int64, error) { return 1, nil }
 func (stubTrackingRepo) RecordView(context.Context, int64, int64) (jobtracking.Interaction, error) {
 	return jobtracking.Interaction{JobID: 1}, nil
 }
@@ -64,7 +65,7 @@ func (stubTrackingRepo) ClearApplicationProgress(context.Context, int64, int64) 
 func (stubTrackingRepo) UntrackApplication(context.Context, int64, int64) (jobtracking.Interaction, error) {
 	return jobtracking.Interaction{JobID: 1}, nil
 }
-func (stubTrackingRepo) ListInteractions(context.Context, int64, jobtracking.Filter, int32, int32) ([]jobtracking.TrackedJob, error) {
+func (stubTrackingRepo) ListInteractions(context.Context, int64, jobtracking.Filter, jobtracking.CardDetail, int32, int32) ([]jobtracking.TrackedJob, error) {
 	return nil, nil
 }
 func (stubTrackingRepo) CountInteractions(context.Context, int64) (jobtracking.Counts, error) {
@@ -73,7 +74,13 @@ func (stubTrackingRepo) CountInteractions(context.Context, int64) (jobtracking.C
 func (stubTrackingRepo) ViewedSlugs(context.Context, int64) ([]string, error)    { return nil, nil }
 func (stubTrackingRepo) SavedSlugs(context.Context, int64) ([]string, error)     { return nil, nil }
 func (stubTrackingRepo) DismissedSlugs(context.Context, int64) ([]string, error) { return nil, nil }
+func (stubTrackingRepo) AppliedCompanySlugs(context.Context, int64, int32) ([]string, error) {
+	return nil, nil
+}
 func (stubTrackingRepo) ExcludedJobIDs(context.Context, int64, int32) ([]int64, error) {
+	return nil, nil
+}
+func (stubTrackingRepo) FeedExcludedJobIDs(context.Context, int64, time.Time, int32) ([]int64, error) {
 	return nil, nil
 }
 func (stubTrackingRepo) PipelineCounts(context.Context, int64) ([]userjob.StageCount, error) {
@@ -91,7 +98,7 @@ func trackApp() (*fiber.App, *auth.Issuer) {
 	iss := auth.NewIssuer("test-secret", time.Hour)
 	h := &trackingHandlers{tracking: jobtracking.New(stubTrackingRepo{})}
 	app := fiber.New()
-	app.Patch("/jobs/:slug/track", auth.RequireAuth(iss, testVersions), h.TrackJob)
+	app.Patch("/api/v1/jobs/:slug/track", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{trackingHandlers: h}))
 	return app, iss
 }
 
@@ -106,7 +113,7 @@ func TestTrackJob_RejectsEmptyAndUnknownStage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/jobs/go-dev/track", strings.NewReader(tc.body))
+			req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/api/v1/jobs/go-dev/track", strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 			resp, err := app.Test(req)
@@ -123,7 +130,7 @@ func TestTrackJob_RejectsEmptyAndUnknownStage(t *testing.T) {
 
 func TestTrackJob_RequiresAuth(t *testing.T) {
 	app, _ := trackApp()
-	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/jobs/go-dev/track", strings.NewReader(`{"stage":"interview"}`))
+	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/api/v1/jobs/go-dev/track", strings.NewReader(`{"stage":"interview"}`))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	if err != nil {
@@ -141,7 +148,7 @@ func TestIsValidStage(t *testing.T) {
 			t.Errorf("%q should be a valid stage", s)
 		}
 	}
-	for _, s := range []string{"banana", "", "Applied", "interviewing"} {
+	for _, s := range []userjob.Stage{"banana", "", "Applied", "interviewing"} {
 		if userjob.ValidStage(s) {
 			t.Errorf("%q should be invalid", s)
 		}
@@ -165,7 +172,7 @@ func TestInteractionResponse_HasStageAndNotes(t *testing.T) {
 func TestTrackJob_AcceptsExpired(t *testing.T) {
 	app, iss := trackApp()
 	token, _ := iss.Issue(7, testTokenVersion)
-	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/jobs/go-dev/track", strings.NewReader(`{"stage":"expired"}`))
+	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPatch, "/api/v1/jobs/go-dev/track", strings.NewReader(`{"stage":"expired"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
@@ -175,5 +182,42 @@ func TestTrackJob_AcceptsExpired(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != fiber.StatusOK {
 		t.Errorf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+// benchmarkRepo answers a reply-rate sample that clears the gate on both sides.
+type benchmarkRepo struct{ stubTrackingRepo }
+
+func (benchmarkRepo) ReplyRateCounts(context.Context, int64) (userjob.ReplyRateSide, userjob.ReplyRateSide, error) {
+	return userjob.ReplyRateSide{Applications: 12, Answered: 5}, userjob.ReplyRateSide{Applications: 40, Answered: 9}, nil
+}
+
+func TestTrackingPipeline_ServesReplyRateBenchmark(t *testing.T) {
+	iss := auth.NewIssuer("test-secret", time.Hour)
+	h := &trackingHandlers{tracking: jobtracking.New(benchmarkRepo{})}
+	app := fiber.New()
+	app.Get("/api/v1/me/tracking/pipeline", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{trackingHandlers: h}))
+	token, _ := iss.Issue(7, testTokenVersion)
+	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodGet, "/api/v1/me/tracking/pipeline", nil)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Data struct {
+			ReplyRate userjob.ReplyRateBenchmark `json:"reply_rate"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	want := userjob.ReplyRateBenchmark{
+		You:    userjob.ReplyRateSide{Applications: 12, Answered: 5},
+		Global: userjob.ReplyRateSide{Applications: 40, Answered: 9},
+	}
+	if out.Data.ReplyRate != want {
+		t.Errorf("reply_rate = %+v, want %+v", out.Data.ReplyRate, want)
 	}
 }

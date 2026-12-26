@@ -132,7 +132,7 @@ func jobscoreWorkMode(remote string) string {
 	}
 }
 
-// jobscoreSeniority maps JobScore's experience_level label onto the hireme seniority vocabulary
+// jobscoreSeniority maps JobScore's experience_level label onto the HireMeToday seniority vocabulary
 // via keyword containment. Only the individual-contributor levels map; management/executive labels
 // (Manager, Executive) are left "" so the title dictionary decides rather than forcing a
 // people-manager into an IC-seniority bucket. Structured signal only, never a guess.
@@ -153,7 +153,7 @@ func jobscoreSeniority(level string) string {
 }
 
 // jobscoreEmploymentType maps JobScore's job_type label (Full Time, Part Time, Contractor,
-// Temporary, Intern, Seasonal) onto the hireme vocabulary via keyword containment. An
+// Temporary, Intern, Seasonal) onto the HireMeToday vocabulary via keyword containment. An
 // unrecognized value maps to "".
 func jobscoreEmploymentType(t string) string {
 	s := strings.ToLower(t)

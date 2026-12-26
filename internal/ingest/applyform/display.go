@@ -56,13 +56,22 @@ var answerWords = map[FieldType]string{
 // with `_systemfield_`, which isStandard checks directly.
 var standardFieldIDs = map[string][]string{
 	"greenhouse": {
-		"first_name", "last_name", "email", "phone",
+		// preferred_name is Greenhouse's own built-in "Preferred First Name", not an
+		// employer question: it carries a field name rather than a `question_<id>`, and
+		// measured 2026-10-31 it sat on ~9 in 10 sampled Greenhouse forms, required on one
+		// in ten — counted as a question, it made the "Preferred First Name" box the most
+		// common screening question on the platform.
+		"first_name", "last_name", "preferred_name", "email", "phone",
 		"resume", "resume_text", "cover_letter", "cover_letter_text",
 		"location", "longitude", "latitude",
 	},
 	"recruitee": {
 		"name", "email", "phone", "cv", "cover_letter", "photo", "salutation", "title",
 	},
+	// Manatal's built-in candidate fields every form opens with, and its résumé. Its
+	// "description" is not here: tenants relabel it ("Skills", "Motivation", "How did you hear
+	// about us?") as often as they leave it the cover letter, so it is whatever they asked.
+	"manatal": {"full_name", "email", "phone_number", "resume"},
 }
 
 // isStandard reports whether a field is one every application demands rather than
@@ -70,18 +79,33 @@ var standardFieldIDs = map[string][]string{
 //
 // Three platforms answer it by their own convention rather than by a list, which is both
 // exact and immune to the platform adding profile fields later: Ashby prefixes every
-// standard field's path with `_systemfield_`, while Workable (`QA_`) and Lever
+// standard field's path with `_systemfield_`, while Workable (`QA_`, `CA_`) and Lever
 // (`cards[`) prefix every EMPLOYER question — the inverse marker, so for those two the
 // test is inverted too.
+//
+// Workable has TWO employer markers: `QA_` is a question written on the job, `CA_` one the
+// employer configured once for every job on its account ("Why are you interested in
+// working at Celsius?", "Are you at least 18?"). Reading only the first filed the second
+// among the basics, beside "Email" — measured 2026-10-31, `CA_` fields sat on 220 of 570
+// sampled open Workable forms, 930 of them required.
 func isStandard(provider string, f Field) bool {
 	switch provider {
 	case "workable":
-		return !strings.HasPrefix(f.ID, "QA_")
+		return !strings.HasPrefix(f.ID, "QA_") && !strings.HasPrefix(f.ID, "CA_")
 	case "lever":
 		// Lever names an employer's question `cards[<uuid>][fieldN]`; everything else —
 		// name, email, phone, the profile links, the CV, the consent boxes — is the
 		// standard application. Same kind of marker, read the same inverted way.
 		return !strings.HasPrefix(f.ID, "cards[")
+	case "teamtailor":
+		// Teamtailor names an employer's question `candidate[answers_attributes][N][…]`;
+		// everything else (name, email, phone, the uploads, the consent boxes) is the
+		// standard application. The same inverted marker as Lever and Workable.
+		return !strings.HasPrefix(f.ID, "candidate[answers_attributes][")
+	case "manatal":
+		// A social-profile link is the standard application's, as on Lever; Manatal gives it
+		// a numeric id, so the entry kind the mapper records says so.
+		return f.RawType == "social_media" || slices.Contains(standardFieldIDs[provider], f.ID)
 	}
 	if strings.HasPrefix(f.ID, "_systemfield_") {
 		return true
@@ -140,7 +164,14 @@ func (f Form) ForDisplay() Display {
 		// left in, that paragraph sits in the standard-fields line beside "Email".
 		//
 		// It stays in the store. Anything that eventually FILLS a form has to tick it.
-		case strings.HasPrefix(field.ID, "consent["):
+		//
+		// Teamtailor's is `candidate[consent_given…]` rather than `consent[`: one box is the
+		// privacy notice, the other an SMS opt-in whose paragraph is not something a candidate
+		// deciding whether to apply needs to read on the job page.
+		//
+		// Manatal's is the terms-and-privacy box its page adds under the questions.
+		case strings.HasPrefix(field.ID, "consent[") || strings.HasPrefix(field.ID, "candidate[consent_given"),
+			f.Provider == "manatal" && field.ID == ManatalTermsID:
 			continue
 
 		// A control nothing could name cannot be described to anyone. It stays in the

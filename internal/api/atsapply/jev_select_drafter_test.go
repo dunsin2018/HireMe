@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/experience"
 )
 
 // fakeJevSelectChooser is a jevSelectClient test double.

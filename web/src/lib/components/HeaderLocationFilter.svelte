@@ -2,12 +2,13 @@
   import { afterNavigate, goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { ChevronDown, Globe, House, Blend, Building } from '@lucide/svelte';
-  import { WORK_MODE_OPTIONS, REGION_OPTIONS, type FacetStore, type FacetOption } from '$lib/facets';
-  import type { FacetCounts } from '$lib/types';
-  import { summarizeScope, JOBS_SCOPE, COMPANIES_SCOPE } from '$lib/headerScope';
-  import { pillClass, pillTitle } from './facets/pill';
-  import LocationPane from './filters/LocationPane.svelte';
-  import { must } from '$lib/utils';
+  import { WORK_MODE_OPTIONS, REGION_OPTIONS } from '#lib/locationOptions.js';
+  import type { FacetStore, FacetOption } from '#lib/facets.js';
+  import type { FacetCounts } from '#lib/types.js';
+  import { summarizeScope, JOBS_SCOPE, COMPANIES_SCOPE } from '#lib/headerScope.js';
+  import { pillClass, pillPressed, pillTitle } from './facets/pill';
+  import PillMeta from './facets/PillMeta.svelte';
+  import { must } from '#lib/utils.js';
 
   // The header's cross-cutting location filter — a scope-prefix trigger inside the
   // search box that opens a popover, in one of three modes:
@@ -53,9 +54,7 @@
   const ICONS = { globe: Globe, remote: House, hybrid: Blend, onsite: Building } as const;
   // The head geography and its roll-up as one string; either half can be empty (a
   // format with no geography draws its icon alone, worldwide draws the globe alone).
-  const trailing = $derived(
-    [summary.text, summary.extra > 0 ? `+${summary.extra}` : ''].filter(Boolean).join(' '),
-  );
+  const trailing = $derived([summary.text, summary.extra > 0 ? `+${summary.extra}` : ''].filter(Boolean).join(' '));
 
   // The accessible name carries the whole story, because the visual marking is a
   // dashed underline and an underline reads to nobody. It also names the way out —
@@ -66,7 +65,7 @@
 
   // Facets "Clear all" resets, per mode.
   const CLEAR_PARAMS = {
-    jobs: ['work_mode', 'regions', 'countries', 'cities'],
+    jobs: ['work_mode', 'regions', 'countries', 'metros', 'cities'],
     companies: ['regions', 'remote_regions'],
     launcher: [],
   } as const;
@@ -83,15 +82,28 @@
     void goto(`${resolve('/jobs')}?${param}=${encodeURIComponent(value)}`);
   }
 
+  let trigger = $state<HTMLButtonElement | null>(null);
+
+  // Escape puts the panel away from anywhere, and hands focus back to the trigger when
+  // it was inside the panel — otherwise the focused pill unmounts and focus falls to
+  // <body>, dropping a keyboard user at the top of the page.
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !open) return;
+    const inside = !!root && root.contains(document.activeElement);
+    open = false;
+    if (inside) trigger?.focus();
+  }
+
   function onWindowClick(e: MouseEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;
   }
-  afterNavigate(() => {
-    open = false;
+  afterNavigate(({ shallow }) => {
+    // SvelteKit 3 fires this for shallow routing too; a URL write is not a page change.
+    if (!shallow) open = false;
   });
 </script>
 
-<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === 'Escape' && (open = false)} />
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 {#snippet storePills(param: string, options: FacetOption[])}
   {@const f = must(store, 'store').facet(param)}
@@ -102,10 +114,11 @@
       <button
         type="button"
         onclick={() => must(store, 'store').cycle(param, opt.value)}
+        aria-pressed={pillPressed(inc, exc)}
         title={pillTitle(inc, exc, true)}
         class={pillClass(inc || exc, exc, 'px-3 py-1.5 text-sm')}
       >
-        {opt.label}
+        {opt.label}<PillMeta included={inc} excluded={exc} />
       </button>
     {/each}
   </div>
@@ -125,10 +138,13 @@
   </div>
 {/snippet}
 
-<div class="relative shrink-0" bind:this={root}>
+<!-- `max-sm:static` hands the panel's containing block on a phone to the search box
+     around this trigger (see the panel's classes below). -->
+<div class="relative shrink-0 max-sm:static" bind:this={root}>
   <button
+    bind:this={trigger}
     type="button"
-    aria-haspopup="menu"
+    aria-haspopup="dialog"
     aria-expanded={open}
     aria-label={triggerLabel}
     title={triggerLabel}
@@ -172,9 +188,26 @@
   </button>
 
   {#if open}
+    <!-- A non-modal dialog, not a menu: it holds pill toggles and a location picker,
+         none of them menuitems, and `role="menu"` would put a screen reader into menu
+         navigation where typing in the picker no longer reaches it.
+
+         Desktop hangs it off the trigger at a fixed 20rem. A phone cannot: the trigger
+         sits ~60px in from the edge, so 20rem ran ~20px past a 360px screen and gave the
+         whole page a horizontal scroll. Below `sm` it therefore takes the width it is
+         given instead, in one of two ways:
+           • in the sticky header (`in-[header]`), `fixed` 0.5rem in from both screen
+             edges and 4rem down — the header's `h-14` plus the same 0.5rem gap the
+             desktop panel keeps below the 48px box. The search box itself is too narrow
+             there (the brand and the menu flank it), the reasoning HeaderSearch's own
+             suggestion panel spells out. `fixed` works only because the header draws no
+             `backdrop-filter` (see TopBar).
+           • in the homepage hero, which spans the screen, anchored to the search box
+             (the root above goes `static`) and as wide as it. -->
     <div
-      role="menu"
-      class="absolute left-0 top-[calc(100%+0.75rem)] z-50 max-h-[70vh] w-80 overflow-y-auto rounded-md border border-border bg-background p-4 shadow-lg"
+      role="dialog"
+      aria-label={variant === 'companies' ? 'Location' : 'Location and work format'}
+      class="absolute left-0 top-[calc(100%+0.75rem)] z-50 max-h-[70vh] w-80 overflow-y-auto rounded-md border border-border bg-background p-4 shadow-lg max-sm:inset-x-0 max-sm:w-auto in-[header]:max-sm:fixed in-[header]:max-sm:inset-x-2 in-[header]:max-sm:top-16"
     >
       <div class="mb-3 flex items-center justify-between">
         <span class="text-sm font-semibold tracking-tight">
@@ -197,7 +230,19 @@
           {@render storePills('work_mode', WORK_MODE_OPTIONS)}
         </div>
         <div class="border-t border-border pt-4">
-          <LocationPane store={must(store, 'store')} {counts} />
+          {#await import('./filters/LocationPane.svelte') then { default: LocationPane }}
+            <LocationPane store={must(store, 'store')} {counts} />
+          {:catch}
+            <p role="alert" class="text-sm text-destructive">Location filters could not load.</p>
+            <button
+              type="button"
+              class="mt-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              onclick={() => {
+                open = false;
+                trigger?.focus();
+              }}>Close</button
+            >
+          {/await}
         </div>
       {:else if variant === 'companies'}
         <div class="mb-4">

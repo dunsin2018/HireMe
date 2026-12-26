@@ -7,10 +7,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
 // Compile-time proof that QueriesRepository satisfies Repository.
@@ -243,7 +243,7 @@ func fromRow(row db.JobSubmission) Submission {
 		Remote:       row.Remote,
 		Description:  row.Description,
 		PostedAt:     pgconv.TimePtr(row.PostedAt),
-		Status:       row.Status,
+		Status:       Status(row.Status),
 		ReviewReason: row.ReviewReason,
 		ReviewedAt:   pgconv.TimePtr(row.ReviewedAt),
 		JobID:        pgconv.Int8Ptr(row.JobID),

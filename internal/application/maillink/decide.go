@@ -1,8 +1,9 @@
 package maillink
 
 import (
-	"github.com/dunsin2018/HireMe/internal/application/mailclassify"
-	"github.com/dunsin2018/HireMe/internal/application/mailmatch"
+	"github.com/strelov1/freehire/internal/application/mailclassify"
+	"github.com/strelov1/freehire/internal/application/mailmatch"
+	"github.com/strelov1/freehire/internal/application/userjob"
 )
 
 // thresholds gates the two confidence-driven decisions: auto-link vs suggestion,
@@ -17,11 +18,9 @@ type thresholds struct {
 // auto-link threshold. Only a deterministic tier qualifies: the LLM reads
 // attacker-controlled text, so its confident pick becomes a suggestion instead.
 //
-// It is ONE predicate because two callers ask the same question for different
-// reasons — the runner decides whether to spend LLM disambiguation on the email,
-// resolveLink decides what to persist. Written twice, a drift between them would
-// either pay for candidates nobody reads or auto-link an email we had just asked
-// the model to disambiguate.
+// It is one predicate because the runner (spend LLM disambiguation?) and resolveLink
+// (what to persist?) must agree, or we pay for candidates nobody reads or auto-link
+// an email we just asked the model to disambiguate.
 func (t thresholds) autoLinks(m mailmatch.Match) bool {
 	deterministic := m.Tier == mailmatch.TierThread || m.Tier == mailmatch.TierName
 	return deterministic && m.Confidence >= t.autoLink
@@ -36,7 +35,7 @@ func resolveLink(m mailmatch.Match, cls mailclassify.Classification, cfg thresho
 		return m.JobID, 0, "auto", m.Confidence
 	}
 	if cls.MatchedJobID != 0 {
-		return 0, cls.MatchedJobID, "", cls.Confidence
+		return 0, cls.MatchedJobID, "", cls.MatchConfidence
 	}
 	return 0, 0, "", 0
 }
@@ -48,9 +47,9 @@ func stageAdvance(jobID int64, currentStage string, cls mailclassify.Classificat
 	if jobID == 0 || cls.Confidence < cfg.stage {
 		return ""
 	}
-	stage, ok := mailclassify.AdvanceStage(currentStage, cls.Signal)
+	stage, ok := mailclassify.AdvanceStage(userjob.Stage(currentStage), cls.Signal)
 	if !ok {
 		return ""
 	}
-	return stage
+	return string(stage)
 }

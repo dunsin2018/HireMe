@@ -5,9 +5,9 @@
   // Unlike the two blocks above it in this pane, this does NOT write into the shared document —
   // it is not a presentation choice that autosave carries along. Consent is its own decision with
   // its own endpoint, so the switch writes immediately and reports its own failure.
-  import { api } from '$lib/api';
-  import type { CvTracerLink } from '$lib/cv';
-  import { SettingRow } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import type { CvTracerLink } from '#lib/cv.js';
+  import { SettingRow } from '#lib/ui/index.js';
 
   let { cvId, enabled = $bindable() }: { cvId: string; enabled: boolean } = $props();
 
@@ -63,7 +63,7 @@
 <div class="space-y-3">
   <SettingRow
     label="Track link opens"
-    hint="Rewrites this CV's links through hireme so you can see if they were opened."
+    hint="Rewrites this CV's links through HireMeToday so you can see if they were opened."
   >
     {#snippet control()}
       <input
@@ -113,8 +113,8 @@
            follow links automatically with ordinary browser identities, so an open is evidence the
            link was fetched — not proof a person read the CV. -->
       <p class="text-xs text-muted-foreground">
-        An open means the link was fetched. Company mail scanners do this automatically, so this is
-        a hint, not proof someone read your CV.
+        An open means the link was fetched. Company mail scanners do this automatically, so this is a hint, not proof
+        someone read your CV.
       </p>
     {:else}
       <p class="text-xs text-muted-foreground">No opens recorded yet.</p>

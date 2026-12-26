@@ -1,6 +1,6 @@
 package main
 
-import "github.com/dunsin2018/HireMe/internal/ingest/atsboard"
+import "github.com/strelov1/freehire/internal/ingest/atsboard"
 
 // seedItem is one candidate board entry, in the shape cmd/harvest-boards's own seed loader
 // (cmd/harvest-boards/seed.go) already accepts.

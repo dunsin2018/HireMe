@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/externalid"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/externalid"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // habrCareer resolves Habr Career vacancies. Channels link them through the u.habr.com

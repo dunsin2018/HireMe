@@ -10,7 +10,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,11 +17,12 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/enrich"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/enrich"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestModeratorJobsEndToEnd(t *testing.T) {
@@ -57,8 +57,7 @@ func TestModeratorJobsEndToEnd(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
 	requireMod := auth.RequireRole(queries, "moderator")
-	app.Post("/api/v1/jobs", keyAuth, requireMod, h.CreateJob)
-	app.Patch("/api/v1/jobs/:slug", keyAuth, requireMod, h.UpdateJob)
+	mountJobsContract(app, h, middleware{key: keyAuth, moderator: requireMod})
 
 	req := func(method, path, cookie string, body string) *http.Request {
 		var r *http.Request

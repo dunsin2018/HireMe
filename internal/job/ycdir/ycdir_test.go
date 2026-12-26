@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/normalize"
 )
 
 func TestMapFullEntry(t *testing.T) {

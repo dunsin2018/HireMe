@@ -1,10 +1,10 @@
 package resumeextract
 
 import (
-	"encoding/json"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The model is asked for structured {"year":N,"month":N} dates, but it frequently emits
@@ -75,4 +75,14 @@ func experienceEnd(s Structured) *perioddate.PeriodDate {
 		return nil
 	}
 	return s.Experience[0].End
+}
+
+func TestUnmarshal_NumericTotalYearsTruncates(t *testing.T) {
+	var s Structured
+	if err := json.Unmarshal([]byte(`{"total_years":5.9}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.TotalYears != 5 {
+		t.Fatalf("years = %d, want 5", s.TotalYears)
+	}
 }

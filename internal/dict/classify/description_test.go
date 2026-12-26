@@ -30,6 +30,22 @@ func TestSeniorityFromDescription(t *testing.T) {
 		{"senior management", "You will collaborate with senior management.", ""},
 		{"lead the team", "You will lead the team of five engineers.", ""},
 		{"junior colleagues", "Mentor junior colleagues across the org.", ""},
+		// A junior grade the role MENTORS is the people around it, not the role. The first
+		// is verbatim from a prod "Backend Software Engineer 3" posting that served as junior.
+		{"mentor for junior-level", "<li>Serves as a guide and mentor for junior-level software " +
+			"development engineers.</li>", ""},
+		{"coaching entry-level", "You will be coaching entry-level analysts on our methods.", ""},
+		{"supervise interns", "Supervise the internship program and its cohort.", ""},
+		{"mentoring in an earlier sentence", "Mentoring is part of our culture. This is an " +
+			"entry-level position.", "junior"},
+		{"mentoring in an earlier list item", "<li>Mentor peers</li><li>Entry-level position</li>", "junior"},
+		{"mentoring on an earlier plain-text line", "- Mentor peers\n- Entry-level position", "junior"},
+		{"mentorship is a benefit, not a role", "We offer mentorship in this entry-level position.", "junior"},
+		{"entity semicolon is not a clause break", "Mentor&nbsp;junior-level engineers.", ""},
+		{"past-tense mentoring", "You have mentored junior-level engineers.", ""},
+		{"entity-separated mentor beyond the window", "Mentor&nbsp;staff&nbsp;while&nbsp;you&nbsp;" +
+			"grow&nbsp;in&nbsp;this&nbsp;entry-level position", "junior"},
+		{"inline tag inside the governed phrase", "Mentor <strong>junior-level</strong> engineers.", ""},
 		{"our staff", "We care deeply about our staff and culture.", ""},
 		{"principal component analysis", "Experience with principal component analysis.", ""},
 		{"report to head of", "You will report to the Head of Product.", ""},
@@ -63,11 +79,11 @@ func TestNonTechFromDescription(t *testing.T) {
 		{"seo specialist", "We need an SEO specialist to grow organic traffic.", "marketing"},
 		{"customer support", "We are hiring a customer support representative.", "support"},
 		{"customer success", "This customer success manager owns renewals.", "support"},
-		{"help desk", "We are hiring a help desk technician.", "support"},
-		{"office manager", "We are hiring an office manager for our Berlin HQ.", "management"},
-		{"operations manager", "This is an operations manager position.", "management"},
-		{"general manager", "Seeking a general manager for the new market.", "management"},
-		{"hr manager", "Hiring an HR manager to build the people team.", "management"},
+		{"office manager", "We are hiring an office manager for our Berlin HQ.", "operations"},
+		{"operations manager", "This is an operations manager position.", "operations"},
+		{"hr manager", "Hiring an HR manager to build the people team.", "hr"},
+		// No function is named, and there is no management category to fall back to.
+		{"general manager", "Seeking a general manager for the new market.", ""},
 
 		// Trap negatives — incidental prose that must NOT set a category.
 		{"sales team incidental", "Collaborate with our sales team on integrations.", ""},
@@ -82,6 +98,8 @@ func TestNonTechFromDescription(t *testing.T) {
 		{"product manager excluded", "Join us as a product manager.", ""},
 		{"project manager excluded", "Seeking a project manager for the platform.", ""},
 		{"data engineering manager excluded", "We are hiring a data engineering manager.", ""},
+		// The help desk is it_support, a technical category this detector never emits.
+		{"help desk excluded", "We are hiring a help desk technician.", ""},
 
 		// Topic mentions (a skill/outcome/tool, not a role) must NOT set a category —
 		// they appear in the prose of unrelated roles.

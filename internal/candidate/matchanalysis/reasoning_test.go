@@ -3,7 +3,7 @@ package matchanalysis
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // Stage 1 is the one that times out in production, and it is the one stage not asking for a

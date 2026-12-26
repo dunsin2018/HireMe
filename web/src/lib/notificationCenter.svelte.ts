@@ -11,9 +11,9 @@
 // SSR-safe and auth-agnostic (see UserResource): the load is a browser-only no-op
 // and leaves empty/zero state for signed-out users.
 
-import { api } from '$lib/api';
-import { UserResource } from '$lib/userResource.svelte';
-import type { NotificationItem } from '$lib/types';
+import { api } from '#lib/api.js';
+import { UserResource } from '#lib/userResource.svelte.js';
+import type { NotificationItem } from '#lib/types.js';
 
 const PAGE_LIMIT = 20;
 
@@ -52,10 +52,8 @@ class NotificationCenter extends UserResource<Page> {
   /** Re-fetch the first page and unread count. Unlike ensureLoaded() (load-once),
    *  this always hits the network — called on the bell opening and after
    *  mark-all-read, so the badge and list reflect what the server has right now. */
-  async refresh(): Promise<void> {
-    const page = await this.load();
-    this.apply(page);
-    this.markLoaded();
+  override async refresh(): Promise<void> {
+    await this.reload();
   }
 
   /** Mark one notification read: always calls the server (idempotent — safe even

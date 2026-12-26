@@ -18,8 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func newStore(t *testing.T, cfg Config, now time.Time) (*Store, *pgxpool.Pool) {
@@ -420,10 +420,13 @@ func TestUsageReportsTheWholePlan(t *testing.T) {
 			if u.Used != 1 || u.Limit != proCeiling(s, FeatureFit) {
 				t.Errorf("fit usage = %+v", u)
 			}
-		default:
+		case FeatureTailor, FeatureAssistant, FeatureDictation, FeatureCoverLetter, FeatureAutoApply,
+			FeatureMailReply, FeatureRecruiterContact, FeatureSupport:
 			if u.Used != 0 {
 				t.Errorf("%q reports %d used without ever being touched", u.Feature, u.Used)
 			}
+		default:
+			t.Errorf("Usage reported unknown feature %q", u.Feature)
 		}
 	}
 	if !resets.Equal(time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)) {
@@ -443,14 +446,14 @@ func TestUsageOnProReportsUnlimited(t *testing.T) {
 		t.Fatalf("Usage: %v", err)
 	}
 	for _, u := range usage {
-		// auto-apply is the deliberate exception to "pro is the same product without the
-		// ceilings": pro carries a real daily count there, and it is what the tier above is
-		// sold on. Asserted as a countable limit rather than skipped, so the day somebody
-		// makes it unlimited this test says so.
-		if u.Feature == FeatureAutoApply {
+		// auto-apply and recruiter contacts are the deliberate exceptions to "pro is the same
+		// product without the ceilings": pro carries a real daily count there, and it is what
+		// the tier above is sold on. Asserted as a countable limit rather than skipped, so the
+		// day somebody makes one unlimited this test says so.
+		if u.Feature == FeatureAutoApply || u.Feature == FeatureRecruiterContact {
 			if u.Unlimited {
-				t.Error("auto-apply reports unlimited to a pro caller; its ceiling is what " +
-					"the tier above is sold on")
+				t.Errorf("%q reports unlimited to a pro caller; its ceiling is what "+
+					"the tier above is sold on", u.Feature)
 			}
 			continue
 		}
@@ -546,3 +549,24 @@ func TestRequirePaid(t *testing.T) {
 
 // jobRef makes a distinct reference per attempt, standing in for a job id.
 func jobRef(i int) string { return "job-" + strconv.Itoa(i) }
+
+// A support refusal is the same daily limit for every tier, so it must not feed the
+// "Pro removes this limit" mail: Pro removes nothing here.
+func TestASupportRefusalIsNotAPlanLimitHit(t *testing.T) {
+	now := time.Date(2026, 9, 15, 10, 0, 0, 0, time.UTC)
+	cfg := enforcing()
+	cfg.SupportMessagesPerDay = 1
+	s, pool := newStore(t, cfg, now)
+	ctx := context.Background()
+	user := insertUser(t, pool, "support-refusal@example.test")
+
+	if _, err := s.ConsumeSupport(ctx, user, "turn-1"); err != nil {
+		t.Fatalf("the first support message was refused: %v", err)
+	}
+	if _, err := s.ConsumeSupport(ctx, user, "turn-2"); !errors.Is(err, ErrRefused) {
+		t.Fatalf("the message past the limit returned %v, want ErrRefused", err)
+	}
+	if got := countLimitHits(t, pool, user, FeatureSupport); got != 0 {
+		t.Fatalf("%d plan_limit_hits rows for a support refusal, want 0", got)
+	}
+}

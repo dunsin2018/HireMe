@@ -7,25 +7,28 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"gopkg.in/yaml.v3"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
-	// defaultJobAge bounds a query to recently-posted jobs. The point of searching at all is to
-	// find employers hiring NOW, and a wider window mostly re-surfaces companies an earlier run
-	// already proposed.
+	// defaultJobAge bounds a query to recently-posted jobs: the aim is employers hiring NOW, and a wider
+	// window mostly re-surfaces companies already proposed.
 	defaultJobAge = 7
-	// defaultPages is deliberately one. Pages are the multiplier on a run's request count, so
-	// widening coverage is an explicit per-query decision rather than a default.
+	// defaultPages is deliberately one: pages multiply the request count, so wider coverage is a
+	// per-query decision.
 	defaultPages = 1
+	maxPages     = 100
+	maxJobAge    = 30
+	maxJobHours  = 720
 	// pageSize is the listing's fixed page size, which drives the `start` offset.
 	pageSize = 10
 )
 
-// searchBase is the public, unauthenticated job-search listing. It needs no credentials and
-// serves this project's own User-Agent.
+// searchBase is the public, unauthenticated job-search listing.
 const searchBase = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 
 // query is one entry of the worklist: what to search for, and where.
@@ -34,53 +37,182 @@ type query struct {
 	Location string `yaml:"location"`
 	JobAge   int    `yaml:"jobage"`
 	Pages    int    `yaml:"pages"`
+	// JobAgeHours narrows the window to hours and overrides JobAge on the adapter side; 0 omits it.
+	JobAgeHours int `yaml:"jobage_hours"`
+	// EasyApplyPages is set by --easyapply-pages only, never by the worklist: 0 omits the option.
+	EasyApplyPages int `yaml:"-"`
 }
 
-// loadQueries reads the worklist, applying the bounded defaults. A query naming no market is a
-// usage error: an unbounded market is what turns a bounded harvest into an unbounded crawl.
+// UnmarshalYAML checks scalar types before decoding: yaml.v3 otherwise truncates
+// floats into integers, turning a fractional age into the wider default window.
+func (q *query) UnmarshalYAML(node *yaml.Node) error {
+	var raw struct {
+		Keywords string    `yaml:"keywords"`
+		Location string    `yaml:"location"`
+		JobAge   yaml.Node `yaml:"jobage"`
+		Pages    yaml.Node `yaml:"pages"`
+		Hours    yaml.Node `yaml:"jobage_hours"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	pages, err := queryLimit(&raw.Pages, "pages")
+	if err != nil {
+		return err
+	}
+	jobAge, err := queryLimit(&raw.JobAge, "jobage")
+	if err != nil {
+		return err
+	}
+	hours, err := queryLimit(&raw.Hours, "jobage_hours")
+	if err != nil {
+		return err
+	}
+	*q = query{Keywords: raw.Keywords, Location: raw.Location, Pages: pages, JobAge: jobAge, JobAgeHours: hours}
+	return nil
+}
+
+func queryLimit(node *yaml.Node, field string) (int, error) {
+	if node.Kind == 0 {
+		return 0, nil // Omitted limits keep the legacy defaults.
+	}
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
+		return 0, fmt.Errorf("query %s must be an integer scalar", field)
+	}
+	var value int
+	if err := node.Decode(&value); err != nil {
+		return 0, fmt.Errorf("query %s: %w", field, err)
+	}
+	return value, nil
+}
+
+// matrixEntry is a compact block of the worklist: every keyword searched in every location, with one
+// shared budget. Explicit queries come first, so an explicit entry keeps its own budget when a
+// matrix repeats its keyword and market.
+type matrixEntry struct {
+	Keywords    []string
+	Locations   []string
+	Pages       int
+	JobAge      int
+	JobAgeHours int
+}
+
+func (m *matrixEntry) UnmarshalYAML(node *yaml.Node) error {
+	var raw struct {
+		Keywords  []string  `yaml:"keywords"`
+		Locations []string  `yaml:"locations"`
+		JobAge    yaml.Node `yaml:"jobage"`
+		Pages     yaml.Node `yaml:"pages"`
+		Hours     yaml.Node `yaml:"jobage_hours"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	if len(raw.Keywords) == 0 || len(raw.Locations) == 0 {
+		return fmt.Errorf("matrix entry requires keywords and locations")
+	}
+	pages, err := queryLimit(&raw.Pages, "pages")
+	if err != nil {
+		return err
+	}
+	jobAge, err := queryLimit(&raw.JobAge, "jobage")
+	if err != nil {
+		return err
+	}
+	hours, err := queryLimit(&raw.Hours, "jobage_hours")
+	if err != nil {
+		return err
+	}
+	*m = matrixEntry{Keywords: raw.Keywords, Locations: raw.Locations, Pages: pages, JobAge: jobAge, JobAgeHours: hours}
+	return nil
+}
+
+// queries expands the block keyword-major, the order the worklist's explicit sections use.
+func (m matrixEntry) queries() []query {
+	out := make([]query, 0, len(m.Keywords)*len(m.Locations))
+	for _, k := range m.Keywords {
+		for _, l := range m.Locations {
+			out = append(out, query{Keywords: k, Location: l, Pages: m.Pages, JobAge: m.JobAge, JobAgeHours: m.JobAgeHours})
+		}
+	}
+	return out
+}
+
+// loadQueries reads the worklist, applying the bounded defaults. A query naming no market is a usage
+// error: an unbounded market turns a bounded harvest into an unbounded crawl.
 func loadQueries(path string) ([]query, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read worklist %s: %w", path, err)
 	}
 	var doc struct {
-		Queries []query `yaml:"queries"`
+		Queries []query       `yaml:"queries"`
+		Matrix  []matrixEntry `yaml:"matrix"`
 	}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse worklist %s: %w", path, err)
 	}
-	if len(doc.Queries) == 0 {
-		return nil, fmt.Errorf("worklist %s names no queries", path)
+	for _, m := range doc.Matrix {
+		doc.Queries = append(doc.Queries, m.queries()...)
 	}
-	for i := range doc.Queries {
-		q := &doc.Queries[i]
-		if q.Location == "" {
-			return nil, fmt.Errorf("worklist %s: query %q names no location", path, q.Keywords)
+	queries, err := normalizeQueries(doc.Queries)
+	if err != nil {
+		return nil, fmt.Errorf("worklist %s: %w", path, err)
+	}
+	return queries, nil
+}
+
+// normalizeQueries keeps the first spelling and budget of each keyword/market
+// slice. Explicit bad limits fail the whole plan before any search is registered.
+func normalizeQueries(queries []query) ([]query, error) {
+	if len(queries) == 0 {
+		return nil, fmt.Errorf("worklist names no queries")
+	}
+	unique := make([]query, 0, len(queries))
+	seen := make(map[string]bool)
+	for _, q := range queries {
+		q.Keywords = strings.Join(strings.Fields(q.Keywords), " ")
+		q.Location = strings.Join(strings.Fields(q.Location), " ")
+		if q.Keywords == "" || q.Location == "" {
+			return nil, fmt.Errorf("query requires keywords and location")
 		}
-		if q.JobAge <= 0 {
-			q.JobAge = defaultJobAge
+		if q.Pages < 0 || q.Pages > maxPages || q.JobAge < 0 || q.JobAge > maxJobAge || q.JobAgeHours < 0 || q.JobAgeHours > maxJobHours {
+			return nil, fmt.Errorf("query %q/%q requires pages=1..%d, jobage=1..%d and jobage_hours=1..%d", q.Keywords, q.Location, maxPages, maxJobAge, maxJobHours)
 		}
-		if q.Pages <= 0 {
+		if q.Pages == 0 {
 			q.Pages = defaultPages
 		}
+		if q.JobAge == 0 {
+			q.JobAge = defaultJobAge
+		}
+		key := strings.ToLower(q.Keywords) + "\x00" + strings.ToLower(q.Location)
+		if !seen[key] {
+			seen[key] = true
+			unique = append(unique, q)
+		}
 	}
-	return doc.Queries, nil
+	return unique, nil
 }
 
 // searchURL builds the listing URL for one page (1-indexed) of a query.
 func searchURL(q query, page int) string {
 	params := url.Values{}
-	params.Set("keywords", q.Keywords)
+	if q.Keywords != sources.LinkedInAnyKeyword {
+		params.Set("keywords", q.Keywords)
+	}
 	params.Set("location", q.Location)
-	if q.JobAge > 0 {
+	switch {
+	case q.JobAgeHours > 0:
+		params.Set("f_TPR", "r"+strconv.Itoa(q.JobAgeHours*3600))
+	case q.JobAge > 0:
 		params.Set("f_TPR", "r"+strconv.Itoa(q.JobAge*86400))
 	}
 	params.Set("start", strconv.Itoa((page-1)*pageSize))
 	return searchBase + "?" + params.Encode()
 }
 
-// candidate is one hiring company, in the shape `harvest-ats resolve` consumes. The json tags
-// match its companySite, so the output of this command is that command's input verbatim.
+// candidate is one hiring company, in the shape `harvest-ats resolve` consumes; the json tags match
+// its companySite.
 type candidate struct {
 	Name       string `json:"name"`
 	Website    string `json:"website"`
@@ -88,9 +220,8 @@ type candidate struct {
 	ExternalID string `json:"external_id,omitempty"`
 }
 
-// stats is what a run needs to judge itself: how many queries ran and how many came back with
-// nothing. A query that succeeds but yields no postings is indistinguishable from a blocked or
-// re-templated one, so the counts — not the candidate list — decide whether the run failed.
+// stats is what a run needs to judge itself. A query that succeeds with no postings looks like a
+// blocked or re-templated one, so these counts, not the candidate list, decide whether the run failed.
 type stats struct {
 	totalQueries int
 	emptyQueries int
@@ -100,17 +231,16 @@ type stats struct {
 // none of them with a posting.
 func (s stats) everyQueryEmpty() bool { return s.totalQueries > 0 && s.emptyQueries == s.totalQueries }
 
-// fetcher retrieves a URL's body. Injected so a run can be exercised without network.
+// fetcher retrieves a URL's body; injected so tests need no network.
 type fetcher func(ctx context.Context, url string) (string, error)
 
 // discover turns the query worklist into the candidate companies behind its postings.
 //
-// The listing already names the employer and links its profile, so both the collapse of many
-// postings to one employer and the catalogue filter happen on the listing alone — a company we
-// already have, or have already seen this run, costs no further request. Each surviving
-// employer then costs two: its posting (for the ATS-native id) and its profile (for the
-// website). A candidate with no website is dropped, since the resolve step has nothing to
-// follow; a candidate whose posting fetch fails keeps its place without an id.
+// The listing names the employer and links its profile, so collapsing postings to one employer and
+// the catalogue filter happen on the listing alone: a known or already-seen company costs no further
+// request. Each survivor costs two: its posting (ATS-native id) and its profile (website). A candidate
+// with no website is dropped, since resolve has nothing to follow; one whose posting fetch fails keeps
+// its place without an id.
 func discover(ctx context.Context, fetch fetcher, queries []query, existing map[string]bool) ([]candidate, stats, error) {
 	var (
 		out  []candidate
@@ -131,7 +261,7 @@ func discover(ctx context.Context, fetch fetcher, queries []query, existing map[
 				continue
 			}
 			seen[c.profileURL] = true
-			if existing[normalize.Slug(c.company)] {
+			if existing[normalize.CompanySlug(c.company)] {
 				continue
 			}
 			if cand, ok := hydrate(ctx, fetch, c); ok {
@@ -142,8 +272,8 @@ func discover(ctx context.Context, fetch fetcher, queries []query, existing map[
 	return out, st, nil
 }
 
-// searchCards pages one query, stopping early at the first page that yields nothing (the
-// listing has run out). A page that fails to fetch is logged and skipped.
+// searchCards pages one query, stopping at the first empty page. A page that fails to fetch is
+// logged and skipped.
 func searchCards(ctx context.Context, fetch fetcher, q query) []card {
 	var all []card
 	for page := 1; page <= q.Pages; page++ {

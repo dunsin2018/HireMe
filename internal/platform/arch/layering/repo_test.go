@@ -9,10 +9,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/arch/layering"
+	"github.com/strelov1/freehire/internal/platform/arch/layering"
 )
 
-const modulePath = "github.com/dunsin2018/HireMe"
+const modulePath = "github.com/strelov1/freehire"
 
 // buildTags must name every constraint the repo uses. `go list` without them reports the
 // untagged graph, and 222 files sit behind //go:build integration — many of them

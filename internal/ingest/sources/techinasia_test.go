@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The search page and app bundle excerpts are real (2026-10-15), cut down to the script tag and
@@ -200,21 +201,5 @@ func TestTechInAsiaFailsAnIncompleteRead(t *testing.T) {
 				t.Fatalf("got %d jobs and no error", len(jobs))
 			}
 		})
-	}
-}
-
-func TestTechInAsiaIsAFullCatalogAggregator(t *testing.T) {
-	src := NewTechInAsia(nil)
-	if _, ok := src.(boardless); !ok {
-		t.Error("techinasia is not boardless")
-	}
-	if _, ok := src.(aggregator); !ok {
-		t.Error("techinasia is not an aggregator")
-	}
-	if _, ok := src.(fullCatalog); !ok {
-		t.Error("techinasia does not claim fullCatalog")
-	}
-	if _, ok := Taxonomy()["techinasia"]; !ok {
-		t.Error("techinasia is not registered")
 	}
 }

@@ -2,14 +2,13 @@ package reminder
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/dunsin2018/HireMe/internal/engage/notify"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // fakeStore is a DB-free reminder.Store. It serves canned delivery rows keyed by
@@ -90,7 +89,7 @@ func (n *fakeNotifier) Send(_ context.Context, channel, dest string, ms []Remind
 func actionableRow(id int64, channels []string, chatID *int64, email string) db.GetReminderForDeliveryRow {
 	row := db.GetReminderForDeliveryRow{
 		ID: id, UserID: 42, JobID: id, Channels: channels,
-		Title: "Go Dev", Company: "Acme", PublicSlug: "go-dev-acme", URL: "https://ats/x",
+		Title: "Go Dev", Company: "Acme", PublicSlug: "go-dev-acme",
 		JobOpen: true, StillActionable: true, NotificationsEnabled: true, AccountEmail: email,
 	}
 	if chatID != nil {
@@ -504,7 +503,7 @@ func TestRecipient_Push(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			info := db.GetReminderForDeliveryRow{UserID: 42, HasPushDevice: tt.hasPushDevice}
-			dest, ok := recipient("push", info)
+			dest, ok := notify.Recipient(notify.ChannelPush, recipientInfo(info))
 			if dest != tt.wantDest || ok != tt.wantOK {
 				t.Errorf("recipient(push, HasPushDevice=%v) = (%q, %v), want (%q, %v)",
 					tt.hasPushDevice, dest, ok, tt.wantDest, tt.wantOK)
@@ -550,7 +549,7 @@ func TestRun_RecordsNotificationOnDelivery(t *testing.T) {
 	if !rec.PublicSlug.Valid || rec.PublicSlug.String != row.PublicSlug {
 		t.Errorf("PublicSlug = %+v, want a valid slug %q", rec.PublicSlug, row.PublicSlug)
 	}
-	wantTitle, wantBody := renderReminder(ReminderMessage{JobTitle: row.Title, Company: row.Company, Slug: row.PublicSlug, URL: row.URL})
+	wantTitle, wantBody := renderReminder(ReminderMessage{JobTitle: row.Title, Company: row.Company, Slug: row.PublicSlug})
 	if rec.Title != wantTitle {
 		t.Errorf("Title = %q, want %q", rec.Title, wantTitle)
 	}
@@ -577,111 +576,50 @@ func TestRun_RecordNotificationFailureDoesNotBlockDelivery(t *testing.T) {
 	}
 }
 
-func TestRun_DeferredDuringQuietHours(t *testing.T) {
+type ctxCheckingStore struct {
+	*fakeStore
+	liveWithDeadline bool
+}
+
+func (s *ctxCheckingStore) ReleaseReminderClaim(ctx context.Context, id int64) error {
+	_, ok := ctx.Deadline()
+	s.liveWithDeadline = ctx.Err() == nil && ok
+	return s.fakeStore.ReleaseReminderClaim(ctx, id)
+}
+
+func TestRelease_SurvivesCancelledRunContext(t *testing.T) {
+	store := &ctxCheckingStore{fakeStore: &fakeStore{}}
+	r := NewRunner(store, &fakeNotifier{}, DefaultConfig())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r.release(ctx, 7)
+	if !store.liveWithDeadline || len(store.released) != 1 {
+		t.Fatalf("release ran on a dead or unbounded context (live+deadline=%v, released=%v)", store.liveWithDeadline, store.released)
+	}
+}
+
+// A job with no employer destination reaches the transports flagged, so they keep its HireMeToday
+// page; an ordinary job is not, so it links through the click redirect.
+func TestRun_FlagsJobsWithoutEmployerDestination(t *testing.T) {
 	chat := int64(555)
-	row := actionableRow(1, []string{"telegram"}, &chat, "a@b.c")
-	row.Timezone = pgtype.Text{String: "UTC", Valid: true}
-	row.QuietHoursStart = pgtype.Time{Microseconds: int64(22 * 3600 * 1e6), Valid: true}
-	row.QuietHoursEnd = pgtype.Time{Microseconds: int64(8 * 3600 * 1e6), Valid: true}
-	store := &fakeStore{due: []int64{1}, rows: map[int64]db.GetReminderForDeliveryRow{1: row}}
+	direct := ownedBy(1, 42, []string{"telegram"}, "a@b.c")
+	direct.TelegramChatID = pgtype.Int8{Int64: chat, Valid: true}
+	direct.Source, direct.ExternalID = "employer", "HireMe:3f2c"
+	private := ownedBy(2, 42, []string{"telegram"}, "a@b.c")
+	private.TelegramChatID, private.IsPrivate = direct.TelegramChatID, true
+	plain := ownedBy(3, 42, []string{"telegram"}, "a@b.c")
+	plain.TelegramChatID = direct.TelegramChatID
+	store := &fakeStore{due: []int64{1, 2, 3}, rows: map[int64]db.GetReminderForDeliveryRow{1: direct, 2: private, 3: plain}}
 	notifier := &fakeNotifier{}
-	r := NewRunner(store, notifier, DefaultConfig())
-	r.now = func() time.Time { return time.Date(2026, 8, 14, 23, 0, 0, 0, time.UTC) } // inside 22:00-08:00
+	run(t, store, notifier)
 
-	stats, err := r.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	want := map[string]bool{"job-1": true, "job-2": true, "job-3": false}
+	if len(notifier.groups) != 1 {
+		t.Fatalf("groups = %d, want one batch", len(notifier.groups))
 	}
-	if len(notifier.sent) != 0 {
-		t.Errorf("must not send during quiet hours, sent %v", notifier.sent)
-	}
-	if len(store.released) != 1 {
-		t.Errorf("must release the claim, released = %v", store.released)
-	}
-	if len(store.delivered) != 0 || len(store.cancelled) != 0 {
-		t.Errorf("must not deliver or cancel, delivered=%v cancelled=%v", store.delivered, store.cancelled)
-	}
-	if stats.Deferred != 1 {
-		t.Errorf("stats.Deferred = %d, want 1", stats.Deferred)
-	}
-}
-
-func TestRun_DeliversOutsideQuietHours(t *testing.T) {
-	chat := int64(555)
-	row := actionableRow(1, []string{"telegram"}, &chat, "a@b.c")
-	row.Timezone = pgtype.Text{String: "UTC", Valid: true}
-	row.QuietHoursStart = pgtype.Time{Microseconds: int64(22 * 3600 * 1e6), Valid: true}
-	row.QuietHoursEnd = pgtype.Time{Microseconds: int64(8 * 3600 * 1e6), Valid: true}
-	store := &fakeStore{due: []int64{1}, rows: map[int64]db.GetReminderForDeliveryRow{1: row}}
-	notifier := &fakeNotifier{}
-	r := NewRunner(store, notifier, DefaultConfig())
-	r.now = func() time.Time { return time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC) } // outside 22:00-08:00
-
-	stats, err := r.Run(context.Background())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(notifier.sent) != 1 {
-		t.Errorf("sent = %v, want 1 delivery outside quiet hours", notifier.sent)
-	}
-	if stats.Delivered != 1 {
-		t.Errorf("stats.Delivered = %d, want 1", stats.Delivered)
-	}
-}
-
-func TestRun_QuietHoursOffDoesNotDefer(t *testing.T) {
-	chat := int64(555)
-	row := actionableRow(1, []string{"telegram"}, &chat, "a@b.c") // no quiet hours set
-	store := &fakeStore{due: []int64{1}, rows: map[int64]db.GetReminderForDeliveryRow{1: row}}
-	stats := run(t, store, &fakeNotifier{})
-
-	if stats.Delivered != 1 || stats.Deferred != 0 {
-		t.Errorf("stats = %+v, want Delivered=1 Deferred=0 when quiet hours are unset", stats)
-	}
-}
-
-// Same failure as the digest worker's: a user who blocked the bot answered every
-// telegram send with 403, and each reminder counted that as a delivery failure to
-// retry. Retrying cannot reach a closed chat, so the link goes instead — which
-// also stops the digest and nudge workers meeting the same wall.
-func TestRun_RecipientGoneUnlinksTelegramInsteadOfFailing(t *testing.T) {
-	chat := int64(555)
-	store := &fakeStore{
-		due:  []int64{1},
-		rows: map[int64]db.GetReminderForDeliveryRow{1: actionableRow(1, []string{"telegram"}, &chat, "a@b.c")},
-	}
-	stats := run(t, store, &fakeNotifier{err: ErrRecipientGone})
-
-	if len(store.unlinkedTelegram) != 1 || store.unlinkedTelegram[0] != 42 {
-		t.Errorf("unlinkedTelegram = %v, want [42]", store.unlinkedTelegram)
-	}
-	if len(store.failed) != 0 {
-		t.Errorf("failed = %v, want none — a chat that will never accept us is not a failure to retry", store.failed)
-	}
-	if stats.Failed != 0 {
-		t.Errorf("stats.Failed = %d, want 0", stats.Failed)
-	}
-}
-
-// A reminder is delivered if ANY of its channels lands. A dead Telegram chat must
-// not cancel the email that did arrive, nor mark the reminder undelivered.
-func TestRun_RecipientGoneOnOneChannelStillDeliversTheOther(t *testing.T) {
-	chat := int64(555)
-	store := &fakeStore{
-		due:  []int64{1},
-		rows: map[int64]db.GetReminderForDeliveryRow{1: actionableRow(1, []string{"telegram", "email"}, &chat, "a@b.c")},
-	}
-	// Telegram is gone; email works.
-	notifier := &fakeNotifier{errByChannel: map[string]error{"telegram": ErrRecipientGone}}
-	stats := run(t, store, notifier)
-
-	if len(store.delivered) != 1 {
-		t.Errorf("delivered = %v, want the reminder delivered over email", store.delivered)
-	}
-	if stats.Failed != 0 {
-		t.Errorf("stats.Failed = %d, want 0", stats.Failed)
-	}
-	if len(store.unlinkedTelegram) != 1 {
-		t.Errorf("unlinkedTelegram = %v, want the dead chat forgotten anyway", store.unlinkedTelegram)
+	for _, m := range notifier.groups[0] {
+		if m.StaysOnSite != want[m.Slug] {
+			t.Errorf("%s StaysOnSite = %v, want %v", m.Slug, m.StaysOnSite, want[m.Slug])
+		}
 	}
 }

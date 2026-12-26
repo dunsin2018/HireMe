@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llmschema"
+	"github.com/strelov1/freehire/internal/platform/llmschema"
 )
 
 // schemaName labels the shape in the provider's logs.

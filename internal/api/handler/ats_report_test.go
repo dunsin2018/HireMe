@@ -2,36 +2,46 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/atscheck"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/candidate/atscheck"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // fakeATSCache is an in-memory atsReviewStore for the DB-less handler tests.
-type fakeATSCache struct{ blob map[int64][]byte }
+type fakeATSCache struct {
+	blob        map[int64][]byte
+	lastWrite   db.SetUserATSAnalysisParams
+	rejectWrite bool
+}
 
 func newFakeATSCache() *fakeATSCache { return &fakeATSCache{blob: map[int64][]byte{}} }
 
 func (f *fakeATSCache) GetUserATSAnalysis(_ context.Context, id int64) ([]byte, error) {
 	return f.blob[id], nil
 }
-func (f *fakeATSCache) SetUserATSAnalysis(_ context.Context, arg db.SetUserATSAnalysisParams) error {
+func (f *fakeATSCache) SetUserATSAnalysis(_ context.Context, arg db.SetUserATSAnalysisParams) (int64, error) {
+	f.lastWrite = arg
+	if f.rejectWrite {
+		return 0, nil
+	}
 	f.blob[arg.ID] = arg.ResumeAtsAnalysis
-	return nil
+	return 1, nil
 }
 
 // atsModel is a canned llms.Model for the LLM review path.
@@ -71,8 +81,8 @@ func atsAppWith(t *testing.T, repo *fakeProfileRepo, fc facetCounter, store *res
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	g := auth.RequireAuth(iss, testVersions)
-	app.Get("/me/profile/ats-report", g, h.GetATSReport)
-	app.Post("/me/profile/ats-report", g, markPaidAI(unmeteredAI), h.PostATSReport)
+	app.Get("/api/v1/me/profile/ats-report", g, newContract(contractHandlers{resumeHandlers: h}))
+	app.Post("/api/v1/me/profile/ats-report", g, markPaidAI(unmeteredAI), newContract(contractHandlers{resumeHandlers: h}))
 	return app, token
 }
 
@@ -123,16 +133,42 @@ func storeWithCV(t *testing.T, text string) *resume.Store {
 
 func TestGetATS_FacetsUnconfigured503(t *testing.T) {
 	app, token := atsApp(t, ownedProfile(), nil, storeWithCV(t, "x"))
-	if status, _ := getATS(t, app, "/me/profile/ats-report", token); status != fiber.StatusServiceUnavailable {
+	if status, _ := getATS(t, app, "/api/v1/me/profile/ats-report", token); status != fiber.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", status)
 	}
 }
 
-func TestGetATS_NotOwned404(t *testing.T) {
+func TestGetATS_NoProfileOrCV(t *testing.T) {
 	repo := &fakeProfileRepo{getErr: userprofile.ErrNotFound}
-	app, token := atsApp(t, repo, atsFacets(), storeWithCV(t, "x"))
-	if status, _ := getATS(t, app, "/me/profile/ats-report", token); status != fiber.StatusNotFound {
-		t.Fatalf("status = %d, want 404", status)
+	store := resume.New(newFakeResumeBlobs(), &fakeResumeRepo{})
+	app, token := atsApp(t, repo, atsFacets(), store)
+	status, body := getATS(t, app, "/api/v1/me/profile/ats-report", token)
+	if status != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if data := body["data"].(map[string]any); data["has_cv"] != false {
+		t.Errorf("has_cv = %v, want false", data["has_cv"])
+	}
+}
+
+func TestGetATS_ScoresStoredCVWithoutProfile(t *testing.T) {
+	repo := &fakeProfileRepo{getErr: userprofile.ErrNotFound}
+	facets := atsFacets()
+	app, token := atsApp(t, repo, facets, storeWithCV(t, "Senior Backend Engineer\nGolang and Kafka"))
+	status, body := getATS(t, app, "/api/v1/me/profile/ats-report?category=backend", token)
+	if status != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	data := body["data"].(map[string]any)
+	if data["has_cv"] != true {
+		t.Fatalf("has_cv = %v, want true", data["has_cv"])
+	}
+	if report := data["report"].(map[string]any); report["overall"].(float64) <= 0 {
+		t.Errorf("overall = %v, want > 0", report["overall"])
+	}
+	want := search.FilterFromValues(url.Values{"category": {"backend"}})
+	if want == nil || !reflect.DeepEqual(facets.got.Filter, want) {
+		t.Errorf("facet filter = %v, want category backend (%v)", facets.got.Filter, want)
 	}
 }
 
@@ -140,7 +176,7 @@ func TestGetATS_NoCVStored(t *testing.T) {
 	// Storage enabled but nothing stored → 200 with has_cv=false.
 	store := resume.New(newFakeResumeBlobs(), &fakeResumeRepo{})
 	app, token := atsApp(t, ownedProfile(), atsFacets(), store)
-	status, body := getATS(t, app, "/me/profile/ats-report", token)
+	status, body := getATS(t, app, "/api/v1/me/profile/ats-report", token)
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -153,8 +189,8 @@ func TestGetATS_NoCVStored(t *testing.T) {
 func TestGetATS_HappyPathScoresStoredCV(t *testing.T) {
 	// "Golang" (not bare "Go") so skilltag unambiguously extracts "go" — bare "go" is
 	// deliberately not tagged, which is the matcher's precision guard.
-	cv := `Jane Doe
-jane@example.com  +1 415 555 0134
+	cv := `Ilya Ivanov
+ilya@example.com  +1 415 555 0134
 
 Experience
 Senior Backend Engineer (2021 - 2026)
@@ -164,7 +200,7 @@ Senior Backend Engineer (2021 - 2026)
 Skills
 Golang, Kafka, Kubernetes, PostgreSQL`
 	app, token := atsApp(t, ownedProfile(), atsFacets(), storeWithCV(t, cv))
-	status, body := getATS(t, app, "/me/profile/ats-report", token)
+	status, body := getATS(t, app, "/api/v1/me/profile/ats-report", token)
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -193,7 +229,7 @@ func TestPostATS_RunsLLMReviewAndCaches(t *testing.T) {
 	}))
 	app, token := atsAppWith(t, ownedProfile(), atsFacets(), storeWithCV(t, "some cv text here"), analyzer, cache)
 
-	status, body := postATS(t, app, "/me/profile/ats-report", token)
+	status, body := postATS(t, app, "/api/v1/me/profile/ats-report", token)
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -207,6 +243,30 @@ func TestPostATS_RunsLLMReviewAndCaches(t *testing.T) {
 	}
 	if len(cache.blob[1]) == 0 {
 		t.Errorf("review was not cached for the user")
+	}
+	if stamp := cache.lastWrite.ResumeUploadedAt; !stamp.Valid || !stamp.Time.Equal(resumeUploadedAt) {
+		t.Errorf("cached review stamp = %v, want %v", stamp, resumeUploadedAt)
+	}
+}
+
+func TestPostATS_DropsReviewWhenUploadWasReplaced(t *testing.T) {
+	cache := newFakeATSCache()
+	cache.rejectWrite = true
+	analyzer := atscheck.NewAnalyzer(llm.NewWithModel(atsModel{
+		resp: `{"content_quality":80,"suggestions":["Quantify your impact."]}`,
+	}))
+	app, token := atsAppWith(t, ownedProfile(), atsFacets(), storeWithCV(t, "some cv text here"), analyzer, cache)
+
+	status, body := postATS(t, app, "/api/v1/me/profile/ats-report", token)
+	if status != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	report := dataOf(t, body)["report"].(map[string]any)
+	if report["reviewed"] == true || report["suggestions"] != nil {
+		t.Errorf("replaced upload applied the old review: reviewed=%v suggestions=%v", report["reviewed"], report["suggestions"])
+	}
+	if cache.lastWrite.ID != 1 {
+		t.Errorf("cache write attempt for user %d, want 1", cache.lastWrite.ID)
 	}
 }
 
@@ -228,7 +288,7 @@ func TestPostATS_NoLLMDegrades(t *testing.T) {
 	cache := newFakeATSCache()
 	app, token := atsAppWith(t, ownedProfile(), atsFacets(), storeWithCV(t, "some cv text here"),
 		atscheck.NewAnalyzer(nil), cache)
-	status, body := postATS(t, app, "/me/profile/ats-report", token)
+	status, body := postATS(t, app, "/api/v1/me/profile/ats-report", token)
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}

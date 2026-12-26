@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/ingestsched"
+	"github.com/strelov1/freehire/internal/ingest/ingestsched"
 )
 
 // A nil field means "leave this alone". A curator raising the shard count must not

@@ -6,7 +6,7 @@
 // through the real renderCardPng, and asserts each result is a valid PNG.
 //
 // It loads the TypeScript source through Vite's SSR loader (Vite is already a
-// devDependency) so the source stays in the project's normal extensionless / $lib
+// devDependency) so the source stays in the project's normal #lib import
 // style — no .ts-extension imports, no tsconfig changes, no new framework.
 //
 //   node scripts/og-smoke.mjs        # asserts; exits non-zero on failure
@@ -134,7 +134,7 @@ const contributorFixtures = {
   contributorIssuesOnly: contributor({ login: 'joedeveloper', mergedPullRequests: 0, openedIssues: 1 }),
   contributorFirstEver: contributor({ login: 'spoddub', mergedPullRequests: 1, openedIssues: 0 }),
   contributorMaintainer: contributor({
-    login: 'dunsin2018',
+    login: 'strelov1',
     role: 'maintainer',
     mergedPullRequests: 2236,
     openedIssues: 89,

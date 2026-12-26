@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // jcListingHTML builds the careers listing, which links each vacancy by slug. The decorative
@@ -193,12 +194,5 @@ func TestJettyCloudEmptyListingIsAnError(t *testing.T) {
 
 	if _, err := NewJettyCloud(routes).Fetch(context.Background(), CompanyEntry{Company: "JettyCloud"}); err == nil {
 		t.Fatal("Fetch succeeded on a listing carrying no vacancies, want an error")
-	}
-}
-
-// The adapter is single-company: it has no board to be keyed by.
-func TestJettyCloudIsBoardless(t *testing.T) {
-	if _, ok := NewJettyCloud(&routedHTTP{}).(boardless); !ok {
-		t.Fatal("jettycloud must be boardless — it serves one employer and its config carries no board")
 	}
 }

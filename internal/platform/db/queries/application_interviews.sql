@@ -145,7 +145,7 @@ SELECT a.id AS application_id,
            '{}'
        )::text[] AS ical_uids
   FROM applications a
-  LEFT JOIN emails em ON em.application_id = a.id AND em.user_id = a.user_id
+  LEFT JOIN emails em ON em.application_id = a.id AND em.user_id = a.user_id AND em.direction = 'incoming'
  WHERE a.user_id = sqlc.arg(user_id)
  GROUP BY a.id, a.company_slug, a.role_title
  ORDER BY a.id;
@@ -154,15 +154,29 @@ SELECT a.id AS application_id,
 -- One caller's meetings over a date range, for the tracking calendar's second layer.
 --
 -- Cancelled meetings are returned and marked rather than filtered: the view shows them
--- struck through, because a silently missing interview reads as a fault.
+-- struck through, because a silently missing interview reads as a fault. source tells a
+-- booking-link meeting, the only kind the candidate can cancel from here, apart from the
+-- rest (the others are read from a calendar and cancelled there).
 SELECT i.id, i.application_id, i.ical_uid, i.starts_at, i.ends_at, i.title, i.join_url,
-       i.status, a.company_slug, a.role_title, j.public_slug AS job_slug
+       i.status, i.source, a.company_slug, a.role_title, j.public_slug AS job_slug
   FROM application_interviews i
   JOIN applications a ON a.id = i.application_id
   LEFT JOIN jobs j    ON j.id = a.job_id
  WHERE i.user_id    = sqlc.arg(user_id)
    AND i.starts_at >= sqlc.arg(from_at)
    AND i.starts_at <= sqlc.arg(to_at)
+ ORDER BY i.starts_at, i.id;
+
+-- name: ListApplicationInterviews :many
+-- One application's meetings, oldest first: the application panel's list, where
+-- ListApplicationInterviewsInRange paints a month. Same columns so the two views agree.
+SELECT i.id, i.application_id, i.ical_uid, i.starts_at, i.ends_at, i.title, i.join_url,
+       i.status, i.source, a.company_slug, a.role_title, j.public_slug AS job_slug
+  FROM application_interviews i
+  JOIN applications a ON a.id = i.application_id
+  LEFT JOIN jobs j    ON j.id = a.job_id
+ WHERE i.user_id        = sqlc.arg(user_id)
+   AND i.application_id = sqlc.arg(application_id)
  ORDER BY i.starts_at, i.id;
 
 -- name: UpsertCalendarGrant :exec
@@ -193,17 +207,6 @@ SET refresh_token_enc = EXCLUDED.refresh_token_enc,
                             WHEN cardinality(EXCLUDED.scopes) > 0 THEN EXCLUDED.scopes
                             ELSE gmail_connections.scopes
                         END;
-
--- name: RecordGrantScopes :exec
--- Record what a grant covers, as the provider reported it. Replacing rather than unioning,
--- for the reason above: a list that only grows cannot express a scope the candidate took
--- away. An empty list means the exchange did not say, and keeps what we held.
-UPDATE gmail_connections
-SET scopes = CASE
-                 WHEN cardinality(sqlc.arg(scopes)::text[]) > 0 THEN sqlc.arg(scopes)::text[]
-                 ELSE scopes
-             END
-WHERE user_id = sqlc.arg(user_id);
 
 -- name: ListCalendarConnections :many
 -- The candidates whose grant actually covers the calendar. The scope check belongs in the

@@ -2,15 +2,10 @@ package sources
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
-
-func TestSolidesProvider(t *testing.T) {
-	if got := NewSolides(nil).Provider(); got != "solides" {
-		t.Errorf("Provider() = %q, want %q", got, "solides")
-	}
-}
 
 func TestSolidesFetchMapsFieldsAndPaginates(t *testing.T) {
 	// Page 1 declares totalPages=2, so the walk continues to page 2. The first job
@@ -69,8 +64,8 @@ func TestSolidesFetchMapsFieldsAndPaginates(t *testing.T) {
 	if be.Company != "Dynamox" {
 		t.Errorf("Company = %q, want configured company", be.Company)
 	}
-	if be.Location != "Florianópolis, SC" {
-		t.Errorf("Location = %q, want city.name + state.code joined", be.Location)
+	if be.Location != "Florianópolis, SC, Brasil" {
+		t.Errorf("Location = %q, want city.name + state.code + Brasil joined", be.Location)
 	}
 	if be.WorkMode != "hybrid" {
 		t.Errorf("WorkMode = %q, want hybrid from jobType hibrido", be.WorkMode)
@@ -104,6 +99,10 @@ func TestSolidesFetchMapsFieldsAndPaginates(t *testing.T) {
 	}
 	if sre.Location != "" {
 		t.Errorf("Location = %q, want empty when city/state are blank", sre.Location)
+	}
+	// Sólides is a Brazilian platform: a posting that names no place is in Brazil.
+	if !slices.Equal(sre.FallbackCountries, []string{"br"}) {
+		t.Errorf("FallbackCountries = %v, want [br]", sre.FallbackCountries)
 	}
 }
 

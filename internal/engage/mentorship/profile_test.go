@@ -9,7 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/engage/slots"
 )
 
 // validInput is a profile submission that should always be accepted, so each test can
@@ -25,7 +26,7 @@ func validInput() ProfileInput {
 		Topics:      []string{"career", "system-design"},
 		Languages:   []string{"en", "de"},
 		Timezone:    "Europe/Berlin",
-		Session: SessionParams{
+		Session: slots.SessionParams{
 			Duration:      time.Hour,
 			MinimumNotice: 2 * time.Hour,
 			Horizon:       30 * 24 * time.Hour,
@@ -123,7 +124,7 @@ func TestSubmitProfileRefusesWhatCannotYieldASchedule(t *testing.T) {
 		// "Local" resolves in Go and means the SERVER's clock. A mentor whose hours are
 		// interpreted in the server's zone is a mentor whose hours are wrong.
 		{"a timezone of Local", func(in *ProfileInput) { in.Timezone = "Local" }, ErrInvalidProfile},
-		{"a session that yields nothing", func(in *ProfileInput) { in.Session.Duration = 0 }, ErrInvalidSessionParams},
+		{"a session that yields nothing", func(in *ProfileInput) { in.Session.Duration = 0 }, slots.ErrInvalidSessionParams},
 		{"no meeting link", func(in *ProfileInput) { in.MeetingURL = "" }, ErrInvalidProfile},
 		{"a meeting link that is not a URL", func(in *ProfileInput) { in.MeetingURL = "not a url" }, ErrInvalidProfile},
 		{"a meeting link that is not http", func(in *ProfileInput) { in.MeetingURL = "javascript:alert(1)" }, ErrInvalidProfile},
@@ -331,7 +332,7 @@ func TestModerationRecordsWhoDecidedAndWhen(t *testing.T) {
 	})
 
 	t.Run("only approved and rejected are decisions", func(t *testing.T) {
-		for _, status := range []string{StatusPending, "paused", "", "APPROVED"} {
+		for _, status := range []Status{StatusPending, "paused", "", "APPROVED"} {
 			if _, err := svc.Decide(context.Background(), submitted.ID, 99, status); !errors.Is(err, ErrInvalidProfile) {
 				t.Errorf("status %q: error = %v, want ErrInvalidProfile", status, err)
 			}
@@ -441,208 +442,9 @@ func TestEditingCannotChangeTheSlugOrTheCompany(t *testing.T) {
 	}
 }
 
-func TestWithdrawalCancelsFutureBookingsAndNotifiesEachSeeker(t *testing.T) {
-	repo := newFakeRepo()
-	notifier := &fakeNotifier{}
-	svc := New(repo, Config{
-		Notifier: notifier,
-		Now:      func() time.Time { return time.Date(2026, time.September, 7, 9, 0, 0, 0, time.UTC) },
-	})
-	submitted, err := svc.SubmitProfile(context.Background(), validInput())
-	if err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-	repo.futureBookings[submitted.ID] = []Booking{
-		{ID: uuid.New(), SeekerUserID: 11},
-		{ID: uuid.New(), SeekerUserID: 12},
-	}
-
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("Withdraw: %v", err)
-	}
-
-	if len(notifier.cancelled) != 2 {
-		t.Errorf("notified %d seekers, want 2 — a session cancelled without telling anybody "+
-			"is worse than one not cancelled", len(notifier.cancelled))
-	}
-	if !repo.withdrawn {
-		t.Error("the profile was not withdrawn")
-	}
-	if repo.cancelledBeforeDelete != 2 {
-		t.Errorf("%d bookings were cancelled before the delete, want 2 — the ON DELETE "+
-			"CASCADE would otherwise take them and nobody would ever be told",
-			repo.cancelledBeforeDelete)
-	}
-}
-
-// A withdrawing mentor's cancelled bookings must not leave stray Meet events live on
-// their own calendar — the same cleanup a single Cancel() already does, extended to the
-// bulk path Withdraw uses.
-func TestWithdrawalDeletesCalendarEventsOfCancelledBookings(t *testing.T) {
-	repo := newFakeRepo()
-	linker := &fakeCalendarLinker{}
-	svc := New(repo, Config{
-		Notifier:       &fakeNotifier{},
-		CalendarLinker: linker,
-		Now:            func() time.Time { return time.Date(2026, time.September, 7, 9, 0, 0, 0, time.UTC) },
-	})
-	submitted, err := svc.SubmitProfile(context.Background(), validInput())
-	if err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-	repo.futureBookings[submitted.ID] = []Booking{
-		{ID: uuid.New(), SeekerUserID: 11, MentorUserID: submitted.UserID, GoogleEventID: "evt-1"},
-		// No calendar event to clean up — the ordinary static-link case.
-		{ID: uuid.New(), SeekerUserID: 12, MentorUserID: submitted.UserID},
-	}
-
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("Withdraw: %v", err)
-	}
-	if linker.deletedEventID != "evt-1" {
-		t.Errorf("DeleteMeetEvent called with %q, want evt-1", linker.deletedEventID)
-	}
-}
-
-// A delivery failure must not leave a mentor unable to withdraw. The cancellations have
-// already committed; refusing here would strand them.
-func TestWithdrawalSurvivesAFailedNotification(t *testing.T) {
-	repo := newFakeRepo()
-	notifier := &fakeNotifier{err: errors.New("smtp is down")}
-	svc := New(repo, Config{Notifier: notifier, Now: time.Now})
-	submitted, err := svc.SubmitProfile(context.Background(), validInput())
-	if err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-	repo.futureBookings[submitted.ID] = []Booking{{ID: uuid.New(), SeekerUserID: 11}}
-
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Errorf("Withdraw: %v — a delivery failure must not block a withdrawal", err)
-	}
-	if !repo.withdrawn {
-		t.Error("the profile was not withdrawn after a failed notification")
-	}
-}
-
-func TestWithdrawalByAStrangerRemovesNothing(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	if _, err := svc.SubmitProfile(context.Background(), validInput()); err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-
-	if err := svc.Withdraw(context.Background(), 4242); !errors.Is(err, ErrProfileNotFound) {
-		t.Errorf("error = %v, want ErrProfileNotFound", err)
-	}
-	if repo.withdrawn {
-		t.Error("a stranger withdrew somebody else's profile")
-	}
-}
-
-// Withdrawal must not touch the mentor's own pause switch — status and pause are
-// independent decisions, and folding them together is what made a withdrawn profile
-// show up in the UI labelled "paused".
-func TestWithdrawalDoesNotPauseTheProfile(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	if _, err := svc.SubmitProfile(context.Background(), validInput()); err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("Withdraw: %v", err)
-	}
-
-	profile, _, err := svc.MyProfile(context.Background(), validInput().UserID)
-	if err != nil {
-		t.Fatalf("MyProfile: %v", err)
-	}
-	if profile.Status != StatusWithdrawn {
-		t.Errorf("status = %q, want %q", profile.Status, StatusWithdrawn)
-	}
-	if profile.Paused {
-		t.Error("withdrawing paused the profile — status and pause must stay independent")
-	}
-}
-
-// A second withdrawal changes nothing, per the spec — it must succeed, not 404 as
-// though the profile had vanished.
-func TestASecondWithdrawalSucceeds(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	if _, err := svc.SubmitProfile(context.Background(), validInput()); err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("first Withdraw: %v", err)
-	}
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Errorf("second Withdraw: %v, want success — a repeat withdrawal is a no-op, not a failure", err)
-	}
-}
-
-// Reactivating a withdrawn profile sends it back into the ordinary moderation queue —
-// exactly the pending state a first submission starts in, with no special treatment for
-// having been a mentor before.
-func TestReactivateReturnsAWithdrawnProfileToPending(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	submitted, err := svc.SubmitProfile(context.Background(), validInput())
-	if err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-	if _, err := svc.Decide(context.Background(), submitted.ID, 99, StatusApproved); err != nil {
-		t.Fatalf("Decide: %v", err)
-	}
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("Withdraw: %v", err)
-	}
-
-	reactivated, err := svc.Reactivate(context.Background(), validInput().UserID)
-	if err != nil {
-		t.Fatalf("Reactivate: %v", err)
-	}
-	if reactivated.Status != StatusPending {
-		t.Errorf("status = %q, want %q", reactivated.Status, StatusPending)
-	}
-	if reactivated.Paused {
-		t.Error("a reactivated profile is paused")
-	}
-}
-
-// Resubmitting is not a way to force a pending or approved profile back to review out
-// of turn — only a withdrawn one may be reactivated.
-func TestReactivateRefusesAProfileThatWasNeverWithdrawn(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	if _, err := svc.SubmitProfile(context.Background(), validInput()); err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-
-	if _, err := svc.Reactivate(context.Background(), validInput().UserID); !errors.Is(err, ErrProfileNotWithdrawn) {
-		t.Errorf("error = %v, want ErrProfileNotWithdrawn", err)
-	}
-}
-
 func TestReactivateWithNoProfileIsRefused(t *testing.T) {
 	repo := newFakeRepo()
 	svc := newTestService(t, repo)
-
-	if _, err := svc.Reactivate(context.Background(), 4242); !errors.Is(err, ErrProfileNotFound) {
-		t.Errorf("error = %v, want ErrProfileNotFound", err)
-	}
-}
-
-func TestReactivateByAStrangerIsRefused(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-	if _, err := svc.SubmitProfile(context.Background(), validInput()); err != nil {
-		t.Fatalf("SubmitProfile: %v", err)
-	}
-	if err := svc.Withdraw(context.Background(), validInput().UserID); err != nil {
-		t.Fatalf("Withdraw: %v", err)
-	}
 
 	if _, err := svc.Reactivate(context.Background(), 4242); !errors.Is(err, ErrProfileNotFound) {
 		t.Errorf("error = %v, want ErrProfileNotFound", err)
@@ -711,152 +513,6 @@ func TestShowPhotoDefaultsOffAndRoundTripsThroughCreateAndUpdate(t *testing.T) {
 	if updated.ShowPhoto {
 		t.Error("show_photo = true after opting back out, want false")
 	}
-}
-
-// Directory's three new filters (seniority, free-text query, no-reviews-yet) each
-// narrow independently, mirroring the fake's existing company/topic/language coverage —
-// the SQL predicates themselves are proven against a real Postgres in
-// internal/platform/db, this only proves the fake models the same contract.
-func TestDirectoryAppliesTheNewFilters(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-
-	submitApproved := func(mutate func(*ProfileInput)) Profile {
-		in := validInput()
-		in.Slug = ""
-		mutate(&in)
-		p, err := svc.SubmitProfile(context.Background(), in)
-		if err != nil {
-			t.Fatalf("SubmitProfile: %v", err)
-		}
-		p, err = svc.Decide(context.Background(), p.ID, 99, StatusApproved)
-		if err != nil {
-			t.Fatalf("Decide: %v", err)
-		}
-		return p
-	}
-
-	senior := submitApproved(func(in *ProfileInput) {
-		in.DisplayName = "Jane Vance"
-		in.Headline = "Senior Backend Engineer"
-		in.UserID = 101
-		in.Seniority = "senior"
-	})
-	junior := submitApproved(func(in *ProfileInput) {
-		in.DisplayName = "Jamie Torres"
-		in.Headline = "Junior Frontend Engineer"
-		in.UserID = 102
-		in.Seniority = "junior"
-	})
-	// A rating: fakeRepo carries RatingCount as a plain field, set directly the way
-	// ListPublishedProfiles' real SQL join would populate it — the fake models the
-	// result of that join, not the join itself.
-	reviewed := repo.profiles[senior.ID]
-	reviewed.RatingCount = 3
-	repo.profiles[senior.ID] = reviewed
-
-	t.Run("by seniority", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{Seniority: "junior"})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		if len(out) != 1 || out[0].ID != junior.ID {
-			t.Errorf("Directory(seniority=junior) = %+v, want just %q", out, junior.Slug)
-		}
-	})
-
-	t.Run("by free-text query matching the headline", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{Query: "senior"})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		if len(out) != 1 || out[0].ID != senior.ID {
-			t.Errorf("Directory(query=senior) = %+v, want just %q", out, senior.Slug)
-		}
-	})
-
-	t.Run("no reviews yet excludes a reviewed mentor", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{NoReviewsOnly: true})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		if len(out) != 1 || out[0].ID != junior.ID {
-			t.Errorf("Directory(no_reviews=true) = %+v, want just the unreviewed mentor %q", out, junior.Slug)
-		}
-	})
-
-	t.Run("unfiltered returns both", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		if len(out) != 2 {
-			t.Errorf("Directory() = %d profiles, want 2", len(out))
-		}
-	})
-}
-
-// A company-less mentor is a full directory member — unfiltered, they appear like any
-// other — but "unset never matches a filter" holds for company exactly as it already
-// does for seniority: no company named means no company filter can ever select them.
-func TestDirectoryIncludesACompanyLessMentorButNeverMatchesACompanyFilter(t *testing.T) {
-	repo := newFakeRepo()
-	svc := newTestService(t, repo)
-
-	submitApproved := func(mutate func(*ProfileInput)) Profile {
-		in := validInput()
-		in.Slug = ""
-		mutate(&in)
-		p, err := svc.SubmitProfile(context.Background(), in)
-		if err != nil {
-			t.Fatalf("SubmitProfile: %v", err)
-		}
-		p, err = svc.Decide(context.Background(), p.ID, 99, StatusApproved)
-		if err != nil {
-			t.Fatalf("Decide: %v", err)
-		}
-		return p
-	}
-
-	independent := submitApproved(func(in *ProfileInput) {
-		in.DisplayName = "Robin Freelance"
-		in.UserID = 103
-		in.CompanySlug = ""
-	})
-	atCompany := submitApproved(func(in *ProfileInput) {
-		in.DisplayName = "Casey Employed"
-		in.UserID = 104
-		in.CompanySlug = "acme"
-	})
-
-	t.Run("unfiltered includes the company-less mentor", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		var sawIndependent bool
-		for _, p := range out {
-			if p.ID == independent.ID {
-				sawIndependent = true
-				if p.CompanySlug != "" {
-					t.Errorf("independent mentor's CompanySlug = %q, want empty", p.CompanySlug)
-				}
-			}
-		}
-		if !sawIndependent || len(out) != 2 {
-			t.Errorf("Directory() = %+v, want both mentors including the company-less one", out)
-		}
-	})
-
-	t.Run("filtering by company excludes the company-less mentor", func(t *testing.T) {
-		out, err := svc.Directory(context.Background(), DirectoryFilter{CompanySlug: "acme"})
-		if err != nil {
-			t.Fatalf("Directory: %v", err)
-		}
-		if len(out) != 1 || out[0].ID != atCompany.ID {
-			t.Errorf("Directory(company=acme) = %+v, want just %q", out, atCompany.Slug)
-		}
-	})
 }
 
 // A profile with no object storage and no notifier configured must still work: the

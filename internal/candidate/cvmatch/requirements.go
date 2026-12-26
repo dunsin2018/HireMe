@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // Requirement is one posting requirement as the cached fit analysis recorded it. Only Text

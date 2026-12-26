@@ -2,11 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // schoolspringSearchBody is a one-page keyword slice: two postings, the second carrying the
@@ -112,7 +113,7 @@ func TestSchoolSpringFetchNewMapsAPosting(t *testing.T) {
 		t.Errorf("seen posting = %+v, want a content-less refresh", refresh)
 	}
 	// The listing serves entity-encoded titles; the refresh path has no detail resource to take a
-	// decoded one from, so it must decode them itself or the catalogue filter judges "&amp;".
+	// decoded one from, so it must decode them itself or the stored title keeps "&amp;".
 	if refresh.Title != "Senior Network & Systems Engineer" {
 		t.Errorf("refresh Title = %q, want the entities decoded", refresh.Title)
 	}
@@ -267,10 +268,10 @@ func TestSchoolSpringSalaryPeriod(t *testing.T) {
 func TestSchoolSpringEmploymentType(t *testing.T) {
 	cases := map[string]string{
 		"Full-time": "full_time", "Part-time": "part_time",
-		// The unpaid variants state a schedule too; hireme's employment type is about how much
+		// The unpaid variants state a schedule too; HireMeToday's employment type is about how much
 		// of a week a role takes, not about pay.
 		"Full-time Unpaid": "full_time", "Part-time Unpaid": "part_time",
-		// The rest of the platform's enum names no schedule hireme has a value for, so the
+		// The rest of the platform's enum names no schedule HireMeToday has a value for, so the
 		// description parser decides instead.
 		"Summer": "", "After school/Evening": "", "Not provided": "", "": "",
 	}

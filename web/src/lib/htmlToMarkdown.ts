@@ -9,7 +9,10 @@ function inlineNodes(nodes: Node[]): string {
   let out = '';
   for (const child of nodes) {
     if (child.nodeType === Node.TEXT_NODE) {
-      out += child.textContent ?? '';
+      // Whitespace in HTML is layout, not content: the "\n" a renderer writes after <br> would
+      // otherwise double the break and turn a line break into a paragraph on the next save.
+      const text = (child.textContent ?? '').replace(/\s+/g, ' ');
+      out += out.endsWith('\n') ? text.trimStart() : text;
       continue;
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
@@ -44,11 +47,24 @@ function inline(node: Node): string {
 // Block-level tags SanitizeHTML allows. Anything else — bare text, `<br>`, `strong`/`em`/
 // `code`/`span`/`u` sitting directly among block siblings with no wrapping `<p>` — is
 // inline content and is accumulated into the paragraph being built instead of being
-// dropped (a real ATS description can carry a stray text node hireme's own sanitizer
+// dropped (a real ATS description can carry a stray text node HireMeToday's own sanitizer
 // never forces into a block).
 const BLOCK_TAGS = new Set([
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-  'p', 'div', 'blockquote', 'pre', 'ul', 'ol', 'hr', 'table', 'dl',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'p',
+  'div',
+  'blockquote',
+  'pre',
+  'ul',
+  'ol',
+  'hr',
+  'table',
+  'dl',
 ]);
 
 function blocks(node: Element): string[] {
@@ -82,7 +98,13 @@ function blocks(node: Element): string[] {
       if (text) out.push(`${'#'.repeat(Number(heading[1]))} ${text}`);
     } else if (tag === 'blockquote') {
       const text = inline(el).trim();
-      if (text) out.push(text.split('\n').map((l) => `> ${l}`).join('\n'));
+      if (text)
+        out.push(
+          text
+            .split('\n')
+            .map((l) => `> ${l}`)
+            .join('\n'),
+        );
     } else if (tag === 'pre') {
       const text = (el.textContent ?? '').trim();
       if (text) out.push('```\n' + text + '\n```');
@@ -104,13 +126,8 @@ function blocks(node: Element): string[] {
       const [header, ...body] = rows;
       if (header) {
         const width = Math.max(...rows.map((r) => r.length));
-        const line = (cells: string[]) =>
-          `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
-        out.push(
-          [line(header), `| ${Array(width).fill('---').join(' | ')} |`, ...body.map(line)].join(
-            '\n',
-          ),
-        );
+        const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
+        out.push([line(header), `| ${Array(width).fill('---').join(' | ')} |`, ...body.map(line)].join('\n'));
       }
     } else if (tag === 'p' || tag === 'div') {
       const text = inline(el).trim();

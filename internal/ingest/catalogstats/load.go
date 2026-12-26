@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/platform/cache"
 )
 
 // snapshotKey is where the published snapshot lives. One key, one value, read by every
@@ -16,8 +16,9 @@ const snapshotKey = "catalogstats:snapshot"
 // near the cron interval would mean one skipped or slow run drops every surface back to
 // the estimate; a long window degrades a missed run to "stale but exact", which is
 // strictly better than "fresh but wrong". ComputedAt travels in the snapshot, so the
-// staleness is observable rather than hidden.
-const snapshotTTL = 24 * time.Hour
+// staleness is observable rather than hidden. The worker runs daily, so a day-long TTL
+// blanked every figure after one failed run (2026-11-11).
+const snapshotTTL = 7 * 24 * time.Hour
 
 // readTimeout bounds a single cache read. Long enough for a healthy same-host round
 // trip, short enough that an unreachable backend degrades the figure instead of holding
@@ -79,11 +80,13 @@ func Load(ctx context.Context, c cache.Cache, est Estimator) Result {
 }
 
 // degraded assembles the best snapshot obtainable without the published one: an
-// approximate open-job count and the registry figures, which are pure in-process work.
-// The counts that exist only in the database — companies, configured channels — stay
-// zero, and Exact false is how a consumer knows not to show them.
+// approximate open-job count and the registry's share of the source figures, which is
+// pure in-process work. The counts that exist only in the database — companies,
+// configured channels — stay zero, and Exact false is how a consumer knows not to show
+// them.
 func degraded(ctx context.Context, est Estimator) Snapshot {
-	s := Snapshot{Sources: Sources(), ATSPlatforms: ATSPlatforms()}
+	var s Snapshot
+	s.Sources, s.ATSPlatforms = Reach(nil)
 
 	openJobs, err := est.EstimateOpenJobs(ctx)
 	if err != nil {

@@ -6,6 +6,10 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/strelov1/freehire/internal/application/mailbox"
 )
 
 // pollInterval is how long Run waits after an empty receive before polling again.
@@ -40,6 +44,7 @@ type Store interface {
 	MailboxByAddress(ctx context.Context, address string) (userID int64, ok bool, err error)
 	// InsertMessage stores a hosted message, idempotent by (user, external id).
 	InsertMessage(ctx context.Context, m HostedMessage) error
+	InsertApplicationReply(ctx context.Context, token uuid.UUID, externalID, sender, body string) error
 }
 
 // Worker drains an InboundSource: for each message it parses the MIME, resolves
@@ -109,24 +114,13 @@ func (w *Worker) handle(ctx context.Context, in Inbound) error {
 		return nil
 	}
 
-	recipient, ok := pickDomainRecipient(in.Recipients, w.domain)
-	if !ok {
-		log.Printf("mailingest: message %s has no %s recipient, dropped", in.S3Key, w.domain)
+	if parsed.SystemNotification {
 		return nil
 	}
 
-	userID, ok, err := w.store.MailboxByAddress(ctx, recipient)
-	if err != nil {
-		return err
-	}
+	recipient, ok := pickDomainRecipient(in.Recipients, w.domain)
 	if !ok {
-		// The object key is named for the same reason the two drops above name it: a
-		// dropped message is unrecoverable from the log alone, and the raw MIME stays in
-		// S3, so the key is the only way to answer what was thrown away. This line lacked
-		// it and the sibling lines had it, which made one class of drop diagnosable in a
-		// minute and this one not at all — 178 drops a day for `notifications@` could not
-		// be told apart from bounces, auto-replies and people answering a digest.
-		log.Printf("mailingest: unknown recipient %s (%s), dropped", recipient, in.S3Key)
+		log.Printf("mailingest: message %s has no %s recipient, dropped", in.S3Key, w.domain)
 		return nil
 	}
 
@@ -135,6 +129,21 @@ func (w *Worker) handle(ctx context.Context, in Inbound) error {
 		// No Message-ID: dedup on the stable object key instead.
 		externalID = "s3:" + in.S3Key
 	}
+
+	if token, isReply := mailbox.ApplicationReplyToken(recipient); isReply {
+		return w.handleApplicationReply(ctx, token, externalID, in, parsed)
+	}
+
+	userID, ok, err := w.store.MailboxByAddress(ctx, recipient)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		// The object key is the only way to find the dropped raw MIME in S3.
+		log.Printf("mailingest: unknown recipient %s (%s), dropped", recipient, in.S3Key)
+		return nil
+	}
+
 	receivedAt := parsed.ReceivedAt
 	if receivedAt.IsZero() {
 		receivedAt = time.Now()
@@ -154,13 +163,40 @@ func (w *Worker) handle(ctx context.Context, in Inbound) error {
 	})
 }
 
+// handleApplicationReply keeps employer conversations out of the candidate mailbox and
+// its automated stage classifier. Use the transport's verdict and the parsed From address.
+func (w *Worker) handleApplicationReply(ctx context.Context, token uuid.UUID, externalID string, in Inbound, parsed Parsed) error {
+	autoSubmitted := strings.TrimSpace(strings.SplitN(parsed.AutoSubmitted, ";", 2)[0])
+	if !in.AuthenticatedReply || (autoSubmitted != "" && !strings.EqualFold(autoSubmitted, "no")) {
+		return nil
+	}
+	body := strings.TrimSpace(strings.ReplaceAll(parsed.TextBody, "\x00", ""))
+	if body == "" || strings.ContainsRune(parsed.FromAddr, 0) {
+		return nil
+	}
+	if len(externalID) > 512 || strings.ContainsRune(externalID, 0) {
+		externalID = "s3:" + in.S3Key
+	}
+	if externalID == "s3:" {
+		return nil
+	}
+	// Bound stored plain text (including quoted history) as the DB CHECK does.
+	const maxReplyRunes = 12000
+	n := 0
+	for i := range body {
+		if n == maxReplyRunes {
+			body = body[:i]
+			break
+		}
+		n++
+	}
+	return w.store.InsertApplicationReply(ctx, token, externalID, parsed.FromAddr, body)
+}
+
 // pickDomainRecipient returns the first recipient on our mail domain, lowercased.
-// A message may be addressed to several recipients (To/Cc); only the one on our
-// domain identifies the target mailbox. The result is lowercased because a
-// username is always lowercase (internal/identity/username.Valid), while the
-// SMTP envelope recipient carries whatever case the sender used — matching
-// them case-sensitively would silently drop mail to e.g. "Ivan@..." vs
-// "ivan@...".
+// Only the recipient on our domain identifies the target mailbox. It is lowercased
+// because usernames are always lowercase (internal/identity/username.Valid) while
+// the envelope recipient keeps the sender's case.
 func pickDomainRecipient(recipients []string, domain string) (string, bool) {
 	domain = strings.ToLower(domain)
 	for _, r := range recipients {

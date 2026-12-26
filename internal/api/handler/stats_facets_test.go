@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestGroupFacetStats_EmptyYieldsTheFourEmptyMaps(t *testing.T) {

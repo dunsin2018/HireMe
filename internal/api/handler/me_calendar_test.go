@@ -11,8 +11,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/application/gmailsync"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/application/gmailsync"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // calendarConnectApp mounts the consent start behind RequireAuth. No database: the
@@ -67,6 +67,9 @@ func TestCalendarConnect_SendsToGoogleForTheCalendarAlone(t *testing.T) {
 	}
 	if !strings.Contains(location, "calendar.readonly") {
 		t.Errorf("the consent did not ask for the calendar: %q", location)
+	}
+	if !strings.Contains(location, "calendar.events") {
+		t.Errorf("the consent did not ask for the write scope Meet links need: %q", location)
 	}
 	if strings.Contains(location, "gmail.readonly") {
 		t.Errorf("the calendar consent also asked for mail: %q", location)

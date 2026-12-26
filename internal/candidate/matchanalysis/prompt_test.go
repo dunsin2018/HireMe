@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
-// hireme#1837: the fit analysis is the candidate's own reading of their match, not
+// HireMe#1837: the fit analysis is the candidate's own reading of their match, not
 // text that goes onto a CV, so every free-text field follows their profile language.
 func TestStageSystemPrompts_CarryTheLanguageDirective(t *testing.T) {
 	for name, sp := range map[string]string{

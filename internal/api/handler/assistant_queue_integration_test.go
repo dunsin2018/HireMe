@@ -15,7 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // awaitEvent reads the stream until the named SSE event shows up, so a test can act on where a

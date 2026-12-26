@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/job/ghost"
+	"github.com/strelov1/freehire/internal/job/ghost"
 )
 
 var ghostNow = time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)

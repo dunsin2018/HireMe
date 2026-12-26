@@ -1,6 +1,6 @@
 # Page performance suite (k6)
 
-End-to-end SSR performance for hireme's most important pages. Each request
+End-to-end SSR performance for freehire's most important pages. Each request
 renders a real page through the full server stack — SvelteKit SSR → `serverApi`
 → Go API → Postgres/Meili — so the numbers reflect what a user's first byte and
 full HTML actually cost, including the company card's streamed job list.
@@ -30,7 +30,7 @@ k6 run perf/k6/pages.js
 ```
 
 Defaults: `PERF_BASE_URL=http://localhost:8090`, `PROFILE=smoke`, authed via the
-local QA account (`qa@hireme.local`). The `smoke` profile runs each
+local QA account (`qa@freehire.local`). The `smoke` profile runs each
 scenario in its own time window (staggered) so per-page latency doesn't contend.
 
 ## Run against prod (env swap only)
@@ -40,7 +40,7 @@ explicit `ALLOW_NONLOCAL=1` latch so a stray `PERF_BASE_URL` can never quietly l
 prod. Prefer a real captured session cookie over prod credentials:
 
 ```bash
-PERF_BASE_URL=https://hiremetoday.ca \
+PERF_BASE_URL=https://freehire.me \
 ALLOW_NONLOCAL=1 \
 AUTH_COOKIE='<paste hire_token value from your browser>' \
 MAX_RPS=20 \
@@ -48,7 +48,7 @@ k6 run perf/k6/pages.js
 ```
 
 Off-local safety is automatic: VUs are clamped low, a global `MAX_RPS` ceiling
-applies (default 20), traffic carries a `hireme-perf-k6` User-Agent, and the
+applies (default 20), traffic carries a `freehire-perf-k6` User-Agent, and the
 `load` profile is refused unless `FORCE_LOAD=1`. Anonymous-only prod smoke: just
 omit `AUTH_COOKIE`.
 
@@ -112,7 +112,7 @@ has postings.
 ```bash
 # on host-2. Resolve the IDLE colour FIRST — the API ports are blue :8081 /
 # green :8082, and `hire-current` points at whichever is live.
-readlink /opt/hireme/src/hire-current   # → hire-green ⇒ idle API is :8081
+readlink /opt/freehire/src/hire-current   # → hire-green ⇒ idle API is :8081
 
 FORCE_SCRAPER=1 \
   PERF_BASE_URL=http://127.0.0.1:8081 \
@@ -124,19 +124,9 @@ One iteration walks one company end to end, so a step's `rate` is **companies pe
 second**. The custom summary reports postings/s, MiB/s, and the projected hours
 for a full pass over the live company count.
 
-**The rate limiter is the trap here.** `agent/jobs/search` is capped at 300/min
-(5 r/s) per caller and the cheap reads at 600/min, keyed by user-or-IP
-(`internal/api/handler/public_read_limit.go`). A single-machine run therefore
-measures the limiter, not the host, unless you say otherwise. `cmd/server` trusts
-`X-Real-IP` from a peer inside `ratelimit.TrustedCIDRs`, and
-`internal/api/ratelimit.trusted` then counts the **claimed** address — so
-`SCRAPER_SPOOF_IP=1` (the default) gives each VU its own budget from
-documentation-only address space (RFC 5737) and the run reports what the box can
-serve. Set `SCRAPER_SPOOF_IP=0` to measure the throttled path instead — a real
-answer to the different question "how fast can one outside client drain us".
-A 429 during extraction fails the `not throttled` check rather than passing
-silently, so a misconfigured run is visible in the summary instead of reading as
-a low ceiling.
+The extraction benchmark targets the application's idle API directly. Gateway
+traffic policy belongs to the deployment repository; a gateway refusal fails the
+`not throttled` check so it cannot silently masquerade as low application capacity.
 
 Same siting rule as `PROFILE=saturation`: point it at the **idle** colour's API
 port on the prod host, never the live origin. It has its own `FORCE_SCRAPER`
@@ -151,7 +141,7 @@ took the catalogue offline because `LIMIT n OFFSET k` reads and discards k rows,
 
 ```bash
 # Resolve the IDLE colour FIRST. API ports: blue :8081, green :8082.
-readlink /opt/hireme/src/hire-current   # -> hire-green  =>  idle API is :8081
+readlink /opt/freehire/src/hire-current   # -> hire-green  =>  idle API is :8081
 
 FORCE_DEEP_OFFSET=1 PERF_BASE_URL=http://127.0.0.1:8081 k6 run perf/k6/deepoffset.js
 ```

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -204,15 +204,6 @@ func TestNeogovTotal(t *testing.T) {
 	}
 }
 
-func TestNeogovRegisteredAsFullBoardListing(t *testing.T) {
-	if _, ok := NewNeogov(nil).(fullBoardListing); !ok {
-		t.Error("neogov should implement the fullBoardListing marker")
-	}
-	if !FullBoardListingProviders(All(nil))["neogov"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include neogov")
-	}
-}
-
 // neogovEndlessFake serves a fresh job card on every listing page and states no total, so it
 // never proves completeness — used to prove the page-cap ceiling fails loudly rather than
 // succeeding partially. Mirrors taleoEndlessFake / gustoEndlessFake / hhEndlessFake.
@@ -251,11 +242,12 @@ func (f *neogovDuplicateThenNewFake) GetTextWithHeaders(_ context.Context, url s
 		return "", nil
 	}
 	page := 1
-	if strings.Contains(url, "page=2") {
+	switch {
+	case strings.Contains(url, "page=2"):
 		page = 2
-	} else if strings.Contains(url, "page=3") {
+	case strings.Contains(url, "page=3"):
 		page = 3
-	} else if strings.Contains(url, "page=4") {
+	case strings.Contains(url, "page=4"):
 		page = 4
 	}
 	if page > len(f.pages) {

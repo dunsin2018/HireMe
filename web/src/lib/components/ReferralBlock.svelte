@@ -1,19 +1,22 @@
 <script lang="ts">
   import { Handshake } from '@lucide/svelte';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { promptSignIn } from '$lib/signin';
-  import { Button } from '$lib/ui';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { promptSignIn } from '#lib/signin.js';
+  import { Button } from '#lib/ui/index.js';
 
   // Shown on a vacancy and on the company page when the company has an approved referrer.
-  // jobId is the optional source-vacancy context passed through to the request.
+  // jobSlug is the vacancy the request is made from, when there is one; onTailor starts
+  // that vacancy's CV tailoring, which only a vacancy page can offer.
   let {
     companySlug,
     companyName,
-    jobId,
+    jobSlug,
+    onTailor,
   }: {
     companySlug: string;
     companyName: string;
-    jobId?: number;
+    jobSlug?: string;
+    onTailor?: () => void;
   } = $props();
 
   // The request form is imported on the click that opens it, not with the page.
@@ -52,20 +55,28 @@
   }
 </script>
 
-<section
-  class="flex items-center gap-4 rounded-lg border border-brand/25 bg-brand-muted px-4 py-3.5"
->
+<section class="flex items-center gap-4 rounded-lg border border-brand/25 bg-brand-muted px-4 py-3.5">
   <Handshake class="size-6 shrink-0 text-brand-strong" />
   <div class="min-w-0 flex-1">
     <h3 class="text-sm font-semibold text-brand-strong">Referral available at {companyName}</h3>
     <p class="text-xs text-brand-strong/80">
-      An employee here can refer you. The referrer stays anonymous and reaches out to you
-      directly if interested.
+      An employee here can refer you. The referrer stays anonymous and reaches out to you directly if interested.
     </p>
   </div>
   <Button variant="primary" size="sm" onclick={ask} disabled={loading}>Ask for a referral</Button>
 </section>
 
 {#if open && Modal}
-  <Modal {companySlug} {companyName} {jobId} onClose={() => (open = false)} />
+  <Modal
+    {companySlug}
+    {companyName}
+    {jobSlug}
+    onClose={() => (open = false)}
+    onTailor={onTailor
+      ? () => {
+          open = false;
+          onTailor();
+        }
+      : undefined}
+  />
 {/if}

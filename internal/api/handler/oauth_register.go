@@ -5,14 +5,12 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/api/ratelimit"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth2server"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth2server"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // registerClientRequest is the RFC 7591 request body. Only the two fields this
@@ -36,33 +34,18 @@ type registerClientResponse struct {
 	ResponseTypes           []string `json:"response_types"`
 }
 
-// Bounds on what one unauthenticated registration may store. Real MCP clients
-// send a short product name and one or two callbacks; anything past these is a
-// payload, not a client.
+// Bounds on what one unauthenticated registration may store. Some clients (Gemini) register
+// more than five callbacks, so the URI bound is well clear of real clients; anything past
+// these is a payload, not a client.
 const (
 	maxClientNameLength = 100
-	maxRedirectURIs     = 5
+	maxRedirectURIs     = 20
 )
 
-// oauthRegistrationsPerHour bounds client registration per IP. It cannot be
-// tight: a hosted client (claude.ai, chatgpt.com) registers once per connecting
-// USER from its own shared egress, so one IP legitimately stands for many people.
-// The figure stops a script filling oauth_clients, not a busy platform.
-const oauthRegistrationsPerHour = 300
-
-// oauthRegisterLimiter throttles client registration per IP — the only key there
-// is, since registration precedes any hireme account.
-func oauthRegisterLimiter(throttler ratelimit.Throttler) fiber.Handler {
-	return ratelimit.Middleware(throttler, ratelimit.KeyByIP("oauthregister"), oauthRegistrationsPerHour, time.Hour)
-}
-
-// RegisterOAuthClient implements RFC 7591 dynamic client registration. Public and
-// unauthenticated by design: an MCP client (Claude, Cursor, ChatGPT) self-registers
-// before it has ever talked to a hireme account, so there is no caller to gate
-// on yet. The security boundary is the consent screen a human approves later, not
-// who may mint a client_id here — which is why that screen names the redirect
-// host rather than trusting client_name, and why this handler only bounds the
-// SHAPE of what it stores (ValidateRedirectURI, the size limits, the IP limiter).
+// RegisterOAuthClient implements RFC 7591 dynamic client registration. Public by design: an
+// MCP client self-registers before it has an account. The security boundary is the consent
+// screen (which names the redirect host rather than trusting client_name), so this handler
+// only bounds the SHAPE of what it stores (ValidateRedirectURI and the size limits).
 func (h *authHandlers) RegisterOAuthClient(c *fiber.Ctx) error {
 	var in registerClientRequest
 	if err := c.BodyParser(&in); err != nil {

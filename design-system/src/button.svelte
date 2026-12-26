@@ -2,11 +2,17 @@
   import { tv, type VariantProps } from 'tailwind-variants';
 
   export const buttonVariants = tv({
-    base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+    base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
     variants: {
       variant: {
         primary: 'bg-brand text-brand-foreground hover:opacity-90',
-        secondary: 'bg-secondary text-secondary-foreground hover:bg-accent',
+        // The page's one call to action (create the account, show the results, pay,
+        // apply on a job page): the brand fill, lifted by a soft shadow. One per view.
+        cta: 'bg-brand text-brand-foreground shadow-sm hover:opacity-90',
+        // A bordered white button, lifted a hair off the page: the one look for every
+        // non-primary action. It was a grey fill, which beside the outline buttons made two
+        // secondary styles that no reader could tell a rule apart from.
+        secondary: 'border border-border bg-card text-foreground shadow-xs hover:bg-accent',
         outline: 'border border-border bg-background hover:bg-accent hover:text-accent-foreground',
         ghost: 'hover:bg-accent hover:text-accent-foreground',
         // Filled, for the action that destroys something and cannot be undone —
@@ -42,16 +48,7 @@
   } & HTMLButtonAttributes &
     HTMLAnchorAttributes;
 
-  let {
-    variant = 'secondary',
-    size = 'md',
-    class: className,
-    href,
-    target,
-    rel,
-    children,
-    ...rest
-  }: Props = $props();
+  let { variant = 'secondary', size = 'md', class: className, href, target, rel, children, ...rest }: Props = $props();
 
   // A target="_blank" anchor keeps a window.opener handle back to this page unless
   // rel says otherwise — the reverse-tabnabbing gap. Fill in the safe default once,

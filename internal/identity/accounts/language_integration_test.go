@@ -10,7 +10,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/identity/accounts"
 )
 
 func TestLogin_ReturnsLanguage(t *testing.T) {

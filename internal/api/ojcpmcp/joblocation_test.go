@@ -6,7 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/dunsin2018/HireMe/internal/api/ojcp"
+	"github.com/strelov1/freehire/internal/api/ojcp"
 )
 
 // jobLocation is a Place OR an array of them on the wire, while its Go type is a slice. The
@@ -16,11 +16,11 @@ import (
 // validate against OJCP's schema, which admits both. Only a call through the SDK can.
 func TestBothShapesOfJobLocationPassTheSDKsOutputValidation(t *testing.T) {
 	onePlace := ojcp.JobPosting{
-		OJCPID: "hireme:one", Title: "One place",
+		OJCPID: "HireMe:one", Title: "One place",
 		JobLocation: ojcp.Places{{Type: "Place", Address: ojcp.Address{AddressCountry: "DE"}}},
 	}
 	severalPlaces := ojcp.JobPosting{
-		OJCPID: "hireme:several", Title: "Several places",
+		OJCPID: "HireMe:several", Title: "Several places",
 		JobLocation: ojcp.Places{
 			{Type: "Place", Address: ojcp.Address{AddressCountry: "DE"}},
 			{Type: "Place", Address: ojcp.Address{AddressCountry: "PL"}},
@@ -31,7 +31,7 @@ func TestBothShapesOfJobLocationPassTheSDKsOutputValidation(t *testing.T) {
 
 	calls := []*mcp.CallToolParams{
 		{Name: toolSearchJobs, Arguments: map[string]any{"query": "go"}},
-		{Name: toolGetJobDetail, Arguments: map[string]any{"job_id": "hireme:one"}},
+		{Name: toolGetJobDetail, Arguments: map[string]any{"job_id": "HireMe:one"}},
 	}
 	for _, call := range calls {
 		res, err := session.CallTool(ctx, call)
@@ -52,7 +52,7 @@ func connect(t *testing.T, r Reader) *mcp.ClientSession {
 	ctx := context.Background()
 
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
-	server, err := newServer(r).Connect(ctx, serverTransport, nil)
+	server, err := newServer(r, "").Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}

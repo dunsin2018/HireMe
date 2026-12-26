@@ -4,8 +4,8 @@
 // document from the facet index.
 //
 // The load-bearing property here is the one search_outbox does NOT have: an entry must
-// outlive the job row it names. cmd/prune hard-deletes jobs by id list with no closed_at
-// condition, so mirroring search_outbox's ON DELETE CASCADE would delete a pending removal
+// outlive the job row it names. A job row can be hard-deleted (the retired cmd/prune did so by id
+// list, with no closed_at condition), so mirroring search_outbox's ON DELETE CASCADE would delete a pending removal
 // exactly when the job disappeared — stranding that document in the index with nothing left
 // in the database that knows it should not be there. Verifiable only against real Postgres.
 // Run with: go test -tags=integration ./internal/platform/db/
@@ -20,7 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/platform/externalid"
+	"github.com/strelov1/freehire/internal/platform/externalid"
 )
 
 // enqueueDeletion queues a removal directly, standing in for the closing statements until
@@ -163,19 +163,24 @@ func seedUnreachableProvider(t *testing.T, pool *pgxpool.Pool) {
 	seedSafetyNetBoardHealth(t, pool, "", 20, "90 days", "90 days")
 }
 
-func seedEmptyFeedBoard(t *testing.T, pool *pgxpool.Pool) {
-	seedSafetyNetBoardHealth(t, pool, "acme", 0, "1 hour", "60 days")
+func seedRetiredBoard(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO boards (provider, board, region, company, status, surface)
+		 VALUES ('greenhouse', 'acme', '', 'Acme', 'retired', 'curator')`); err != nil {
+		t.Fatalf("seed retired board: %v", err)
+	}
 }
 
-func seedEmptyFeedProvider(t *testing.T, pool *pgxpool.Pool) {
-	seedSafetyNetBoardHealth(t, pool, "", 0, "1 hour", "60 days")
+func seedEmptyFeedBoard(t *testing.T, pool *pgxpool.Pool) {
+	seedSafetyNetBoardHealth(t, pool, "acme", 0, "1 hour", "60 days")
 }
 
 // Every way a job can be closed must queue its removal. This enumerates the family rather
 // than testing each member in its own function on purpose: a further closing query added
 // later is a one-line addition here, and leaving it out is the exact mistake that would put
 // jobs in the index forever with nothing to notice it. Keep this list in step with the
-// queries that set closed_at in internal/platform/db/queries/jobs.sql.
+// queries that set closed_at in internal/platform/db/queries/jobs*.sql.
 //
 // It is a hand-written list, so it can only be as complete as its last reader: cmd/liveness'
 // two closes (the age rule and the probe's own) were both absent from it until 2026-09-06,
@@ -191,6 +196,15 @@ func TestEveryClosingQueryQueuesTheRemoval(t *testing.T) {
 		// prove nothing (the assertion below catches exactly that).
 		setup func(t *testing.T, pool *pgxpool.Pool)
 	}{
+		{"CloseJobsPastApplicationDeadline", func(ctx context.Context, q *Queries, _ int64) error {
+			_, err := q.CloseJobsPastApplicationDeadline(ctx, "greenhouse")
+			return err
+		}, func(t *testing.T, pool *pgxpool.Pool) {
+			t.Helper()
+			if _, err := pool.Exec(context.Background(), `UPDATE jobs SET application_deadline = (now() AT TIME ZONE 'UTC')::date - 1`); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{"CloseUnseenJobs", func(ctx context.Context, q *Queries, _ int64) error {
 			_, err := q.CloseUnseenJobs(ctx, CloseUnseenJobsParams{
 				Source:       "greenhouse",
@@ -214,8 +228,16 @@ func TestEveryClosingQueryQueuesTheRemoval(t *testing.T) {
 			})
 			return err
 		}, nil},
+		{"CloseUnseenJobsForBoards", func(ctx context.Context, q *Queries, _ int64) error {
+			_, err := q.CloseUnseenJobsForBoards(ctx, CloseUnseenJobsForBoardsParams{
+				Source:        "greenhouse",
+				Cutoff:        pgTimestamptz(time.Now().Add(-48 * time.Hour)),
+				BoardPatterns: []string{externalid.BoardPattern("acme")},
+			})
+			return err
+		}, nil},
 		{"CloseUnseenJobByID", func(ctx context.Context, q *Queries, jobID int64) error {
-			_, err := q.CloseUnseenJobByID(ctx, jobID)
+			_, err := q.CloseUnseenJobByID(ctx, CloseUnseenJobByIDParams{ID: jobID, Cutoff: pgTimestamptz(time.Now().Add(time.Hour))})
 			return err
 		}, nil},
 		{"CloseJobByID", func(ctx context.Context, q *Queries, jobID int64) error {
@@ -240,6 +262,22 @@ func TestEveryClosingQueryQueuesTheRemoval(t *testing.T) {
 			})
 			return err
 		}, nil},
+		// The twin pass (cmd/liveness): a relay row follows its native twin's evidence close.
+		// The twin is closed here by raw SQL with an evidence reason the statement accepts.
+		{"CloseRelayedPostingsOfClosedTwin", func(ctx context.Context, q *Queries, jobID int64) error {
+			var twinID int64
+			err := q.db.QueryRow(ctx, `INSERT INTO jobs (source,external_id,url,title,public_slug,company_slug,closed_at,closed_reason)
+				VALUES ('ashby','acme:twin','https://jobs.ashbyhq.com/acme/twin','Engineer','acme-twin','acme',now(),'unseen')
+				RETURNING id`).Scan(&twinID)
+			if err != nil {
+				return err
+			}
+			_, err = q.CloseRelayedPostingsOfClosedTwin(ctx, CloseRelayedPostingsOfClosedTwinParams{
+				RelayIds: []int64{jobID},
+				TwinIds:  []int64{twinID},
+			})
+			return err
+		}, nil},
 		{"CloseStaleUnseenUnprobeableJobs", func(ctx context.Context, q *Queries, _ int64) error {
 			_, err := q.CloseStaleUnseenUnprobeableJobs(ctx, CloseStaleUnseenUnprobeableJobsParams{
 				Sources:    []string{"greenhouse"},
@@ -259,6 +297,16 @@ func TestEveryClosingQueryQueuesTheRemoval(t *testing.T) {
 		// The chronic pair was missing from this list until the empty-feed pair was added
 		// beside it: a hand-written enumeration only covers what someone remembered to add,
 		// which is the failure this test's own doc records for cmd/liveness.
+		// A curator's retirement (boardcatalog.Retire), gated on the board being retired now.
+		{"CloseRetiredBoardJobs", func(ctx context.Context, q *Queries, _ int64) error {
+			_, err := q.CloseRetiredBoardJobs(ctx, CloseRetiredBoardJobsParams{
+				Source:       "greenhouse",
+				BoardPattern: externalid.BoardPattern("acme"),
+				Board:        "acme",
+				Region:       "",
+			})
+			return err
+		}, seedRetiredBoard},
 		{"CloseChronicBoardJobs", func(ctx context.Context, q *Queries, _ int64) error {
 			_, err := q.CloseChronicBoardJobs(ctx, CloseChronicBoardJobsParams{
 				Source:       "greenhouse",
@@ -284,13 +332,6 @@ func TestEveryClosingQueryQueuesTheRemoval(t *testing.T) {
 			})
 			return err
 		}, seedEmptyFeedBoard},
-		{"CloseEmptyFeedProviderJobs", func(ctx context.Context, q *Queries, _ int64) error {
-			_, err := q.CloseEmptyFeedProviderJobs(ctx, CloseEmptyFeedProviderJobsParams{
-				Source:    "greenhouse",
-				AgeWindow: pgtype.Interval{Days: 30, Valid: true},
-			})
-			return err
-		}, seedEmptyFeedProvider},
 	}
 
 	pool := startPostgres(t)
@@ -486,46 +527,6 @@ func TestARolledBackCloseQueuesNothing(t *testing.T) {
 	}
 }
 
-// cmd/prune is the only hard-delete path, and it deletes by id list with no closed_at
-// condition — so it can remove an OPEN, indexed job outright. That document has to leave the
-// index too, and the queue row has to survive the row it names disappearing.
-func TestPruneJobsQueuesTheRemovalAndOutlivesTheJob(t *testing.T) {
-	pool := startPostgres(t)
-	q := New(pool)
-	ctx := context.Background()
-	truncate(t, pool)
-
-	job, err := ingestUpsert(ctx, q, ingestParams("acme:pruned-open", "Engineer"))
-	if err != nil {
-		t.Fatalf("upsert: %v", err)
-	}
-
-	pruned, err := q.PruneJobs(ctx, PruneJobsParams{
-		Ids:   []int64{job.ID},
-		Rules: []string{"test"},
-	})
-	if err != nil {
-		t.Fatalf("prune: %v", err)
-	}
-	if len(pruned) != 1 {
-		t.Fatalf("pruned %d jobs, want 1", len(pruned))
-	}
-
-	var stillThere bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM jobs WHERE id = $1)`, job.ID).Scan(&stillThere); err != nil {
-		t.Fatalf("check the job row: %v", err)
-	}
-	if stillThere {
-		t.Fatal("prune left the job row behind, so this case proves nothing")
-	}
-
-	if got := countDeletionQueue(t, pool); got != 1 {
-		t.Errorf("prune queued %d removals for a hard-deleted job, want 1 — "+
-			"its document would otherwise stay in the index with nothing left to notice", got)
-	}
-}
-
 func TestClaimSearchDeleteOutboxBatchReturnsQueuedJobIDs(t *testing.T) {
 	pool := startPostgres(t)
 	q := New(pool)
@@ -610,5 +611,202 @@ func TestCompleteSearchDeleteOutboxRemovesTheEntries(t *testing.T) {
 
 	if got := countDeletionQueue(t, pool); got != 0 {
 		t.Errorf("deletion queue holds %d rows after completion, want 0", got)
+	}
+}
+
+func TestCompleteSearchDeleteOutboxRepairsReopenedJob(t *testing.T) {
+	ctx := context.Background()
+	pool := startPostgres(t)
+	q := New(pool)
+	job, err := ingestUpsert(ctx, q, ingestParams("acme:reopened-removal", "Engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = q.CloseJobByID(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := q.ClaimSearchDeleteOutboxBatch(ctx, ClaimSearchDeleteOutboxBatchParams{BatchSize: 10, LeaseSeconds: 300})
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim=%v err=%v", claimed, err)
+	}
+	// Reopen while the index deletion is in flight. The acknowledgement must repair it.
+	if _, err = pool.Exec(ctx, `UPDATE jobs SET closed_at=NULL,closed_reason='' WHERE id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = q.CompleteSearchDeleteOutbox(ctx, []int64{claimed[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	var queued bool
+	if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM search_outbox WHERE job_id=$1)`, job.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if !queued {
+		t.Fatal("reopened job lost its pending removal without being queued for indexing")
+	}
+	if got := countDeletionQueue(t, pool); got != 0 {
+		t.Fatalf("pending removals=%d, want 0", got)
+	}
+}
+
+func TestTouchJobQueuesOnlyReopeningForSearch(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("closed=%t", closed), func(t *testing.T) {
+			ctx := context.Background()
+			pool := startPostgres(t)
+			q := New(pool)
+			job, err := ingestUpsert(ctx, q, ingestParams("acme:touched-reopen", "Engineer"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if closed {
+				if _, err = q.CloseJobByID(ctx, job.ID); err != nil {
+					t.Fatal(err)
+				}
+				// Model the previous removal having completed before the source sees the job again.
+				if _, err = pool.Exec(ctx, `DELETE FROM search_delete_outbox WHERE job_id=$1`, job.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = q.TouchJob(ctx, TouchJobParams{Source: "greenhouse", ExternalID: "acme:touched-reopen", AllowReopen: true}); err != nil {
+				t.Fatal(err)
+			}
+			var queued bool
+			if err = pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM search_outbox WHERE job_id=$1)`, job.ID).Scan(&queued); err != nil {
+				t.Fatal(err)
+			}
+			if queued != closed {
+				t.Fatalf("queued=%t, want %t (only a reopen needs an index push)", queued, closed)
+			}
+		})
+	}
+}
+
+func TestTouchJobQueuesReopeningAfterConcurrentClose(t *testing.T) {
+	pool := startPostgres(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	q := New(pool)
+	job, err := ingestUpsert(ctx, q, ingestParams("acme:concurrent-reopen", "Engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closing, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closing.Rollback(context.Background()) }()
+	if _, err = q.WithTx(closing).CloseJobByID(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	touching, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer touching.Release()
+	touched := make(chan error, 1)
+	go func() {
+		_, err := New(touching).TouchJob(ctx, TouchJobParams{Source: "greenhouse", ExternalID: "acme:concurrent-reopen", AllowReopen: true})
+		touched <- err
+	}()
+	// Wait until TouchJob has taken its snapshot and is waiting for the uncommitted close.
+	for {
+		var blocked bool
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(wait_event_type='Lock',false) FROM pg_stat_activity WHERE pid=$1`, touching.Conn().PgConn().PID()).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-touched:
+			t.Fatalf("touch finished before close committed: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := closing.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-touched; err != nil {
+		t.Fatal(err)
+	}
+	var open, queued bool
+	if err := pool.QueryRow(ctx, `SELECT closed_at IS NULL,EXISTS(SELECT 1 FROM search_outbox WHERE job_id=$1) FROM jobs WHERE id=$1`, job.ID).Scan(&open, &queued); err != nil {
+		t.Fatal(err)
+	}
+	if !open || !queued {
+		t.Fatalf("concurrent close/reopen: open=%t queued=%t, want true/true", open, queued)
+	}
+}
+
+func TestListPendingSearchRemovalsKeepsReopenedPostings(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncate(t, pool)
+
+	closed, err := ingestUpsert(ctx, q, ingestParams("acme:closed", "Closed"))
+	if err != nil {
+		t.Fatalf("upsert closed: %v", err)
+	}
+	reopened, err := ingestUpsert(ctx, q, ingestParams("acme:reopened", "Reopened"))
+	if err != nil {
+		t.Fatalf("upsert reopened: %v", err)
+	}
+	gone, err := ingestUpsert(ctx, q, ingestParams("acme:gone", "Gone"))
+	if err != nil {
+		t.Fatalf("upsert gone: %v", err)
+	}
+	unqueued, err := ingestUpsert(ctx, q, ingestParams("acme:open", "Open"))
+	if err != nil {
+		t.Fatalf("upsert open: %v", err)
+	}
+	for _, id := range []int64{closed.ID, reopened.ID, gone.ID} {
+		enqueueDeletion(t, pool, id)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET closed_at = now() WHERE id = $1`, closed.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE id = $1`, gone.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+
+	got, err := q.ListPendingSearchRemovals(ctx, []int64{closed.ID, reopened.ID, gone.ID, unqueued.ID})
+	if err != nil {
+		t.Fatalf("ListPendingSearchRemovals: %v", err)
+	}
+	want := map[int64]bool{closed.ID: true, gone.ID: true}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want exactly the closed and the deleted posting", got)
+	}
+	for _, id := range got {
+		if !want[id] {
+			t.Errorf("job %d reported as pending removal, but it is open (reopened or never queued)", id)
+		}
+	}
+}
+
+func TestPrepareSearchDeletionsRetainsPublicDuplicates(t *testing.T) {
+	ctx := context.Background()
+	pool := startPostgres(t)
+	q := New(pool)
+	canon, err := ingestUpsert(ctx, q, ingestParams("acme:canon", "Engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	duplicate, err := ingestUpsert(ctx, q, ingestParams("acme:duplicate", "Engineer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.MarkJobDuplicateOfRole(ctx, MarkJobDuplicateOfRoleParams{ID: duplicate.ID, DuplicateOfRole: pgtype.Int8{Int64: canon.ID, Valid: true}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.PrepareSearchDeletions(ctx, []int64{duplicate.ID})
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if rows[0].HardDelete {
+		t.Fatal("public duplicate routed to physical deletion instead of a status update")
 	}
 }

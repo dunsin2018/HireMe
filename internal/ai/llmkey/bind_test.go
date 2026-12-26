@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // spendProxy is the model endpoint, recording whose credential and which feature dimension

@@ -20,7 +20,7 @@ export type GithubStats = {
 };
 
 const TTL_MS = 60 * 60 * 1000;
-const REPO = 'dunsin2018/HireMe';
+const REPO = 'strelov1/freehire';
 
 // (Date.now() is fine here — this is a server module, not a resumable workflow.)
 let cache: { at: number; data: GithubStats | null } | null = null;
@@ -41,10 +41,7 @@ export async function githubStats(fetchImpl: typeof fetch): Promise<GithubStats 
     // read the last-page number out of the Link header.
     let contributors: number | null = null;
     try {
-      const c = await fetchImpl(
-        `https://api.github.com/repos/${REPO}/contributors?per_page=1&anon=true`,
-        { headers },
-      );
+      const c = await fetchImpl(`https://api.github.com/repos/${REPO}/contributors?per_page=1&anon=true`, { headers });
       const last = c.headers.get('link')?.match(/[?&]page=(\d+)>;\s*rel="last"/);
       contributors = last ? Number(last[1]) : c.ok ? 1 : null;
     } catch {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // ImportEntry is one role as a source states it: the place, and the achievements printed

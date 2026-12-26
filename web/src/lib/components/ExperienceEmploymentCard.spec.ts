@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CompanyListItem, ExperienceEmploymentWithAtoms } from '$lib/types';
+import type { CompanyListItem, ExperienceEmploymentWithAtoms } from '#lib/types.js';
 import ExperienceEmploymentCard from './ExperienceEmploymentCard.svelte';
 
 // The inline edit form gains a company-catalogue autocomplete for job-kind employments
@@ -9,12 +9,19 @@ import ExperienceEmploymentCard from './ExperienceEmploymentCard.svelte';
 
 const { listCompanies } = vi.hoisted(() => ({ listCompanies: vi.fn() }));
 
-vi.mock('$lib/api', () => ({ api: { listCompanies } }));
+vi.mock('#lib/api.js', () => ({ api: { listCompanies } }));
 
 const ringCentral: CompanyListItem = {
   slug: 'ringcentral',
   name: 'RingCentral',
   job_count: 57,
+  tagline: null,
+  industries: [],
+  hq_country: null,
+  website: null,
+  linkedin: null,
+  employee_count: null,
+  collections: [],
   feedback_count: 0,
   feedback_rating_avg: null,
 };
@@ -104,10 +111,7 @@ describe('ExperienceEmploymentCard edit form', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onSaveEmployment).toHaveBeenCalledWith(
-      currentJobEmployment,
-      expect.objectContaining({ current: false }),
-    );
+    expect(onSaveEmployment).toHaveBeenCalledWith(currentJobEmployment, expect.objectContaining({ current: false }));
   });
 
   it('checking hides the End date and saves as current', async () => {
@@ -133,5 +137,42 @@ describe('ExperienceEmploymentCard edit form', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
 
     expect(screen.queryByLabelText('I currently work here')).toBeNull();
+  });
+});
+
+describe('ExperienceEmploymentCard focus', () => {
+  it('moves focus into the form on Edit and back to Edit on Cancel', async () => {
+    render(ExperienceEmploymentCard, { props: baseProps(projectEmployment) });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Project name')));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' })));
+  });
+
+  it('returns focus to Edit once a save lands', async () => {
+    const onSaveEmployment = vi.fn().mockResolvedValue(true);
+    render(ExperienceEmploymentCard, { props: { ...baseProps(projectEmployment), onSaveEmployment } });
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit' })));
+  });
+
+  it('moves focus into an achievement editor and back to its Edit button', async () => {
+    const withAtom: ExperienceEmploymentWithAtoms = {
+      ...projectEmployment,
+      atoms: [{ id: 'a1', claim: 'Shipped things', provenance: 'manual', needs_context: false, needs_metrics: false }],
+    };
+    render(ExperienceEmploymentCard, { props: baseProps(withAtom) });
+    await fireEvent.click(screen.getByRole('button', { name: /1 achievement/ }));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit achievement' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Achievement')));
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit achievement' })));
   });
 });

@@ -2,8 +2,8 @@
 // and the one ordering rule that undoing a run has to obey. Kept Svelte-free so the panel
 // and the page share one reading of a report and the ordering is unit-testable.
 
-import type { AutopilotEntry, AutopilotStatus } from '$lib/generated/contracts';
-import type { OpeningAction } from '$lib/assistant/presets';
+import type { AutopilotEntry, AutopilotStatus } from '#lib/generated/contracts.js';
+import type { OpeningAction } from '#lib/assistant/presets.js';
 
 /**
  * What a tailoring workspace offers while its conversation is EMPTY.
@@ -27,6 +27,23 @@ export function openingActions(): OpeningAction[] {
       label: 'Walk me through it',
       kind: 'message',
       text: "Let's tailor my CV for this role — review the match analysis and walk me through the gaps.",
+    },
+  ];
+}
+
+/** What the BASE CV conversation offers while it is empty. Both are plain messages: with no
+ *  vacancy there is no unattended "tailor it for me" run, and nothing is sent until one is chosen. */
+export function baseOpeningActions(): OpeningAction[] {
+  return [
+    {
+      label: 'Tighten my summary',
+      kind: 'message',
+      text: 'Read my CV and make my summary shorter and sharper, without adding anything I have not said.',
+    },
+    {
+      label: 'Review my CV',
+      kind: 'message',
+      text: 'Read my CV and tell me what you would improve first — wording, structure, length — then ask before changing anything.',
     },
   ];
 }
@@ -67,6 +84,8 @@ export function statusMeta(status: AutopilotStatus): StatusMeta {
       return { label: 'From what you told me', tone: 'closed' };
     case 'open':
       return { label: 'Nothing on file yet', tone: 'open' };
+    case 'partial':
+      return { label: 'Partially supported', tone: 'open' };
     case 'not_reached':
       return { label: 'Not reached', tone: 'skipped' };
     default:

@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import RecruitersView from '$lib/components/RecruitersView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { RECRUITERS_FAQ } from '$lib/recruitersFaq';
-  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '$lib/seo';
+  import RecruitersView from '#lib/components/RecruitersView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { RECRUITERS_FAQ } from '#lib/recruitersFaq.js';
+  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/recruiters`);
@@ -13,16 +13,16 @@
     jsonLdScript([
       faqPageJsonLd(RECRUITERS_FAQ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'For recruiters', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="Post a job — hireme for recruiters"
-  description="Submit a tech job to hireme, the free, open-source IT job aggregator. Moderator-reviewed postings join one clean, searchable feed of developer roles."
+  title="Post tech jobs for free — HireMeToday for recruiters"
+  description="Publish tech vacancies for free. Review applications, track hiring stages, invite recruiters, email candidates, and see vacancy analytics in HireMeToday."
   {canonical}
 />
 

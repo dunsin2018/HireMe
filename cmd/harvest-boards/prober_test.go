@@ -2,13 +2,15 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"strings"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
+
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // errMissing is the sentinel the fake getter returns for an unmapped URL. In production the
@@ -81,9 +83,11 @@ func TestGreenhouseProbe(t *testing.T) {
 		"https://boards-api.greenhouse.io/v1/boards/acme/jobs":  `{"jobs":[{"id":1},{"id":2}]}`,
 		"https://boards-api.greenhouse.io/v1/boards/acme":       `{"name":"Acme Inc"}`,
 		"https://boards-api.greenhouse.io/v1/boards/empty/jobs": `{"jobs":[]}`,
-		// A board whose jobs endpoint works but metadata lacks a name falls back to the slug.
+		// A board whose jobs endpoint works but metadata states no name, or does not answer,
+		// reports none.
 		"https://boards-api.greenhouse.io/v1/boards/noname/jobs": `{"jobs":[{"id":7}]}`,
 		"https://boards-api.greenhouse.io/v1/boards/noname":      `{}`,
+		"https://boards-api.greenhouse.io/v1/boards/nometa/jobs": `{"jobs":[{"id":8}]}`,
 	}
 
 	cases := []struct {
@@ -93,7 +97,8 @@ func TestGreenhouseProbe(t *testing.T) {
 	}{
 		{"acme", "Acme Inc", 2},
 		{"empty", "", 0},
-		{"noname", "noname", 1},
+		{"noname", "", 1},
+		{"nometa", "", 1},
 		{"gone", "", 0}, // absent from greenhouse (getter error) => skip, not failure
 	}
 	for _, tc := range cases {
@@ -104,6 +109,36 @@ func TestGreenhouseProbe(t *testing.T) {
 		if name != tc.wantName || n != tc.wantN {
 			t.Errorf("%s: got (%q,%d), want (%q,%d)", tc.slug, name, n, tc.wantName, tc.wantN)
 		}
+	}
+}
+
+// A live board whose employer name could not be read reports "", so the seed's company labels it
+// and the corroboration gate does not test a board token the employer never chose.
+func TestAnUnreadableNameLeavesTheSeedCompany(t *testing.T) {
+	getter := fakeGetter{
+		"https://boards-api.greenhouse.io/v1/boards/acmeinc/jobs": `{"jobs":[{"id":1}]}`,
+		sources.GupyJobsURL + "?subdomain=acmeinc":                `{"data":[{"id":1}]}`,
+		"https://acmeinc.pandape.infojobs.com.br/Vacancies":       `<html><head><title>Vagas</title></head><body><span id="subTotal">1</span></body></html>`,
+	}
+	want := expectation{company: "Acme Inc"}
+	for provider, p := range map[string]prober{
+		"greenhouse": greenhouseProber{},
+		"gupy":       gupyProber{},
+		"pandape":    pandapeBrazilProber,
+	} {
+		t.Run(provider, func(t *testing.T) {
+			name, n, err := p.probe(context.Background(), getter, "acmeinc")
+			if err != nil || n != 1 {
+				t.Fatalf("probe = (%q, %d, %v), want a live board", name, n, err)
+			}
+			reason, err := mismatchReason(context.Background(), getter, p, "acmeinc", name, want)
+			if reason != "" || err != nil {
+				t.Errorf(`mismatchReason = (%q, %v), want ("", nil)`, reason, err)
+			}
+			if got := chooseCompany(name, want.company, "acmeinc"); got != "Acme Inc" {
+				t.Errorf("chooseCompany = %q, want the seed's company", got)
+			}
+		})
 	}
 }
 
@@ -183,6 +218,28 @@ func TestICIMSProbe(t *testing.T) {
 	}
 	if name, n, err := p.probe(context.Background(), vanity, "pppl-princeton.icims.com"); err != nil || name != "" || n != 1 {
 		t.Errorf("vanity: got (%q,%d,%v), want (\"\",1,nil)", name, n, err)
+	}
+
+	// A careers-home board serves a sitemap index whose sub-sitemap lists /jobs/<id>?lang=… locs,
+	// and the same loc form can sit in a flat urlset; the crawl reads both.
+	careersHome := fakeGetter{
+		"https://careers.example.com/sitemap.xml": `<?xml version="1.0" encoding="utf-8"?>` +
+			`<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` +
+			`<sitemap><loc>https://careers.example.com/sitemap1.xml</loc></sitemap></sitemapindex>`,
+		"https://careers.example.com/sitemap1.xml": icimsSitemap(
+			"https://careers.example.com/jobs/27897?lang=en-us",
+			"https://careers.example.com/jobs/27898?lang=en-us",
+			"https://careers.example.com/jobs/search",
+		),
+		"https://flat.example.com/sitemap.xml": icimsSitemap(
+			"https://flat.example.com/jobs/501?lang=en-us",
+		),
+	}
+	if name, n, err := p.probe(context.Background(), careersHome, "careers.example.com"); err != nil || name != "" || n != 2 {
+		t.Errorf("sitemap index: got (%q,%d,%v), want (\"\",2,nil)", name, n, err)
+	}
+	if name, n, err := p.probe(context.Background(), careersHome, "flat.example.com"); err != nil || name != "" || n != 1 {
+		t.Errorf("flat careers-home: got (%q,%d,%v), want (\"\",1,nil)", name, n, err)
 	}
 }
 
@@ -293,19 +350,6 @@ func TestNamelessProbers(t *testing.T) {
 			live: "acme", empty: "empty",
 		},
 		{
-			name: "teamtailor",
-			p:    teamtailorProber{},
-			getter: fakeGetter{
-				// Teamtailor serves its listing as HTML on every board, vendor sub-domain and
-				// employer domain alike — there is no JSON feed to ask. Live: a /jobs/<id>
-				// permalink. Empty: only the nav anchors, which must not be counted.
-				"https://careers.acme.com/jobs?page=1": `<html><body><a href="/jobs/1234-senior-go">Senior Go</a></body></html>`,
-				"https://careers.empty.com/jobs?page=1": `<html><body><a href="/jobs">All jobs</a>` +
-					`<a href="/departments">Departments</a></body></html>`,
-			},
-			live: "careers.acme.com", empty: "careers.empty.com",
-		},
-		{
 			name: "jobvite",
 			p:    jobviteProber{},
 			getter: fakeGetter{
@@ -356,120 +400,68 @@ func TestGemProbe(t *testing.T) {
 	}
 }
 
-// The workable/smartrecruiters/teamtailor probers carry a company name in their payload, so
-// a live board reports that name (not the slug); an empty or absent board is a ("",0,nil) skip.
-func TestNamedProbers(t *testing.T) {
-	cases := []struct {
-		name     string
-		p        prober
-		getter   fakeGetter
-		live     string
-		wantName string
-		empty    string
-	}{
-		{
-			name: "workable",
-			p:    workableProber{},
-			getter: fakeGetter{
-				"https://apply.workable.com/api/v1/widget/accounts/acme?details=true":  `{"name":"Acme Inc","jobs":[{"shortcode":"AB"}]}`,
-				"https://apply.workable.com/api/v1/widget/accounts/empty?details=true": `{"name":"Empty","jobs":[]}`,
-			},
-			live: "acme", wantName: "Acme Inc", empty: "empty",
-		},
-		{
-			name: "smartrecruiters",
-			p:    smartRecruitersProber{},
-			getter: fakeGetter{
-				"https://api.smartrecruiters.com/v1/companies/acme/postings?limit=1":  `{"totalFound":42,"content":[{"id":"1"}]}`,
-				"https://api.smartrecruiters.com/v1/companies/acme":                   `{"name":"Acme Inc"}`,
-				"https://api.smartrecruiters.com/v1/companies/empty/postings?limit=1": `{"totalFound":0,"content":[]}`,
-			},
-			live: "acme", wantName: "Acme Inc", empty: "empty",
-		},
-		{
-			// Teamtailor used to be listed here, on the strength of a JSON feed that returned a
-			// company name. The platform serves HTML on every board and no such feed exists, so
-			// this case asserted a shape only the fake ever produced. It now lives with the
-			// nameless probers, where it belongs.
-			name: "join",
-			p:    joinProber{},
-			getter: fakeGetter{
-				"https://join.com/api/public/companies/100/jobs?page=1&pageSize=1": `{"pagination":{"rowCount":7}}`,
-				"https://join.com/api/public/companies/100":                        `{"name":"Acme Inc"}`,
-				"https://join.com/api/public/companies/200/jobs?page=1&pageSize=1": `{"pagination":{"rowCount":0}}`,
-			},
-			live: "100", wantName: "Acme Inc", empty: "200",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			name, n, err := tc.p.probe(context.Background(), tc.getter, tc.live)
-			if err != nil || name != tc.wantName || n == 0 {
-				t.Errorf("live: got (%q,%d,%v), want (%q,>0,nil)", name, n, err, tc.wantName)
-			}
-			if name, n, err := tc.p.probe(context.Background(), tc.getter, tc.empty); err != nil || name != "" || n != 0 {
-				t.Errorf("empty: got (%q,%d,%v), want (\"\",0,nil)", name, n, err)
-			}
-			if name, n, err := tc.p.probe(context.Background(), tc.getter, "gone"); err != nil || name != "" || n != 0 {
-				t.Errorf("gone: got (%q,%d,%v), want (\"\",0,nil)", name, n, err)
-			}
-		})
+// A name-derived seed carries a bare company name, but a Teamtailor board is a HOST. Probing
+// the bare name asks for https://acme/jobs, which never resolves, and the prober reads that as
+// "no board" — so a whole harvest found nothing and reported answered=0 (2026-10-23, 57k
+// candidates). The vendor sub-domain is where a name-derived board lives; a token that already
+// names a host (an employer's own careers domain) is left alone.
+func TestTeamtailorBoardIDMapsABareNameToTheVendorHost(t *testing.T) {
+	for token, want := range map[string]string{
+		"acme":                "acme.teamtailor.com",
+		"acme.teamtailor.com": "acme.teamtailor.com",
+		"careers.acme.com":    "careers.acme.com",
+	} {
+		if got := (teamtailorProber{}).boardID(token); got != want {
+			t.Errorf("boardID(%q) = %q, want %q", token, got, want)
+		}
 	}
 }
 
-// Recruitee and Breezy are the two platforms in this tool whose public list endpoint carries
-// the employer's own name. Extracting it is what lets the corroboration gate fire for them at
-// all, so the name — not just the liveness count — is the assertion that matters.
-func TestNameReportingProbers(t *testing.T) {
-	t.Run("recruitee", func(t *testing.T) {
-		getter := fakeGetter{
-			"https://11bitstudios.recruitee.com/api/offers/": `{"offers":[{"id":1,"company_name":"11 bit studios"},{"id":2,"company_name":"11 bit studios"}]}`,
-			"https://empty.recruitee.com/api/offers/":        `{"offers":[]}`,
-		}
-		p := recruiteeProber{}
-		if name, n, err := p.probe(context.Background(), getter, "11bitstudios"); err != nil || name != "11 bit studios" || n != 2 {
-			t.Errorf("live: got (%q,%d,%v), want (\"11 bit studios\",2,nil)", name, n, err)
-		}
-		if name, n, err := p.probe(context.Background(), getter, "empty"); err != nil || name != "" || n != 0 {
-			t.Errorf("empty: got (%q,%d,%v), want (\"\",0,nil)", name, n, err)
-		}
-	})
-	t.Run("breezy", func(t *testing.T) {
-		getter := fakeGetter{
-			"https://accelone.breezy.hr/json": `[{"id":"a","company":{"name":"AccelOne"}},{"id":"b","company":{"name":"AccelOne"}}]`,
-			"https://empty.breezy.hr/json":    `[]`,
-		}
-		p := breezyProber{}
-		if name, n, err := p.probe(context.Background(), getter, "accelone"); err != nil || name != "AccelOne" || n != 2 {
-			t.Errorf("live: got (%q,%d,%v), want (\"AccelOne\",2,nil)", name, n, err)
-		}
-		if name, n, err := p.probe(context.Background(), getter, "empty"); err != nil || name != "" || n != 0 {
-			t.Errorf("empty: got (%q,%d,%v), want (\"\",0,nil)", name, n, err)
-		}
-	})
-}
-
-// TestApploiProberRejectsNonNumericSlug guards the fix for a confirmed live false-positive
-// (see #1884): api.apploi.com/v1/jobs?employer=<slug> answers a non-empty, "live" jobs list
-// even when slug isn't a real employer id — it silently ignores a value it can't parse. The
-// canned response below WOULD read as a live board if the guard were missing and the request
-// went out at all, so this test fails loudly if the numeric-slug check regresses.
-func TestApploiProberRejectsNonNumericSlug(t *testing.T) {
+// tibber.teamtailor.com answers with jobs.tibber.com's listing (a redirect the client follows).
+// Keeping the vendor host would register the same board twice and store every posting twice, so
+// a page whose og:url names another host is not a board at the probed host.
+func TestTeamtailorProbeSkipsAHostThatServesAnotherHostsBoard(t *testing.T) {
 	getter := fakeGetter{
-		"https://api.apploi.com/v1/jobs?employer=101-edu&limit=100": `{"data":[{"published":true,"archived":false}]}`,
+		"https://tibber.teamtailor.com/jobs?page=1": `<html><head>` +
+			`<meta property="og:url" content="https://jobs.tibber.com/jobs?page=1">` +
+			`<meta property="og:site_name" content="Tibber"></head>` +
+			`<body><a href="/jobs/1234-engineer">Engineer</a></body></html>`,
+		"https://acme.teamtailor.com/jobs?page=1": `<html><head>` +
+			`<meta property="og:url" content="https://acme.teamtailor.com/jobs?page=1">` +
+			`<meta property="og:site_name" content="Acme"></head>` +
+			`<body><a href="/jobs/1-engineer">Engineer</a></body></html>`,
 	}
-	if _, n, err := (apploiProber{}).probe(context.Background(), getter, "101-edu"); err != nil || n != 0 {
-		t.Errorf("got (%d,%v), want (0,nil) for a non-numeric slug", n, err)
+	if name, n, err := (teamtailorProber{}).probe(context.Background(), getter, "tibber.teamtailor.com"); err != nil || name != "" || n != 0 {
+		t.Errorf("redirected host: got (%q,%d,%v), want (\"\",0,nil)", name, n, err)
+	}
+	if name, n, err := (teamtailorProber{}).probe(context.Background(), getter, "acme.teamtailor.com"); err != nil || name != "Acme" || n != 1 {
+		t.Errorf("own host: got (%q,%d,%v), want (\"Acme\",1,nil)", name, n, err)
 	}
 }
 
-// TestApploiProberAcceptsNumericSlug confirms the guard doesn't also reject apploi's real
-// board-id shape.
-func TestApploiProberAcceptsNumericSlug(t *testing.T) {
-	getter := fakeGetter{
-		"https://api.apploi.com/v1/jobs?employer=55591&limit=100": `{"data":[{"published":true,"archived":false},{"published":false,"archived":true}]}`,
+// personioFeedOff answers every Personio XML feed with the 404 a tenant serves once it has
+// switched the feed off, and everything else from the canned map.
+type personioFeedOff struct{ fakeGetter }
+
+func (personioFeedOff) GetXML(_ context.Context, url string, _ any) error {
+	return &sources.StatusError{Method: "GET", Code: 404, URL: url}
+}
+
+// A tenant with its XML feed switched off still lists its jobs over search.json, which the
+// adapter falls back to — so the prober must accept it on that evidence (measured
+// 2026-10-25: 120 of 146 German tenants were reachable only this way).
+func TestPersonioProberAcceptsABoardListedOnlyOverSearchJSON(t *testing.T) {
+	g := personioFeedOff{fakeGetter{
+		"https://acme.jobs.personio.com/search.json":  `[{"id":1,"name":"Engineer"},{"id":2,"name":"Designer"}]`,
+		"https://empty.jobs.personio.com/search.json": `[]`,
+	}}
+	if _, n, _ := (personioProber{}).probe(context.Background(), g, "acme"); n != 2 {
+		t.Errorf("acme: count = %d, want 2 from search.json", n)
 	}
-	if _, n, err := (apploiProber{}).probe(context.Background(), getter, "55591"); err != nil || n != 1 {
-		t.Errorf("got (%d,%v), want (1,nil) for a numeric slug", n, err)
+	if _, n, _ := (personioProber{}).probe(context.Background(), g, "empty"); n != 0 {
+		t.Errorf("empty: count = %d, want 0", n)
+	}
+	if _, n, _ := (personioProber{}).probe(context.Background(), g, "gone"); n != 0 {
+		t.Errorf("gone: count = %d, want 0 when neither listing answers", n)
 	}
 }

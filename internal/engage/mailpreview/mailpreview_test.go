@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/mailpreview"
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/engage/mailpreview"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 // repoRoot is modroot.Find with this test's own failure handling, so the test can read

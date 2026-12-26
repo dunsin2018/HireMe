@@ -7,7 +7,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
 )
 
 func TestMapCVErrorProjectLooksLikeJobIsUnprocessableWithItsOwnMessage(t *testing.T) {

@@ -77,7 +77,7 @@ func TestRefreshCompanyFacets(t *testing.T) {
 		[]string{"north_america"}, []string{"us"}, `{}`)
 
 	t.Run("unions derived from open jobs only", func(t *testing.T) {
-		if _, err := q.RefreshCompanyFacets(ctx, RefreshCompanyFacetsParams{}); err != nil {
+		if _, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{}); err != nil {
 			t.Fatalf("refresh: %v", err)
 		}
 		if got := companyTextArray(t, pool, "acme", "regions"); !slices.Equal(got, []string{"asia", "europe"}) {
@@ -110,7 +110,7 @@ func TestRefreshCompanyFacets(t *testing.T) {
 	})
 
 	t.Run("re-running rewrites nothing", func(t *testing.T) {
-		rows, err := q.RefreshCompanyFacets(ctx, RefreshCompanyFacetsParams{})
+		rows, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{})
 		if err != nil {
 			t.Fatalf("refresh: %v", err)
 		}
@@ -122,7 +122,7 @@ func TestRefreshCompanyFacets(t *testing.T) {
 	t.Run("closing all jobs empties the facet arrays", func(t *testing.T) {
 		closeJobByExtID(t, pool, "acme:1")
 		closeJobByExtID(t, pool, "acme:2")
-		if _, err := q.RefreshCompanyFacets(ctx, RefreshCompanyFacetsParams{}); err != nil {
+		if _, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{}); err != nil {
 			t.Fatalf("refresh: %v", err)
 		}
 		for _, col := range []string{"regions", "countries", "domains", "company_types", "company_sizes"} {
@@ -133,12 +133,9 @@ func TestRefreshCompanyFacets(t *testing.T) {
 	})
 }
 
-// TestRefreshCompanyFacetsCountsConfirmedTechnicalJobs pins that RefreshCompanyFacets'
-// category-unresolved exclusion stays in step with search.CategoryUnresolved
-// (internal/search/search/document.go) after issue #2601: a company whose only open
-// job has no resolved category (dictionary or enrichment) but is_tech confidently true
-// must still be counted, or its page would show 0 open jobs while that same job is
-// live in search.
+// TestRefreshCompanyFacetsCountsConfirmedTechnicalJobs pins issue #2601: a company whose
+// only open job has no resolved category but is_tech confidently true must still be
+// counted, or its page would show 0 open jobs while that same job is live in search.
 func TestRefreshCompanyFacetsCountsConfirmedTechnicalJobs(t *testing.T) {
 	pool := startPostgres(t)
 	q := New(pool)
@@ -157,7 +154,7 @@ func TestRefreshCompanyFacetsCountsConfirmedTechnicalJobs(t *testing.T) {
 		t.Fatalf("insert job: %v", err)
 	}
 
-	if _, err := q.RefreshCompanyFacets(ctx, RefreshCompanyFacetsParams{}); err != nil {
+	if _, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{}); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	if got := companyTextArray(t, pool, "itonly", "regions"); !slices.Equal(got, []string{"europe"}) {
@@ -169,6 +166,59 @@ func TestRefreshCompanyFacetsCountsConfirmedTechnicalJobs(t *testing.T) {
 	}
 	if jobCount != 1 {
 		t.Errorf("job_count = %d, want 1", jobCount)
+	}
+}
+
+// TestRefreshCompanyFacetsSkipsUnseenPostings pins the count in step with search.Withheld's
+// unseen rule: a posting its source has not shown for longer than that source's window is
+// not in search, so it is not counted either — while a source given no window (telegram:
+// nothing re-crawls it) keeps its stale posting counted.
+func TestRefreshCompanyFacetsSkipsUnseenPostings(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+
+	if _, err := pool.Exec(ctx, "TRUNCATE companies, jobs RESTART IDENTITY CASCADE"); err != nil {
+		t.Fatalf("truncate: %v", err)
+	}
+	insertCompany(t, pool, "acme", "Acme")
+
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO jobs (source, external_id, url, title, public_slug, company_slug, regions, countries,
+		                   enrichment, description, category)
+		 VALUES ('greenhouse', 'acme:1', 'http://example.test/1', 'Backend Engineer', 'job-1', 'acme',
+		         '{europe}', '{de}', '{}', 'We are hiring.', 'backend'),
+		        ('greenhouse', 'acme:2', 'http://example.test/2', 'Data Engineer', 'job-2', 'acme',
+		         '{americas}', '{us}', '{}', 'We are hiring.', 'data'),
+		        ('telegram', 'chan:3', 'http://example.test/3', 'QA Engineer', 'job-3', 'acme',
+		         '{asia}', '{sg}', '{}', 'We are hiring.', 'qa')`); err != nil {
+		t.Fatalf("insert jobs: %v", err)
+	}
+	// When each posting was last seen is its activity row's.
+	if _, err := pool.Exec(ctx,
+		`UPDATE job_activity a
+		    SET last_seen_at = now() - CASE j.external_id WHEN 'acme:1' THEN interval '1 day'
+		                                                   WHEN 'acme:2' THEN interval '15 days'
+		                                                   ELSE interval '40 days' END
+		   FROM jobs j WHERE j.id = a.job_id`); err != nil {
+		t.Fatalf("stamp last_seen_at: %v", err)
+	}
+
+	if _, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{
+		UnseenSources: []string{"greenhouse"},
+		UnseenSeconds: []int64{14 * 24 * 3600},
+	}); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	var jobCount int
+	if err := pool.QueryRow(ctx, "SELECT job_count FROM companies WHERE slug = 'acme'").Scan(&jobCount); err != nil {
+		t.Fatalf("read job_count: %v", err)
+	}
+	if jobCount != 2 {
+		t.Errorf("job_count = %d, want 2 (the fresh greenhouse posting and the telegram one)", jobCount)
+	}
+	if got := companyTextArray(t, pool, "acme", "regions"); !slices.Equal(got, []string{"asia", "europe"}) {
+		t.Errorf("regions = %v, want [asia europe] — the unseen posting's region must not be offered", got)
 	}
 }
 
@@ -188,7 +238,7 @@ func TestRefreshCompanyFacetsIndustriesDerived(t *testing.T) {
 		t.Fatalf("truncate: %v", err)
 	}
 
-	mapping := RefreshCompanyFacetsParams{
+	mapping := refreshCompanyFacetsParams{
 		MappingDomains:    []string{"devtools", "fintech", "healthcare"},
 		MappingIndustries: []string{"developer-tools", "fintech", "healthcare"},
 	}
@@ -208,7 +258,7 @@ func TestRefreshCompanyFacetsIndustriesDerived(t *testing.T) {
 	insertJobWithFacets(t, pool, "wide:1", "wide",
 		[]string{"europe"}, []string{"de"}, `{"domains":["devtools","fintech","healthcare"]}`)
 
-	if _, err := q.RefreshCompanyFacets(ctx, mapping); err != nil {
+	if _, err := q.refreshCompanyFacets(ctx, mapping); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 
@@ -231,7 +281,7 @@ func TestRefreshCompanyFacetsIndustriesDerived(t *testing.T) {
 	})
 
 	t.Run("re-running rewrites nothing", func(t *testing.T) {
-		rows, err := q.RefreshCompanyFacets(ctx, mapping)
+		rows, err := q.refreshCompanyFacets(ctx, mapping)
 		if err != nil {
 			t.Fatalf("refresh: %v", err)
 		}

@@ -19,7 +19,7 @@ const (
 	rwbListURL    = "https://career.rwb.ru/crm-api/api/v1/pub/vacancies?limit=%d&offset=%d"
 	rwbDetailURL  = "https://career.rwb.ru/crm-api/api/v1/pub/vacancies/%d"
 	rwbVacancyURL = "https://career.rwb.ru/vacancies/%d"
-	rwbPageSize   = 200
+	rwbPageSize   = 50 // The API returns at most 50 even when range.limit echoes a larger request.
 )
 
 // NewRWB builds the Wildberries adapter over the given HTTP client.
@@ -28,7 +28,7 @@ func NewRWB(c JSONGetter) Source { return rwb{http: c} }
 func (rwb) Provider() string { return "rwb" }
 
 // rwb is single-company, so its config entries carry no board.
-func (rwb) boardless() {}
+func (rwb) Boardless() {}
 
 // rwbItem is one vacancy from the list response (no description here). The list carries the
 // city and employment types, which drive location and the remote flag.

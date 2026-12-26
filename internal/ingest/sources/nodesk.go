@@ -12,11 +12,11 @@ import (
 
 // nodesk adapts nodesk.co, a remote-jobs board. Boardless (one public RSS feed, no
 // per-tenant board) and multi-company, so it stays in the source facet and takes each
-// posting's company from the feed. All-remote board (live-verified: every posting's page
-// states it can be done remotely), so every posting is remote.
+// posting's company from the feed. All-remote board (every posting's page states it can be done
+// remotely), so every posting is remote.
 //
-// The feed's <description> is only the opening blurb (confirmed live: ~700 chars vs. the
-// ~7000-char full posting), not the body — so each item gets a per-posting detail fetch for
+// The feed's <description> is only the opening blurb, not the body, so each item gets a
+// per-posting detail fetch for
 // its page's schema.org JobPosting ld+json, same as breezy/teamtailor. A failed or
 // description-less detail fetch falls back to the feed's short blurb rather than dropping the
 // posting, since unlike breezy's listing (which carries nothing) the feed already gives a
@@ -47,9 +47,9 @@ func NewNoDesk(c nodeskHTTP) Source { return nodesk{http: c} }
 
 func (nodesk) Provider() string { return "nodesk" }
 
-func (nodesk) boardless() {}
+func (nodesk) Boardless() {}
 
-func (nodesk) aggregator() {}
+func (nodesk) Aggregator() {}
 
 // nodeskItem is one RSS <item>: the title is "Role at Company", description is the plain-text
 // body, and guid is the native posting id (same value as link).
@@ -94,10 +94,16 @@ func (s nodesk) detail(ctx context.Context, it nodeskItem) (Job, bool) {
 		return job, true
 	}
 	var p struct {
-		Description string `json:"description"`
+		Description  string `json:"description"`
+		ValidThrough string `json:"validThrough"`
 	}
-	if ldJobPosting(root, &p) && p.Description != "" {
-		job.Description = sanitizeHTML(xhtml.UnescapeString(p.Description))
+	if ldJobPosting(root, &p) {
+		if p.Description != "" {
+			job.Description = sanitizeHTML(xhtml.UnescapeString(p.Description))
+		}
+		// An expired posting stays up under 200 and leaves the newest-items feed long before,
+		// so its stated deadline is what closes it.
+		job.ApplicationDeadline = helloworkDeadline(p.ValidThrough)
 	}
 	return job, true
 }

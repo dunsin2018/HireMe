@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -21,7 +22,7 @@ const (
       extId
       title
       locations { city isoCountry isRemote }
-      job { locationType }
+      job { locationType employmentType department { name } }
     }
   }
 }`
@@ -35,18 +36,13 @@ const (
 )
 
 // gemSweepGrace narrows the unseen sweep below the 48h default: unlike a slice-crawled source,
-// gem lists a board's WHOLE posting set on every run (confirmed live 2026-09-05 — a 3054-posting
-// crawl every hour, one board's disappearance immediately reflected in the next), so an unseen
-// posting is real evidence of removal, not a page the crawl merely hasn't reached yet, without
-// needing to touch the shared default that workday/smartrecruiters rely on for their own, much
-// slower crawl completion (see cmd/ingest/coverage.go's measured jitter).
+// gem lists a board's WHOLE posting set on every run, so an unseen
+// posting is real evidence of removal, not a page the crawl has not reached. The shared default
+// stays for workday/smartrecruiters, whose crawls complete much more slowly.
 //
-// 24h, not something tighter to match the hourly cadence, for two reasons that have no measured
-// number behind them yet (unlike whatjobs' drift-depth-derived window): the shared ingest-slot
-// pool can skip a run outright when the fleet's 10 concurrency slots are all busy (observed twice
-// in one day), and cmd/ingest's sweep cutoff is a single `now()` taken after the whole crawl
-// finishes while each job's own `last_seen_at` is stamped mid-crawl — a slow run narrows that gap
-// further still. Revisit with a real measurement if either bound turns out to matter in practice.
+// 24h rather than tighter to match the hourly cadence, because the shared ingest-slot pool can
+// skip a run outright when all slots are busy, and cmd/ingest's sweep cutoff is one `now()`
+// taken after the crawl while each job's `last_seen_at` is stamped mid-crawl.
 const gemSweepGrace = 24 * time.Hour
 
 // gem adapts Gem's public job-board GraphQL API. Its list endpoint carries no description,
@@ -61,7 +57,7 @@ func NewGem(c JSONPoster) Source { return gem{http: c} }
 
 func (gem) Provider() string { return "gem" }
 
-func (gem) sweepGrace() time.Duration { return gemSweepGrace }
+func (gem) SweepGrace() time.Duration { return gemSweepGrace }
 
 // gemRequest is a GraphQL request body. Both operations share this shape; the variables
 // carry boardId (and, for detail, extId).
@@ -89,7 +85,23 @@ type gemPosting struct {
 	} `json:"locations"`
 	Job struct {
 		LocationType string `json:"locationType"`
+		// EmploymentType is the job's enum: FULL_TIME, PART_TIME and CONTRACT were observed
+		// across 40 boards (2026-11-24).
+		EmploymentType string `json:"employmentType"`
+		Department     struct {
+			Name string `json:"name"`
+		} `json:"department"`
 	} `json:"job"`
+}
+
+// gemEmploymentType maps Gem's employmentType enum onto the HireMeToday vocabulary. Gem spells
+// contract work CONTRACT, which the schema.org mapper does not know; the rest is schema.org's
+// spelling. An unknown value maps to "".
+func gemEmploymentType(t string) string {
+	if strings.EqualFold(strings.TrimSpace(t), "CONTRACT") {
+		return "contract"
+	}
+	return schemaEmploymentType(t)
 }
 
 func (g gem) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
@@ -163,5 +175,8 @@ func (g gem) detail(ctx context.Context, e CompanyEntry, p gemPosting) (Job, boo
 		Remote:      remote || p.Job.LocationType == "REMOTE",
 		WorkMode:    workplaceTypeMode(p.Job.LocationType),
 		PostedAt:    parseEpochSeconds(int64(resp.Data.Posting.FirstPublishedTsSec)),
+		// The department the board files the posting under, verbatim.
+		Team:           strings.TrimSpace(p.Job.Department.Name),
+		EmploymentType: gemEmploymentType(p.Job.EmploymentType),
 	}, true
 }

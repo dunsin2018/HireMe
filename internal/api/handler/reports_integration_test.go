@@ -9,7 +9,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +16,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/engage/report"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/report"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestReportsEndToEnd(t *testing.T) {
@@ -69,10 +69,8 @@ func TestReportsEndToEnd(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
 	requireMod := auth.RequireRole(queries, "moderator")
-	app.Post("/api/v1/jobs/:slug/reports", keyAuth, h.CreateReport)
-	app.Get("/api/v1/reports", keyAuth, requireMod, h.ListPendingReports)
-	app.Post("/api/v1/reports/:id/resolve", keyAuth, requireMod, h.ResolveReport)
-	app.Post("/api/v1/reports/:id/dismiss", keyAuth, requireMod, h.DismissReport)
+	h.register(app.Group("/api/v1"), middleware{key: keyAuth, moderator: requireMod},
+		newContract(contractHandlers{reportHandlers: h}))
 
 	req := func(method, path, cookie, body string) *http.Request {
 		var r *http.Request

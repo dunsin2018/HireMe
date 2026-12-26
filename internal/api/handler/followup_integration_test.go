@@ -12,7 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // appliedDaysAgo backdates an application so it lands on the far side of its stage's threshold.
@@ -86,6 +86,12 @@ func TestFollowUpDraft_PrefillsTheRecipientFromLinkedMail(t *testing.T) {
 		 VALUES ($1,'fu-1','t-1','mara@acme.test','Mara Lin','Re: your application','...',$2,'test',$3)`,
 		f.userID, time.Now().Add(-30*24*time.Hour), jid); err != nil {
 		t.Fatalf("seed mail: %v", err)
+	}
+
+	if _, err := f.pool.Exec(context.Background(),
+		`INSERT INTO emails (user_id,external_id,thread_id,from_addr,received_at,source,job_id,direction)
+		 VALUES ($1,'fu-sent','t-1','fu-replied@example.test',now(),'gmail',$2,'outgoing')`, f.userID, jid); err != nil {
+		t.Fatal(err)
 	}
 
 	status, body := f.callKey(fiber.MethodGet, "/api/v1/me/tracking/followup-replied/followup", nil)

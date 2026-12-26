@@ -14,7 +14,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http/httptest"
 	neturl "net/url"
@@ -24,10 +23,11 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/dict/industrytag"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/dict/industrytag"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func TestListCompaniesIndustryFacetReadsBothColumns(t *testing.T) {
@@ -92,7 +92,7 @@ func TestListCompaniesIndustryFacetReadsBothColumns(t *testing.T) {
 
 	h := &companiesHandlers{queries: db.New(pool)}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/companies", h.ListCompanies)
+	mountCompaniesContract(app, h)
 
 	query := func(t *testing.T, url string) (slugs []string, total float64) {
 		t.Helper()

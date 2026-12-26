@@ -87,57 +87,77 @@ const getNudgeForDelivery = `-- name: GetNudgeForDelivery :one
 SELECT n.id, n.user_id, n.job_id, n.kind,
        j.title, j.company, j.public_slug, j.url,
        (j.closed_at IS NULL)::bool AS job_open,
+       -- The same pending_review predicate ListAutoApplyReviewReadyCandidates matches on, so a
+       -- review-ready nudge held by quiet hours or a retry is dropped once the entry is decided.
+       -- created_at = episode_key: a re-queued entry is a new episode with its own nudge.
+       EXISTS(SELECT 1 FROM auto_apply_queue q
+               WHERE q.user_id = n.user_id AND q.job_id = n.job_id
+                 AND q.created_at = n.episode_key
+                 AND q.review_decision IS NULL AND q.tailored_cv_id IS NOT NULL
+                 AND q.resolved_preview IS NOT NULL AND q.blocked_at IS NULL
+                 AND q.failed_at IS NULL)::bool AS auto_apply_review_pending,
+       COALESCE(n.episode_key = j.closed_at, false)::bool AS job_closed_episode_current,
        COALESCE(ns.enabled, false)::bool AS notifications_enabled,
+       -- A missing row and an explicit enabled = false read the same above; apply-pending,
+       -- sent without the opt-in, must still honour the second (the unsubscribe link).
+       (ns.user_id IS NOT NULL)::bool AS has_notification_settings,
        COALESCE(ns.channels, '{}'::text[]) AS channels,
        ns.quiet_hours_start AS quiet_hours_start,
        ns.quiet_hours_end AS quiet_hours_end,
        a.stage,
+       a.applied_at,
        (a.user_id IS NOT NULL)::bool AS application_exists,
-       GREATEST(a.applied_at, mail.newest_mail_at)::timestamptz AS last_activity_at,
+       -- The same last-activity rule ListFollowUpCandidates matched on: the shared
+       -- application_last_activity (0324), so the re-check before send reaches the verdict
+       -- MATCH did. A missing applications row (LEFT JOIN, no match) yields NULL, as before.
+       application_last_activity(a)::timestamptz AS last_activity_at,
        COALESCE(mail.suggestion_pending, false)::boolean AS has_pending_suggestion,
-       u.email AS account_email,
+       mail_recipient(u.email, u.email_verified, u.last_active_at, u.banned_at)::text AS account_email,
        u.timezone AS timezone,
        tl.chat_id AS telegram_chat_id,
-       EXISTS(SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = n.user_id) AS has_push_device
+       (u.banned_at IS NULL AND EXISTS(SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = n.user_id))::boolean AS has_push_device
 FROM application_nudges n
 JOIN jobs j ON j.id = n.job_id
 JOIN users u ON u.id = n.user_id
 LEFT JOIN notification_settings ns ON ns.user_id = n.user_id
 LEFT JOIN applications a ON a.user_id = n.user_id AND a.job_id = n.job_id
-LEFT JOIN telegram_links tl ON tl.user_id = n.user_id
+LEFT JOIN telegram_links tl ON tl.user_id = n.user_id AND u.banned_at IS NULL
 LEFT JOIN LATERAL (
-    SELECT max(e.received_at) FILTER (WHERE e.job_id = n.job_id)               AS newest_mail_at,
-           bool_or(e.suggested_job_id = n.job_id AND e.application_id IS NULL) AS suggestion_pending
+    SELECT bool_or(e.suggested_job_id = n.job_id AND e.application_id IS NULL) AS suggestion_pending
       FROM emails e
      WHERE e.user_id = n.user_id
-       AND (e.job_id = n.job_id OR e.suggested_job_id = n.job_id)
-       AND e.deleted_at IS NULL
+       AND e.suggested_job_id = n.job_id AND e.application_id IS NULL
+       AND e.deleted_at IS NULL AND e.direction = 'incoming'
 ) mail ON true
 WHERE n.id = $1
 `
 
 type GetNudgeForDeliveryRow struct {
-	ID                   int64              `json:"id"`
-	UserID               int64              `json:"user_id"`
-	JobID                int64              `json:"job_id"`
-	Kind                 string             `json:"kind"`
-	Title                string             `json:"title"`
-	Company              string             `json:"company"`
-	PublicSlug           string             `json:"public_slug"`
-	URL                  string             `json:"url"`
-	JobOpen              bool               `json:"job_open"`
-	NotificationsEnabled bool               `json:"notifications_enabled"`
-	Channels             []string           `json:"channels"`
-	QuietHoursStart      pgtype.Time        `json:"quiet_hours_start"`
-	QuietHoursEnd        pgtype.Time        `json:"quiet_hours_end"`
-	Stage                pgtype.Text        `json:"stage"`
-	ApplicationExists    bool               `json:"application_exists"`
-	LastActivityAt       pgtype.Timestamptz `json:"last_activity_at"`
-	HasPendingSuggestion bool               `json:"has_pending_suggestion"`
-	AccountEmail         string             `json:"account_email"`
-	Timezone             pgtype.Text        `json:"timezone"`
-	TelegramChatID       pgtype.Int8        `json:"telegram_chat_id"`
-	HasPushDevice        bool               `json:"has_push_device"`
+	ID                      int64              `json:"id"`
+	UserID                  int64              `json:"user_id"`
+	JobID                   int64              `json:"job_id"`
+	Kind                    string             `json:"kind"`
+	Title                   string             `json:"title"`
+	Company                 string             `json:"company"`
+	PublicSlug              string             `json:"public_slug"`
+	URL                     string             `json:"url"`
+	JobOpen                 bool               `json:"job_open"`
+	AutoApplyReviewPending  bool               `json:"auto_apply_review_pending"`
+	JobClosedEpisodeCurrent bool               `json:"job_closed_episode_current"`
+	NotificationsEnabled    bool               `json:"notifications_enabled"`
+	HasNotificationSettings bool               `json:"has_notification_settings"`
+	Channels                []string           `json:"channels"`
+	QuietHoursStart         pgtype.Time        `json:"quiet_hours_start"`
+	QuietHoursEnd           pgtype.Time        `json:"quiet_hours_end"`
+	Stage                   pgtype.Text        `json:"stage"`
+	AppliedAt               pgtype.Timestamptz `json:"applied_at"`
+	ApplicationExists       bool               `json:"application_exists"`
+	LastActivityAt          pgtype.Timestamptz `json:"last_activity_at"`
+	HasPendingSuggestion    bool               `json:"has_pending_suggestion"`
+	AccountEmail            string             `json:"account_email"`
+	Timezone                pgtype.Text        `json:"timezone"`
+	TelegramChatID          pgtype.Int8        `json:"telegram_chat_id"`
+	HasPushDevice           bool               `json:"has_push_device"`
 }
 
 // The re-check-before-send context for one nudge: the job display fields, the
@@ -145,7 +165,7 @@ type GetNudgeForDeliveryRow struct {
 // snapshotted, so a change between MATCH and DELIVER takes effect immediately),
 // live destinations, the account's live quiet-hours window (timezone +
 // notification_settings' quiet_hours_start/end, checked by
-// internal/application/deliverywindow before send), and the application's CURRENT
+// internal/engage/deliverywindow before send), and the application's CURRENT
 // stage/last-activity/pending-suggestion so the worker can recompute the
 // triggering condition rather than trust what MATCH saw. job_open lets the
 // worker cancel a nudge for a job that has since closed. application_exists
@@ -166,11 +186,15 @@ func (q *Queries) GetNudgeForDelivery(ctx context.Context, id int64) (GetNudgeFo
 		&i.PublicSlug,
 		&i.URL,
 		&i.JobOpen,
+		&i.AutoApplyReviewPending,
+		&i.JobClosedEpisodeCurrent,
 		&i.NotificationsEnabled,
+		&i.HasNotificationSettings,
 		&i.Channels,
 		&i.QuietHoursStart,
 		&i.QuietHoursEnd,
 		&i.Stage,
+		&i.AppliedAt,
 		&i.ApplicationExists,
 		&i.LastActivityAt,
 		&i.HasPendingSuggestion,
@@ -182,10 +206,82 @@ func (q *Queries) GetNudgeForDelivery(ctx context.Context, id int64) (GetNudgeFo
 	return i, err
 }
 
+const listApplyPendingCandidates = `-- name: ListApplyPendingCandidates :many
+SELECT a.user_id, a.job_id, a.created_at
+FROM applications a
+JOIN jobs j ON j.id = a.job_id AND j.closed_at IS NULL
+WHERE a.stage = 'preparing'
+  AND a.applied_at IS NULL
+  AND a.created_at < now() - make_interval(days => $1::int)
+  AND a.created_at > now() - make_interval(days => $2::int)
+  AND NOT EXISTS (
+      SELECT 1 FROM notification_settings ns
+       WHERE ns.user_id = a.user_id AND NOT ns.enabled)
+  -- Auto-apply puts a job on the board at 'preparing' when an attempt starts, and has its
+  -- own reminders for that attempt (review-ready, blocked, failed). A queue row of any
+  -- state means auto-apply owns this application, so it is not one the candidate left.
+  AND NOT EXISTS (
+      SELECT 1 FROM auto_apply_queue q
+       WHERE q.user_id = a.user_id AND q.job_id = a.job_id)
+  AND NOT EXISTS (
+      SELECT 1 FROM application_nudges n
+       WHERE n.user_id = a.user_id AND n.kind = 'apply_pending'
+         AND n.status <> 'cancelled'
+         AND COALESCE(n.delivered_at, n.created_at) > now() - make_interval(days => $3::int))
+`
+
+type ListApplyPendingCandidatesParams struct {
+	MinAgeDays   int32 `json:"min_age_days"`
+	WindowDays   int32 `json:"window_days"`
+	CooldownDays int32 `json:"cooldown_days"`
+}
+
+type ListApplyPendingCandidatesRow struct {
+	UserID    int64              `json:"user_id"`
+	JobID     pgtype.Int8        `json:"job_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Applications the candidate prepared (a CV tailored for the job, stage 'preparing') and
+// never sent, on a job still open, at least min_age_days old so somebody mid-way through
+// is left alone, and inside the window so a first deploy does not mail the backlog. The
+// application's created_at is the episode: one reminder per prepared application.
+//
+// A cooldown per ACCOUNT, not per application: an account reminded within cooldown_days
+// matches nothing, so applications crossing min_age_days on different days still reach
+// one mail every few days rather than one a pass. Everything matched in the same pass
+// shares that pass's mail, because the runner batches by (account, kind).
+//
+// No opt-in required: the candidate started each of these, like an auto-apply attempt,
+// and most accounts never saved a notification rule. An account whose activity group is
+// OFF is skipped, though: the activity unsubscribe link writes enabled = false, and a row
+// left false for any other reason is read the same way, since the two cannot be told apart.
+//
+// The cooldown counts a reminder that is still pending or was delivered, from its
+// delivery when there was one: a cancelled reminder never reached anybody.
+func (q *Queries) ListApplyPendingCandidates(ctx context.Context, arg ListApplyPendingCandidatesParams) ([]ListApplyPendingCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listApplyPendingCandidates, arg.MinAgeDays, arg.WindowDays, arg.CooldownDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListApplyPendingCandidatesRow{}
+	for rows.Next() {
+		var i ListApplyPendingCandidatesRow
+		if err := rows.Scan(&i.UserID, &i.JobID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutoApplyBlockedCandidates = `-- name: ListAutoApplyBlockedCandidates :many
 SELECT q.user_id, q.job_id, q.blocked_at
 FROM auto_apply_queue q
-JOIN notification_settings ns ON ns.user_id = q.user_id AND ns.enabled
 WHERE q.blocked_at IS NOT NULL
   AND q.failed_at IS NULL
   AND q.blocked_at > now() - make_interval(days => $1::int)
@@ -231,7 +327,6 @@ func (q *Queries) ListAutoApplyBlockedCandidates(ctx context.Context, windowDays
 const listAutoApplyFailedCandidates = `-- name: ListAutoApplyFailedCandidates :many
 SELECT q.user_id, q.job_id, q.failed_at
 FROM auto_apply_queue q
-JOIN notification_settings ns ON ns.user_id = q.user_id AND ns.enabled
 WHERE q.failed_at IS NOT NULL
   AND q.failed_at > now() - make_interval(days => $1::int)
 `
@@ -269,10 +364,53 @@ func (q *Queries) ListAutoApplyFailedCandidates(ctx context.Context, windowDays 
 	return items, nil
 }
 
+const listAutoApplyReviewReadyCandidates = `-- name: ListAutoApplyReviewReadyCandidates :many
+SELECT q.user_id, q.job_id, q.created_at
+FROM auto_apply_queue q
+JOIN jobs j ON j.id = q.job_id AND j.closed_at IS NULL
+WHERE q.review_decision IS NULL
+  AND q.tailored_cv_id IS NOT NULL
+  AND q.resolved_preview IS NOT NULL
+  AND q.blocked_at IS NULL
+  AND q.failed_at IS NULL
+  AND q.created_at > now() - make_interval(days => $1::int)
+`
+
+type ListAutoApplyReviewReadyCandidatesRow struct {
+	UserID    int64              `json:"user_id"`
+	JobID     int64              `json:"job_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
+// Queue entries waiting for the candidate's approval: tailored, previewed, undecided,
+// and neither parked nor dead-lettered (the predicate DeriveStatus calls
+// pending_review), on a job still open. The entry's created_at is the episode, so a
+// re-tailor that recomputes the preview does not nudge again. Bounded to a recency
+// window on created_at for the same first-deploy reason as the other candidate scans.
+func (q *Queries) ListAutoApplyReviewReadyCandidates(ctx context.Context, windowDays int32) ([]ListAutoApplyReviewReadyCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listAutoApplyReviewReadyCandidates, windowDays)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAutoApplyReviewReadyCandidatesRow{}
+	for rows.Next() {
+		var i ListAutoApplyReviewReadyCandidatesRow
+		if err := rows.Scan(&i.UserID, &i.JobID, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutoApplySubmittedCandidates = `-- name: ListAutoApplySubmittedCandidates :many
+
 SELECT ev.user_id, ev.job_id, ev.occurred_at
 FROM application_events ev
-JOIN notification_settings ns ON ns.user_id = ev.user_id AND ns.enabled
 WHERE ev.kind = 'applied'
   AND ev.source = 'auto_apply'
   AND ev.retracted_at IS NULL
@@ -286,6 +424,10 @@ type ListAutoApplySubmittedCandidatesRow struct {
 	OccurredAt pgtype.Timestamptz `json:"occurred_at"`
 }
 
+// The four auto-apply outcome scans below do not require notification_settings.enabled:
+// the candidate started the attempt, so its outcome is a transactional notice, not an
+// opt-in nudge (most auto-apply users never saved a notification rule). Delivery falls
+// back to email when they have no channel (Runner.channelsFor).
 // application_events rows auto-apply itself wrote on a successful, unattended
 // submission (kind='applied', source='auto_apply' — distinct from a candidate's
 // own manual "did you apply?" confirmation, which is source='user'/'assistant').
@@ -315,22 +457,20 @@ func (q *Queries) ListAutoApplySubmittedCandidates(ctx context.Context, windowDa
 
 const listFollowUpCandidates = `-- name: ListFollowUpCandidates :many
 SELECT a.user_id, a.job_id, a.stage,
-       GREATEST(a.applied_at, mail.newest_mail_at)::timestamptz AS last_activity_at,
+       application_last_activity(a)::timestamptz AS last_activity_at,
        COALESCE(mail.suggestion_pending, false)::boolean AS has_pending_suggestion
 FROM applications a
 JOIN notification_settings ns ON ns.user_id = a.user_id AND ns.enabled
 JOIN jobs j ON j.id = a.job_id AND j.closed_at IS NULL
 LEFT JOIN LATERAL (
-    SELECT max(e.received_at) FILTER (WHERE e.job_id = a.job_id)                  AS newest_mail_at,
-           bool_or(e.suggested_job_id = a.job_id AND e.application_id IS NULL)    AS suggestion_pending
+    SELECT bool_or(e.suggested_job_id = a.job_id AND e.application_id IS NULL)    AS suggestion_pending
       FROM emails e
      WHERE e.user_id = a.user_id
-       AND (e.job_id = a.job_id OR e.suggested_job_id = a.job_id)
-       AND e.deleted_at IS NULL
+       AND e.suggested_job_id = a.job_id AND e.application_id IS NULL
+       AND e.deleted_at IS NULL AND e.direction = 'incoming'
 ) mail ON true
 WHERE a.applied_at IS NOT NULL
-  AND GREATEST(a.applied_at, mail.newest_mail_at)
-      > now() - make_interval(days => $1::int)
+  AND application_last_activity(a) > now() - make_interval(days => $1::int)
 `
 
 type ListFollowUpCandidatesRow struct {
@@ -347,6 +487,11 @@ type ListFollowUpCandidatesRow struct {
 // backlog as nudges). Returns the raw ingredients for silence.StateFor —
 // the silence verdict itself is a Go-side decision, not a SQL one, same as every
 // other silence-state reader in this codebase.
+//
+// The activity clock is application_last_activity (0324), the one definition the
+// board, the drawer, the weekly digest and the ghost signal read. The JOIN below
+// still requires an OPEN posting: a closed application is settled by
+// SettleClosedApplications and is nobody's to chase.
 func (q *Queries) ListFollowUpCandidates(ctx context.Context, windowDays int32) ([]ListFollowUpCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, listFollowUpCandidates, windowDays)
 	if err != nil {
@@ -404,53 +549,6 @@ func (q *Queries) ListInterviewPrepCandidates(ctx context.Context, windowDays in
 	for rows.Next() {
 		var i ListInterviewPrepCandidatesRow
 		if err := rows.Scan(&i.UserID, &i.JobID, &i.OccurredAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listJobClosedCandidates = `-- name: ListJobClosedCandidates :many
-SELECT a.user_id, a.job_id, a.stage, j.closed_at
-FROM applications a
-JOIN notification_settings ns ON ns.user_id = a.user_id AND ns.enabled
-JOIN jobs j ON j.id = a.job_id
-WHERE a.applied_at IS NOT NULL
-  AND j.closed_at IS NOT NULL
-  AND j.closed_at > now() - make_interval(days => $1::int)
-`
-
-type ListJobClosedCandidatesRow struct {
-	UserID   int64              `json:"user_id"`
-	JobID    pgtype.Int8        `json:"job_id"`
-	Stage    pgtype.Text        `json:"stage"`
-	ClosedAt pgtype.Timestamptz `json:"closed_at"`
-}
-
-// Jobs that closed recently while the tracking user still has an application in a
-// non-terminal stage on them (any stage silence.ThresholdDays accrues
-// silence for — the same active/terminal split every other silence reader uses).
-// Bounded to a recency window on closed_at for the same first-deploy reason as
-// the other two candidate scans.
-func (q *Queries) ListJobClosedCandidates(ctx context.Context, windowDays int32) ([]ListJobClosedCandidatesRow, error) {
-	rows, err := q.db.Query(ctx, listJobClosedCandidates, windowDays)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListJobClosedCandidatesRow{}
-	for rows.Next() {
-		var i ListJobClosedCandidatesRow
-		if err := rows.Scan(
-			&i.UserID,
-			&i.JobID,
-			&i.Stage,
-			&i.ClosedAt,
-		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -545,4 +643,55 @@ WHERE id = $1
 func (q *Queries) ReleaseNudgeClaim(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, releaseNudgeClaim, id)
 	return err
+}
+
+const settleClosedApplications = `-- name: SettleClosedApplications :one
+WITH locked AS (
+    SELECT j.id, j.closed_at
+    FROM jobs j
+    WHERE j.closed_at IS NOT NULL
+      AND j.closed_reason <> 'native_source_pending'
+      AND EXISTS (
+          SELECT 1 FROM applications a
+          WHERE a.job_id = j.id
+            AND (a.stage IN ('preparing', 'applied', 'screening', 'responded', 'interview', 'offer')
+                 OR (a.stage IS NULL AND a.applied_at IS NOT NULL)))
+    ORDER BY j.id
+    FOR UPDATE OF j
+), expired AS (
+    UPDATE applications a
+    SET stage = 'expired'
+    FROM locked j
+    WHERE j.id = a.job_id
+      AND (a.stage IN ('preparing', 'applied', 'screening', 'responded', 'interview', 'offer')
+           OR (a.stage IS NULL AND a.applied_at IS NOT NULL))
+    RETURNING a.id, a.user_id, a.job_id, a.company_slug, j.closed_at
+), events AS (
+    INSERT INTO application_events (user_id, application_id, job_id, company_slug, kind, signal, occurred_at, source)
+    SELECT user_id, id, job_id, company_slug, 'stage_set', 'expired', now(), 'system'
+    FROM expired
+), nudges AS (
+    INSERT INTO application_nudges (user_id, job_id, kind, episode_key)
+    SELECT e.user_id, e.job_id, 'job_closed', e.closed_at
+    FROM expired e
+    JOIN notification_settings ns ON ns.user_id = e.user_id AND ns.enabled
+    WHERE e.closed_at > now() - make_interval(days => $1::int)
+    ON CONFLICT (user_id, job_id, kind, episode_key) DO NOTHING
+    RETURNING user_id, job_id, episode_key
+)
+SELECT count(*) FROM nudges
+`
+
+// Settle every active tracked application whose listing closed, regardless of
+// notification settings, application date, or closure age. The update guard is
+// rechecked under the row lock, preserving outcomes set concurrently by a user.
+// Lock matching jobs first so a concurrent reopen cannot leave a stale closure.
+// Source-verification withdrawal does not expire applications or announce closure.
+// Events and notification records commit with the transition. Only notifications
+// have a recency window, so repairing old tracker entries does not flood inboxes.
+func (q *Queries) SettleClosedApplications(ctx context.Context, windowDays int32) (int64, error) {
+	row := q.db.QueryRow(ctx, settleClosedApplications, windowDays)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }

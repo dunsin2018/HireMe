@@ -9,13 +9,13 @@
 // the web's components call.
 
 import { getToken } from '../auth';
-import { getJob, type HireMeJob } from '../hireme';
+import { getJob, type FreehireJob } from '../HireMe';
 
-const cache = new Map<string, Promise<HireMeJob>>();
+const cache = new Map<string, Promise<FreehireJob>>();
 
 /** Fetch a job by slug, deduped by slug. A rejected fetch is evicted so a later
  *  render can retry instead of being stuck on the fallback for the whole session. */
-export function loadJob(slug: string): Promise<HireMeJob> {
+export function loadJob(slug: string): Promise<FreehireJob> {
   let p = cache.get(slug);
   if (!p) {
     p = fetchJob(slug);
@@ -27,7 +27,7 @@ export function loadJob(slug: string): Promise<HireMeJob> {
   return p;
 }
 
-async function fetchJob(slug: string): Promise<HireMeJob> {
+async function fetchJob(slug: string): Promise<FreehireJob> {
   const token = await getToken();
   if (!token) throw new Error('not signed in');
   return getJob(slug, token);

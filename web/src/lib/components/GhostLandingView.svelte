@@ -1,16 +1,16 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { Button } from '$lib/ui';
-  import Disclosure from '$lib/components/ghost/Disclosure.svelte';
-  import GateMatrix from '$lib/components/ghost/GateMatrix.svelte';
-  import GhostChecklist from '$lib/components/GhostChecklist.svelte';
-  import Prevalence from '$lib/components/ghost/Prevalence.svelte';
-  import SignalDiagram from '$lib/components/ghost/SignalDiagram.svelte';
-  import { NumberedGrid, SectionLabel } from '$lib/ui';
-  import { CRITERIA } from '$lib/ghost';
-  import type { Ghost } from '$lib/generated/contracts';
-  import { GHOST_FAQ } from '$lib/ghostFaq';
-  import { GHOST_SIGNALS } from '$lib/ghostSignals';
+  import { Button } from '#lib/ui/index.js';
+  import Disclosure from '#lib/components/ghost/Disclosure.svelte';
+  import GateMatrix from '#lib/components/ghost/GateMatrix.svelte';
+  import GhostChecklist from '#lib/components/GhostChecklist.svelte';
+  import Prevalence from '#lib/components/ghost/Prevalence.svelte';
+  import SignalDiagram from '#lib/components/ghost/SignalDiagram.svelte';
+  import { NumberedGrid, SectionLabel } from '#lib/ui/index.js';
+  import { CRITERIA } from '#lib/ghost.js';
+  import type { Ghost } from '#lib/generated/contracts.js';
+  import { GHOST_FAQ } from '#lib/ghostFaq.js';
+  import { GHOST_SIGNALS } from '#lib/ghostSignals.js';
 
   // The page a reader reaches from the "How this works" link on a marked job. They arrive
   // mid-question, having just seen a badge they did not understand, and the two things
@@ -49,14 +49,13 @@
        after the first screen must still have read it. -->
   <header class="flex flex-col items-start gap-10 lg:flex-row lg:gap-16">
     <div class="flex max-w-2xl flex-col gap-6">
-      <SectionLabel text="ghost jobs" />
+      <SectionLabel text="Ghost jobs" />
       <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">
-        Some postings are not being filled. hireme tells you which, and why it thinks so.
+        Some postings are not being filled. HireMeToday tells you which, and why it thinks so.
       </h1>
       <p class="text-base leading-relaxed text-muted-foreground">
-        You can't tell by looking at the page. An hour spent on one is work you'll never
-        hear back about. So hireme checks two things it can actually see: how the posting
-        behaves, and what happened to people who applied.
+        You can't tell by looking at the page. An hour spent on one is work you'll never hear back about. So HireMeToday
+        checks two things it can actually see: how the posting behaves, and what happened to people who applied.
       </p>
 
       <!-- Two lines, not a section. The limit on the claim is the feature's most
@@ -66,24 +65,21 @@
         <div>
           <dt class="inline font-medium">We check —</dt>
           <dd class="inline text-muted-foreground">
-            how long the job has been up, how often it's reposted, whether the company's own
-            careers page lists it, and whether people who applied got an answer.
+            how long the job has been up, how often it's reposted, whether the company's own careers page lists it, and
+            whether people who applied got an answer.
           </dd>
         </div>
         <div>
           <dt class="inline font-medium text-muted-foreground">We never say —</dt>
           <dd class="inline text-muted-foreground">
-            that a company isn't really hiring. That's about what someone meant to do, and
-            we can't see that.
+            that a company isn't really hiring. That's about what someone meant to do, and we can't see that.
           </dd>
         </div>
       </dl>
 
       <div class="flex flex-wrap gap-3">
         <Button href={resolve('/jobs')} variant="primary" size="lg">Browse jobs</Button>
-        <Button href={resolve('/my/tracking')} variant="ghost" size="lg">
-          Track your applications
-        </Button>
+        <Button href={resolve('/my/tracking')} variant="ghost" size="lg">Track your applications</Button>
       </div>
     </div>
 
@@ -92,12 +88,11 @@
 
   <!-- The four criteria, each with its own picture. -->
   <section class="flex flex-col gap-6">
-    <SectionLabel text="what lights the mark" />
+    <SectionLabel text="What lights the mark" />
     <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      Two of them look at the <strong class="font-medium text-foreground">posting</strong>.
-      Two look at what happened to
-      <strong class="font-medium text-foreground">people who applied</strong>. Only the
-      second kind can tell you nobody is working on the job.
+      Two of them look at the <strong class="font-medium text-foreground">posting</strong>. Two look at what happened to
+      <strong class="font-medium text-foreground">people who applied</strong>. Only the second kind can tell you nobody
+      is working on the job.
     </p>
 
     <div class="grid gap-x-6 gap-y-8 sm:grid-cols-2">
@@ -137,7 +132,7 @@
        was the heaviest thing on the page, and the table already says what it demonstrated
        — the strongest wording sits in one corner, and the posting alone cannot reach it. -->
   <section class="flex flex-col gap-6">
-    <SectionLabel text="why the level is what it is" />
+    <SectionLabel text="Why the level is what it is" />
 
     <GateMatrix />
 
@@ -158,10 +153,9 @@
        gate are not restated here — the reports diagram above draws both, and saying it
        twice says it the second time more weakly. -->
   <section class="flex flex-col gap-5">
-    <SectionLabel text="your part" />
+    <SectionLabel text="Your part" />
     <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      The strongest signal is one only you can give: you applied and nobody answered. There
-      are two ways it reaches us.
+      The strongest signal is one only you can give: you applied and nobody answered. There are two ways it reaches us.
     </p>
     <NumberedGrid
       items={[
@@ -173,7 +167,7 @@
         {
           n: '02',
           title: 'Or connect a mailbox',
-          body: 'Then it happens on its own: hireme sees the reply arrive, or sees that it never did. Without a connected mailbox nothing is counted — we could not tell silence from a gap in our own data.',
+          body: 'Then it happens on its own: HireMeToday sees the reply arrive, or sees that it never did. Without a connected mailbox nothing is counted — we could not tell silence from a gap in our own data.',
         },
       ]}
     />
@@ -185,27 +179,27 @@
   <!-- Honest limits of coverage — a different thing from the limit on the claim, which is
        in the hero where a reader cannot miss it. -->
   <section class="flex flex-col gap-4">
-    <SectionLabel text="where it is blind" />
+    <SectionLabel text="Where it is blind" />
     <ul class="flex max-w-3xl flex-col gap-3 text-sm leading-relaxed text-muted-foreground">
       <li>
         <strong class="font-medium text-foreground">We only check pages we crawl.</strong>
-        If we don't crawl a company's careers page, its jobs aren't judged on that criterion
-        at all. Not finding something isn't proof.
+        If we don't crawl a company's careers page, its jobs aren't judged on that criterion at all. Not finding something
+        isn't proof.
       </li>
       <li>
         <strong class="font-medium text-foreground">Age counts from when we first saw it.</strong>
-        Sources that refresh the date don't fool us, but a job that was up before we started
-        crawling looks younger than it is.
+        Sources that refresh the date don't fool us, but a job that was up before we started crawling looks younger than it
+        is.
       </li>
       <li>
         <strong class="font-medium text-foreground">Agencies trip this honestly.</strong>
-        They advertise roles that belong to their clients, so those roles really are missing from
-        their own page. That's why one criterion is never enough.
+        They advertise roles that belong to their clients, so those roles really are missing from their own page. That's why
+        one criterion is never enough.
       </li>
       <li>
         <strong class="font-medium text-foreground">A quiet company isn't a fake job.</strong>
-        Recruiters go quiet for ordinary reasons. That's why a silence needs a second person and
-        a second signal before it says anything.
+        Recruiters go quiet for ordinary reasons. That's why a silence needs a second person and a second signal before it
+        says anything.
       </li>
     </ul>
   </section>
@@ -213,7 +207,7 @@
   <!-- FAQ; shares GHOST_FAQ with the page's JSON-LD. Collapsed with <details>, so every
        answer is still in the served HTML and the structured data cannot disagree with it. -->
   <section class="flex flex-col gap-4">
-    <SectionLabel text="questions" />
+    <SectionLabel text="Questions" />
     <div class="flex flex-col divide-y divide-border border-y border-border">
       {#each GHOST_FAQ as item (item.question)}
         <Disclosure summary={item.question} class="py-3">
@@ -228,12 +222,19 @@
   <section class="flex flex-col items-start gap-4 rounded-lg border border-border p-6">
     <h2 class="text-lg font-semibold tracking-tight">Stop applying into the void</h2>
     <p class="max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      The catalogue is open and needs no account. Tracking your applications is what makes
-      the signal sharper — for you, and for whoever reads the posting after you.
+      The catalogue is open and needs no account. Tracking your applications is what makes the signal sharper — for you,
+      and for whoever reads the posting after you.
     </p>
     <div class="flex flex-wrap gap-3">
       <Button href={resolve('/jobs')} variant="primary">Browse jobs</Button>
       <Button href={resolve('/my/tracking')} variant="ghost">Your tracking board</Button>
     </div>
+    <p class="text-sm text-muted-foreground">
+      Checking a posting by hand?
+      <a
+        href={resolve('/blog/[slug]', { slug: '2026-12-18-how-to-tell-if-a-job-posting-is-still-real' })}
+        class="font-medium text-foreground underline-offset-4 hover:underline">The five-minute check</a
+      >.
+    </p>
   </section>
 </article>

@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // Post is one message parsed from a channel's public web preview page.

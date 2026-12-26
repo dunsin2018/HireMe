@@ -1,13 +1,28 @@
 -- name: ListJobsToPing :many
--- The newest eligible postings this engine has not been told about yet, for
--- cmd/search-ping. The gate mirrors needsRecentFeed in cmd/ingest/store.go — open,
--- canonical, public, technical — because a URL worth announcing is a URL the site
--- itself claims, and those are the same postings.
+-- The newest eligible postings of ONE tier this engine has not been told about yet, for
+-- cmd/search-ping. The gate is what the search index admits (cmd/reindex's splitJobs):
+-- open, canonical, public, and carrying a body (search.DescriptionMissing); an uncategorized
+-- posting is indexed under "other" (#4412), so category does not gate. A URL worth
+-- announcing is a URL the site itself claims, and the sitemap claims exactly what the
+-- index holds. The body test is the raw column, not the stripped text the index tests;
+-- a body that is only empty markup is the same small residual company_facets.sql names.
+-- A talent network's posting ('talent-networks', collections.TalentNetworks) is indexed but
+-- left out here, as the sitemap leaves it out: its page is noindex, and announcing it would
+-- spend the daily budget on a URL the engine is told not to index.
 --
--- NEWEST FIRST is the whole selection policy, and it is doing two jobs. The obvious
--- one: a posting is most worth announcing while it is still open, and the budget is
--- far smaller than the catalogue, so anything but recency spends it on pages whose
--- moment has passed. The second is a quality guard we get for free — the sitemap
+-- `technical` picks the tier, and the two tiers partition the gate: true is the
+-- is_tech postings, false is every other posting — the catalogue beyond IT, uncategorized
+-- included. The split is not an eligibility rule, it is a PRIORITY one: an
+-- engine with a scarce daily budget (Google, 200/day) asks for the technical tier
+-- first and offers the rest only what that left, while an unbounded engine takes a
+-- batch of each (see passes in internal/job/searchping). Two calls of one query rather
+-- than an ORDER BY is_tech DESC, because that ordering cannot be served by the
+-- created_at index and would sort every open posting to pick 200.
+--
+-- NEWEST FIRST is the whole selection policy within a tier, and it is doing two jobs.
+-- The obvious one: a posting is most worth announcing while it is still open, and the
+-- budget is far smaller than the catalogue, so anything but recency spends it on pages
+-- whose moment has passed. The second is a quality guard we get for free — the sitemap
 -- additionally excludes the "likely-evergreen" reality class, which lives only in the
 -- search index and cannot be joined here, but that class is earned by a posting
 -- staying open for a long time, so the newest rows have not had the chance to qualify.
@@ -15,14 +30,18 @@
 -- divergence is worth naming rather than leaving to be discovered.
 --
 -- The anti-join is served by job_search_pings_pkey; the ORDER BY by the same
--- open-and-recent index the public feed uses.
+-- open-and-recent index the public feed uses (jobs_open_created_idx), every other
+-- predicate being a filter on that walk. `description <> ''` costs no de-TOAST: text
+-- inequality compares the stored lengths first.
 SELECT j.id, j.public_slug
 FROM jobs j
 WHERE j.closed_at IS NULL
   AND j.duplicate_of IS NULL
   AND NOT j.is_private
-  AND j.is_tech IS TRUE
   AND j.public_slug IS NOT NULL
+  AND j.description <> ''
+  AND NOT ('talent-networks' = ANY (j.collections))
+  AND (j.is_tech IS TRUE) = sqlc.arg(technical)::boolean
   AND NOT EXISTS (
       SELECT 1
       FROM job_search_pings p
@@ -50,21 +69,42 @@ LIMIT sqlc.arg(batch_size);
 -- MOST RECENTLY CLOSED first, the mirror of the other query's policy: a stale listing is
 -- most damaging while it is still ranking, and the oldest closures have long since been
 -- re-crawled on Google's own schedule.
+--
+-- The plan is the point of the shape. Joining every 'created' ping to jobs reads a heap page
+-- per announced posting (hundreds of thousands for IndexNow, and growing), and nearly all of
+-- them are either still open or already pinged closed. So `pending` first narrows the ledger
+-- without touching the jobs heap: the 'closed' anti-join is served by job_search_pings_pkey,
+-- and "still open" is an index-only probe of the small open-rows index jobs_open_id_idx. Only
+-- the survivors — postings that closed and were not yet re-announced — are read from jobs.
+-- The open probe is a pre-filter, not the rule: the outer `closed_at IS NOT NULL` re-checks
+-- the row it returns, so a stale visibility map or a row reopened in between costs a heap
+-- read, never a wrong result. NOT is_private rides the outer filter, where the row is already
+-- read, so the probe stays index-only.
+WITH pending AS MATERIALIZED (
+    SELECT created.job_id
+    FROM job_search_pings created
+    WHERE created.engine = sqlc.arg(engine)
+      AND created.kind = 'created'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM job_search_pings closed
+          WHERE closed.job_id = created.job_id
+            AND closed.engine = sqlc.arg(engine)
+            AND closed.kind = 'closed'
+      )
+      AND NOT EXISTS (
+          SELECT 1
+          FROM jobs open_job
+          WHERE open_job.id = created.job_id
+            AND open_job.closed_at IS NULL
+      )
+)
 SELECT j.id, j.public_slug
-FROM jobs j
-JOIN job_search_pings created
-  ON created.job_id = j.id
- AND created.engine = sqlc.arg(engine)
- AND created.kind = 'created'
+FROM pending
+JOIN jobs j ON j.id = pending.job_id
 WHERE j.closed_at IS NOT NULL
   AND j.public_slug IS NOT NULL
-  AND NOT EXISTS (
-      SELECT 1
-      FROM job_search_pings closed
-      WHERE closed.job_id = j.id
-        AND closed.engine = sqlc.arg(engine)
-        AND closed.kind = 'closed'
-  )
+  AND NOT j.is_private
 ORDER BY j.closed_at DESC
 LIMIT sqlc.arg(batch_size);
 
@@ -97,8 +137,8 @@ WHERE engine = sqlc.arg(engine)
 --
 -- job_count > 0 is the whole eligibility, and it is not a fresh judgement: it is the
 -- same gate that puts a company in the sitemap, derived by cmd/recount-companies from
--- the postings the SEARCH INDEX will hold (see the long argument on that query in
--- companies.sql). So a page announced here is exactly a page the site already claims,
+-- the postings the SEARCH INDEX will hold (see the long argument on the facet recount in
+-- company_facets.sql). So a page announced here is exactly a page the site already claims,
 -- and a company whose last posting drops out of search stops being offered without this
 -- query knowing why.
 --

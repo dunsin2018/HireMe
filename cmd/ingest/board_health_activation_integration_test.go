@@ -11,9 +11,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/boardcatalog"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ingest/boardcatalog"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestBoardHealth_RecordSuccessActivatesAPendingBoard(t *testing.T) {
@@ -28,7 +28,7 @@ func TestBoardHealth_RecordSuccessActivatesAPendingBoard(t *testing.T) {
 		t.Fatalf("seed pending board: %v", err)
 	}
 
-	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 3, true); err != nil {
+	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 3, true, ""); err != nil {
 		t.Fatalf("RecordSuccess: %v", err)
 	}
 
@@ -49,7 +49,7 @@ func TestBoardHealth_RecordSuccessIsHarmlessWithNoMatchingBoard(t *testing.T) {
 	ctx := context.Background()
 	h := newBoardHealth(pool)
 
-	if err := h.RecordSuccess(ctx, "greenhouse", "no-catalog-row", "", 1, true); err != nil {
+	if err := h.RecordSuccess(ctx, "greenhouse", "no-catalog-row", "", 1, true, ""); err != nil {
 		t.Fatalf("RecordSuccess: %v", err)
 	}
 }
@@ -69,7 +69,7 @@ func TestBoardHealth_RecordSuccessDoesNotReactivateAnAlreadyActiveBoard(t *testi
 		t.Fatalf("seed active board: %v", err)
 	}
 
-	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 5, true); err != nil {
+	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 5, true, ""); err != nil {
 		t.Fatalf("RecordSuccess: %v", err)
 	}
 

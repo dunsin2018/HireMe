@@ -9,7 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/engage/telegramnotify"
+	"github.com/strelov1/freehire/internal/engage/telegramnotify"
 )
 
 // webhookApp mounts the webhook on an enabled handler with the given secret. No

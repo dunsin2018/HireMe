@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/config"
 )
 
 func names(r *Registry) map[string]bool {
@@ -36,7 +36,7 @@ func TestNewRegistry_OnlyCompleteCredentialsEnable(t *testing.T) {
 
 func TestNewRegistry_AppleRequiresFullCredentialSet(t *testing.T) {
 	reg := NewRegistry(map[string]config.OAuthCredentials{
-		"apple": {ClientID: "me.hireme.web", TeamID: "team", KeyID: "key"}, // missing PrivateKey -> disabled
+		"apple": {ClientID: "me.HireMe.web", TeamID: "team", KeyID: "key"}, // missing PrivateKey -> disabled
 	})
 	if names(reg)["apple"] {
 		t.Error("apple enabled; want disabled (missing private key)")
@@ -45,7 +45,7 @@ func TestNewRegistry_AppleRequiresFullCredentialSet(t *testing.T) {
 
 func TestNewRegistry_AppleEnabledWithFullCredentialSet(t *testing.T) {
 	reg := NewRegistry(map[string]config.OAuthCredentials{
-		"apple": {ClientID: "me.hireme.web", TeamID: "team", KeyID: "key", PrivateKey: "pem"},
+		"apple": {ClientID: "me.HireMe.web", TeamID: "team", KeyID: "key", PrivateKey: "pem"},
 	})
 	if !names(reg)["apple"] {
 		t.Error("apple missing; want enabled")
@@ -68,7 +68,7 @@ func TestRegistry_ProviderRedirectURLDerivesFromOrigin(t *testing.T) {
 
 	// The redirect URL — and thus the serving domain — comes from the origin
 	// passed at build time, so the same registry answers for either domain.
-	for _, host := range []string{"hireme.dev", "hiremetoday.ca"} {
+	for _, host := range []string{"hiremetoday.ca", "www.hiremetoday.ca"} {
 		p, ok := reg.Provider("google", "https://"+host)
 		if !ok {
 			t.Fatalf("google not enabled for host %q", host)

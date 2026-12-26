@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
-// whatjobs adapts the WhatJobs FeedAPI, a CPC network where hireme is a publisher. Unlike the
+// whatjobs adapts the WhatJobs FeedAPI, a CPC network where HireMeToday is a publisher. Unlike the
 // ATS adapters it has no per-tenant board: the account exposes one searchable pool, so the board
 // carries a SEARCH KEYWORD and each entry crawls that slice — the same shape as hh, whose board is
 // a professional_role. Every posting names its own employer, so the entry's company is a display
@@ -20,8 +21,7 @@ import (
 // The feed cannot be crawled exhaustively (it stops serving results past roughly two thousand
 // pages while reporting a far larger total), and its postings cannot be verified: url points at
 // the network's billing landing page rather than the employer's posting, so cmd/liveness can never
-// probe one. Both facts are why the adapter declares a wide sweepGrace instead of relying on the
-// default unseen window.
+// probe one. Both are why the adapter declares a wide sweepGrace instead of the default unseen window.
 type whatjobs struct {
 	http        JSONGetter
 	publisherID string
@@ -36,16 +36,15 @@ const (
 	// feed's paginator — so the size is pinned here rather than made configurable.
 	whatjobsPageSize = 50
 	// whatjobsMaxPages bounds one keyword's crawl. The feed stops serving results past roughly two
-	// thousand pages regardless of the total it reports, and a broad keyword ("software engineer",
-	// 12k postings) would take hundreds of requests to walk, so a keyword is read as a bounded slice
-	// and kept narrow in the board file instead. When the budget is what ended a crawl the adapter
-	// says so in the log: a bounded slice must never read as full coverage.
+	// thousand pages regardless of the total it reports, and a broad keyword would take hundreds of
+	// requests to walk, so a keyword is read as a bounded slice and kept narrow in the board file.
+	// When the budget ended a crawl the adapter says so in the log: a bounded slice must never read
+	// as full coverage.
 	whatjobsMaxPages = 40
 	// whatjobsMinCorroboratedPct is the share of a page's postings that must name the keyword's terms
 	// for the crawl to continue. The feed's keyword RANKS rather than filters and pads a thin result
-	// set with unrelated inventory: measured on "rust developer", page 1 corroborated 47/47 and page 2
-	// only 4/26. Any threshold inside that gap behaves the same, so this sits plainly in the middle
-	// rather than being tuned to one sample.
+	// set with unrelated inventory, so relevance falls off a cliff between pages; any threshold in
+	// that gap behaves the same.
 	whatjobsMinCorroboratedPct = 50
 	// whatjobsCrawlIP is the mandatory user_ip. A crawl is not a user viewing a page, so sending
 	// a real visitor address would fabricate an impression: the feed ignores tracking for an
@@ -58,6 +57,13 @@ const (
 	// outlasts that drift, at the cost of a withdrawn posting lingering that long — unavoidable,
 	// since nothing about these postings can be probed.
 	whatjobsSweepGrace = 14 * 24 * time.Hour
+	// whatjobsWholeInventory is the board that asks for an account's ENTIRE pool: the feed answers
+	// the empty keyword with every posting the account carries. It is a sentinel rather than an
+	// empty board because a blank board is how a typo looks, and a typo must not pour a whole pool
+	// into the catalogue — this one has to be written on purpose. It suits the thin accounts, whose
+	// pool fits inside whatjobsMaxPages and holds too little of any one role for keyword slices to
+	// find; a deep account would only have its first slice read.
+	whatjobsWholeInventory = "*"
 )
 
 // whatjobsMarket describes one WhatJobs publisher account. The vendor issues a separate
@@ -127,6 +133,19 @@ var whatjobsMarkets = []whatjobsMarket{
 	{"gr", "whatjobs-gr", "Greece"},
 	{"ke", "whatjobs-ke", "Kenya"},
 	{"py", "whatjobs-py", "Paraguay"},
+	{"cr", "whatjobs-cr", "Costa Rica"},
+	{"pr", "whatjobs-pr", "Puerto Rico"},
+	{"pa", "whatjobs-pa", "Panama"},
+	{"uy", "whatjobs-uy", "Uruguay"},
+	{"ma", "whatjobs-ma", "Morocco"},
+	{"tz", "whatjobs-tz", "Tanzania"},
+	{"gt", "whatjobs-gt", "Guatemala"},
+	{"dz", "whatjobs-dz", "Algeria"},
+	{"ng", "whatjobs-ng", "Nigeria"},
+	{"do", "whatjobs-do", "Dominican Republic"},
+	{"ec", "whatjobs-ec", "Ecuador"},
+	{"ug", "whatjobs-ug", "Uganda"},
+	{"ru", "whatjobs-ru", "Russia"},
 }
 
 // NewWhatJobs builds the WhatJobs adapter for the default (US) publisher account over the given
@@ -174,11 +193,17 @@ func (w whatjobs) Provider() string { return w.provider }
 // whatjobs lists many employers under one account, so it stays in the source facet and takes each
 // posting's company from the feed. It is deliberately NOT boardless: the keyword board is what
 // selects the slice to crawl, and an entry without one has nothing to fetch.
-func (whatjobs) aggregator() {}
+func (whatjobs) Aggregator() {}
 
 // whatjobs crawls a keyword slice, never the whole catalogue, so its unseen jobs need a window
 // wider than the sweep default. See whatjobsSweepGrace.
-func (whatjobs) sweepGrace() time.Duration { return whatjobsSweepGrace }
+func (whatjobs) SweepGrace() time.Duration { return whatjobsSweepGrace }
+
+// A keyword board is read only to whatjobsMaxPages or until relevance collapses, so it never
+// proves it listed the whole keyword; the grace window absorbs that, and a stored posting a
+// finished keyword board has not listed for whatjobsSweepGrace is closed per board. See
+// sliceBoardListing.
+func (whatjobs) SliceBoardListing() {}
 
 // whatjobsPosting is the part of a feed posting worth reading. snippet is the FULL description HTML
 // despite its name and despite the vendor's documentation, which calls it a highlighted excerpt.
@@ -206,11 +231,14 @@ type whatjobsPosting struct {
 func (w whatjobs) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	// A blank keyword is refused rather than crawled. Config validation only rejects an EMPTY board,
 	// so an entry padded with whitespace reaches here — and the feed answers a blank keyword with its
-	// whole unfiltered inventory (tens of thousands of postings, most of them not even technical),
-	// which one stray board entry would pour into the catalogue.
+	// whole unfiltered inventory, which one stray board entry would pour into the catalogue. Asking
+	// for that inventory is whatjobsWholeInventory's job, which is written on purpose.
 	keyword := strings.TrimSpace(e.Board)
 	if keyword == "" {
 		return nil, fmt.Errorf("whatjobs: company %q has a blank keyword board", e.Company)
+	}
+	if keyword == whatjobsWholeInventory {
+		keyword = ""
 	}
 	terms := whatjobsCorroborationTerms(keyword)
 	var jobs []Job
@@ -253,10 +281,9 @@ func (w whatjobs) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 			return nil, fmt.Errorf("whatjobs: keyword %q page %d: %d postings, none carrying a %s id — tracked URL shape changed?",
 				keyword, page, len(resp.Data), whatjobsTrackedID)
 		}
-		// Relevance does not taper, it falls off a cliff — measured 100% on page 1 and 15% on page 2.
-		// A corroborated share under the minimum means the feed has started padding the result set, so
-		// every further page is mostly waste. Stopping here is what keeps the request volume (and the
-		// rate limiting it caused) down; the page's corroborated postings are real and are kept.
+		// Relevance does not taper, it falls off a cliff. A corroborated share under the minimum
+		// means the feed has started padding the result set, so every further page is mostly waste.
+		// Stopping keeps request volume (and rate limiting) down; this page's corroborated postings are kept.
 		if len(terms) > 0 && corroborated*100 < usable*whatjobsMinCorroboratedPct {
 			stopped = fmt.Sprintf("relevance collapsed to %d/%d on page %d", corroborated, usable, page)
 			break
@@ -323,15 +350,15 @@ func whatjobsExternalID(trackedURL string) (string, bool) {
 	return m[1], true
 }
 
-// whatjobsResellerMark matches the tracking signature a reseller appends to the body, which 96% of
-// the feed's descriptions carry. It identifies the network the posting was resold through, not the
-// role, so it is cut before the description reaches the catalogue.
+// whatjobsResellerMark matches the tracking signature a reseller appends to the body. It identifies
+// the network the posting was resold through, not the role, so it is cut before the description
+// reaches the catalogue.
 var whatjobsResellerMark = regexp.MustCompile(`\s*#J-\d+-Ljbffr\s*$`)
 
 // toJob maps a posting, returning ok=false when the tracked URL carries no native id. The tracked
 // URL is stored verbatim — it is not IP-bound, so the stored copy serves any later visitor and the
 // publisher attribution rides along in its path. PostedAt is left nil on purpose (see
-// whatjobsPosting): freshness then falls back to when hireme first saw the row, which is true,
+// whatjobsPosting): freshness then falls back to when HireMeToday first saw the row, which is true,
 // where the feed's own age is not.
 func (p whatjobsPosting) toJob(country string) (Job, bool) {
 	id, ok := whatjobsExternalID(p.URL)

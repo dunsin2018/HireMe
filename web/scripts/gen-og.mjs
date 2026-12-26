@@ -17,10 +17,15 @@ import { createOgVite, isValidPng, loadFonts, webRoot } from './og-render.mjs';
 
 const outPath = resolve(webRoot, 'static/og.png');
 
+// Rounded DOWN from /api/v1/stats/catalog on 2026-12-03. The jobs figure is the
+// de-duplicated `unique_open_jobs` — what /jobs shows — not the raw `open_jobs`, which
+// counts a posting once per board and reads ~40% higher than anything a visitor can
+// browse.
 const STATS = [
-  { value: '3.1M+', label: 'open jobs' },
-  { value: '220K+', label: 'companies' },
-  { value: '156', label: 'ATS platforms' },
+  { value: '8.2M+', label: 'unique jobs' },
+  { value: '1M+', label: 'companies' },
+  { value: '480+', label: 'sources' },
+  { value: '90+', label: 'Telegram channels' },
 ];
 
 async function main() {

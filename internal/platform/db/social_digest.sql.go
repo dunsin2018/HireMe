@@ -37,7 +37,8 @@ const latestJobViewDay = `-- name: LatestJobViewDay :one
 
 SELECT max(day)::date AS day
 FROM job_daily_views
-WHERE day < (now() AT TIME ZONE 'utc')::date
+WHERE uniques > 0
+  AND day < (SELECT max(day) FROM job_daily_views WHERE uniques > 0)
 `
 
 // Queries behind the daily social digest (internal/engage/socialdigest, cmd/social-digest).
@@ -48,30 +49,21 @@ WHERE day < (now() AT TIME ZONE 'utc')::date
 // postings per company, the final ten) happens in Go, where it is a pure function
 // over a slice and can be tested without a database. Those are the rules most likely
 // to be argued about and changed; keeping them out of SQL keeps that argument cheap.
-// The freshest COMPLETED day the view rollup has produced. The digest asks for this
-// rather than computing "yesterday" from the clock: cmd/rollup-views fires at 02:30 UTC
-// and reads the rotated access log, so whether the freshest complete day is yesterday
-// or the day before depends on when logrotate runs on the host. A digest that assumed
-// the answer would fail by publishing a stale list silently, which is the worst way to
-// fail.
+// The freshest FINISHED day the view rollup has produced. The digest asks for this rather than
+// computing "yesterday" from the clock: whether the freshest finished day is yesterday or the
+// day before depends on when logrotate and cmd/rollup-views ran on the host, and a digest that
+// assumed the answer would publish a stale list in silence.
 //
-// The day in progress is EXCLUDED, and that predicate is the point of this query
-// rather than a refinement of it. A plain max(day) reads TODAY: that same run reaches
-// past midnight into the log it is rotating and lands a few dozen rows on the current
-// day, so by 13:00 UTC — when the digest runs — the freshest day is a stub whose best
-// posting has one view. Nothing clears MinPageUniques, the run reports a quiet day and
-// exits 0, and the completed day beside it is never published, because tomorrow's
-// max(day) is fresher still. Measured on 2026-09-06: day 09-05 held 207020 rows and 38
-// postings above the floor, day 09-06 held 34 rows and a maximum of one view; three
-// digests had been lost this way, and a silent exit 0 is indistinguishable from a
-// genuinely quiet day.
+// A day is finished once a later day has nginx rows: a rotated file runs a few minutes past
+// midnight, so applying day D also puts the first rows on D+1. Until D's own file is in, D holds
+// only those few minutes from the file before it. A plain max(day) returned that stub, and three
+// digests were lost to it in 2026-09 (38 postings above the floor on the finished day, none on the
+// stub beside it). "Before today" returned it too on 2026-12-24, with the rollup a day behind.
+// Agent rows (uniques = 0) come from another log and say nothing about this one: a day that holds
+// nothing else is no day to publish.
 //
-// The boundary is UTC because the column is: internal/application/viewlog/aggregate.go
-// buckets each access-log record by rec.Time.UTC(). A bare CURRENT_DATE would follow
-// the session's timezone instead and, east of UTC, cut off a day that had not closed.
-//
-// Returns NULL when there is no completed day; the caller treats that as a broken
-// pipeline, not as an empty day.
+// Returns NULL when there is no finished day; the caller treats that as a broken pipeline, not
+// as an empty day.
 func (q *Queries) LatestJobViewDay(ctx context.Context) (pgtype.Date, error) {
 	row := q.db.QueryRow(ctx, latestJobViewDay)
 	var day pgtype.Date
@@ -131,6 +123,8 @@ SELECT
     j.company_slug,
     j.location,
     j.remote,
+    j.seniority,
+    j.category,
     v.page_uniques
 FROM job_daily_views v
 JOIN jobs j ON j.id = v.job_id
@@ -158,6 +152,8 @@ type TopPageViewedJobsForDayRow struct {
 	CompanySlug string `json:"company_slug"`
 	Location    string `json:"location"`
 	Remote      bool   `json:"remote"`
+	Seniority   string `json:"seniority"`
+	Category    string `json:"category"`
 	PageUniques int32  `json:"page_uniques"`
 }
 
@@ -180,8 +176,8 @@ type TopPageViewedJobsForDayRow struct {
 // a tech job" is not a good enough reason to put it in front of people. The same
 // predicate gates enrichment spend (internal/platform/db/queries/enrichment.sql).
 //
-// OVER-FETCHES on purpose. The caller drops rows for the company cap and the
-// quarantine, so a LIMIT of exactly ten would return fewer than ten publishable
+// OVER-FETCHES on purpose. The caller drops rows for the day's theme, the company cap and
+// the quarantine, so a LIMIT of exactly ten would return fewer than ten publishable
 // postings on any day where one company had a good morning.
 func (q *Queries) TopPageViewedJobsForDay(ctx context.Context, arg TopPageViewedJobsForDayParams) ([]TopPageViewedJobsForDayRow, error) {
 	rows, err := q.db.Query(ctx, topPageViewedJobsForDay, arg.Day, arg.Lim)
@@ -200,6 +196,8 @@ func (q *Queries) TopPageViewedJobsForDay(ctx context.Context, arg TopPageViewed
 			&i.CompanySlug,
 			&i.Location,
 			&i.Remote,
+			&i.Seniority,
+			&i.Category,
 			&i.PageUniques,
 		); err != nil {
 			return nil, err

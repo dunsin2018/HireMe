@@ -1,4 +1,4 @@
-import { defineMessages, plurals } from '$lib/i18n/t';
+import { defineMessages, plurals } from '#lib/i18n/t.js';
 
 // `draft.subject`/`draft.body`/`draft.recipient*` are server-composed (the actual
 // outreach draft), not catalog text — only the dialog's own chrome is translated.
@@ -10,12 +10,10 @@ export const messages = defineMessages(
     thisApplication: 'This application',
     heading: 'Follow up',
     noReply: plurals({ one: 'no reply for {days} day', other: 'no reply for {days} days' }),
-    closeDialogAria: 'Close dialog',
-    closeAria: 'Close',
     building: 'Building your draft…',
     to: 'To',
     subject: 'Subject',
-    privacyNote: 'Send it from your own mail — hireme never writes to anyone on your behalf.',
+    privacyNote: 'Send it from your own mail — HireMeToday never writes to anyone on your behalf.',
     openIn: 'Open in',
     mailApp: 'Mail app',
     close: 'Close',
@@ -35,12 +33,10 @@ export const messages = defineMessages(
         many: 'нет ответа {days} дней',
         other: 'нет ответа {days} дня',
       }),
-      closeDialogAria: 'Закрыть диалог',
-      closeAria: 'Закрыть',
       building: 'Готовим черновик…',
       to: 'Кому',
       subject: 'Тема',
-      privacyNote: 'Отправьте это со своей почты — hireme никогда не пишет от вашего имени.',
+      privacyNote: 'Отправьте это со своей почты — HireMeToday никогда не пишет от вашего имени.',
       openIn: 'Открыть в',
       mailApp: 'почтовом приложении',
       close: 'Закрыть',

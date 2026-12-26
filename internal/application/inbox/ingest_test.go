@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/inbox"
+	"github.com/strelov1/freehire/internal/application/inbox"
 )
 
 // fakeIngester records the batch it was handed, so a test can assert on the write that was

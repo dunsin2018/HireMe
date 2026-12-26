@@ -1,3 +1,4 @@
+import { SPECIALIZATION_ALIASES } from './specializationAliases';
 // Presentation groupings for the filter modal.
 //
 // - RAIL_SECTIONS: the three headings the modal's left rail groups facets under.
@@ -9,7 +10,8 @@
 // silently fall out of the modal.
 
 import { CATEGORY_VALUES, type Category } from './generated/contracts';
-import { categoryLabel } from './labels';
+import { optionMatches } from './facetOptions';
+import { JOB_CATEGORY_LABELS, categoryLabel } from './labels';
 
 // `SAVED` heads the job modal's "My filters" tab; `FILTERS` heads the (single-section)
 // company modal rail. Both ride the same shell as the job sections below.
@@ -24,6 +26,7 @@ const CATEGORY_GROUP_ORDER = [
   'Product & Management',
   'Go-to-market & Support',
   'People',
+  'Learning & Development',
   'Business & Legal',
   // The consumer industries a broad multi-industry crawl carries in. None of the
   // groups above fits a nurse or a line cook, and a category with no group is
@@ -45,6 +48,11 @@ const CATEGORY_GROUP: Record<Category, CategoryGroup> = {
   devops: 'Engineering',
   sre: 'Engineering',
   network_engineering: 'Engineering',
+  system_administration: 'Engineering',
+  telecommunications_engineering: 'Engineering',
+  // The help desk runs the IT estate beside devops and the network, so it sits with
+  // them rather than with customer `support` in the go-to-market group.
+  it_support: 'Engineering',
   hardware: 'Engineering',
   embedded: 'Engineering',
   blockchain: 'Engineering',
@@ -76,9 +84,14 @@ const CATEGORY_GROUP: Record<Category, CategoryGroup> = {
   education: 'Consumer & Services',
   personal_services: 'Consumer & Services',
   administration: 'Consumer & Services',
+  social_services: 'Consumer & Services',
+  manufacturing: 'Consumer & Services',
+  public_safety: 'Consumer & Services',
+  // The laboratory sits with the engineering disciplines, as industrial_engineering
+  // does: a chemist or a lab technician looks there before the consumer trades.
+  science: 'Engineering',
   product: 'Product & Management',
   project_management: 'Product & Management',
-  management: 'Product & Management',
   business_analysis: 'Product & Management',
   technical_writing: 'Product & Management',
   marketing: 'Go-to-market & Support',
@@ -88,6 +101,10 @@ const CATEGORY_GROUP: Record<Category, CategoryGroup> = {
   developer_relations: 'Go-to-market & Support',
   recruiting: 'People',
   hr: 'People',
+  learning_development: 'Learning & Development',
+  instructional_design: 'Learning & Development',
+  digital_learning: 'Learning & Development',
+  learning_strategy: 'Learning & Development',
   finance: 'Business & Legal',
   legal: 'Business & Legal',
   operations: 'Business & Legal',
@@ -111,9 +128,23 @@ export const CATEGORY_GROUPS: CategorySection[] = CATEGORY_GROUP_ORDER.map((name
   name,
   options: CATEGORY_VALUES.filter((v) => CATEGORY_GROUP[v] === name).map((value) => ({
     value,
-    label: categoryLabel(value),
+    label: JOB_CATEGORY_LABELS[value] ?? categoryLabel(value),
   })),
 })).filter((s) => s.options.length > 0);
+
+/** CATEGORY_GROUPS narrowed to the specializations a search matches — by label with
+ *  typo tolerance, or by any curated alias ("react developer", "фронтенд"), the same
+ *  match the select facets use. Empty groups drop out; an empty search keeps them all. */
+export function searchCategoryGroups(query: string): CategorySection[] {
+  if (!query.trim()) return CATEGORY_GROUPS;
+  return CATEGORY_GROUPS.map((g) => ({
+    ...g,
+    options:
+      g.name === 'Learning & Development' && /^(learning (?:and|&) development|l&d)$/i.test(query.trim())
+        ? g.options
+        : g.options.filter((o) => optionMatches(o, query, SPECIALIZATION_ALIASES)),
+  })).filter((g) => g.options.length > 0);
+}
 
 // ---- Rail registry ----------------------------------------------------------
 //
@@ -190,14 +221,15 @@ export const COMPANY_RAIL_GROUPS: RailGroup[] = [
 ];
 
 export const RAIL: RailEntry[] = [
-  // One "Role" pane holds the whole "what job" concept: the specialization chips and
+  // One pane holds the whole "what job" concept: the specialization chips and
   // the AI Specialization facet. It once also held a `role` picker, whose values were
   // specialization × seniority; that facet is retired and its two axes are these.
   //
   // Seniority sits under Experience rather than here: a grade states how much
   // experience a posting wants, which is the question that pane answers, and it sits
   // next to the years ceiling that qualifies it.
-  { key: 'category', label: 'Role', section: 'ROLE', kind: 'category' },
+  // Labelled "Specialization", the word its pane heading and its summary chip already use.
+  { key: 'category', label: 'Specialization', section: 'ROLE', kind: 'category' },
   { key: 'experience', label: 'Experience', section: 'ROLE', kind: 'experience' },
   // How old a posting is, and whether it looks permanently open, both describe the
   // POSTING rather than anything asked of the candidate — so neither belongs under
@@ -217,6 +249,7 @@ export const RAIL: RailEntry[] = [
   { key: 'company_slug', label: 'Company', section: 'ROLE', kind: 'facet', facetParam: 'company_slug' },
   { key: 'source', label: 'Source', section: 'ROLE', kind: 'facet', facetParam: 'source' },
   { key: 'salary', label: 'Salary', section: 'PAY & BENEFITS', kind: 'salary' },
+  { key: 'perks', label: 'Benefits & Perks', section: 'PAY & BENEFITS', kind: 'facet', facetParam: 'perks' },
   { key: 'language', label: 'Language', section: 'REQUIREMENTS & ELIGIBILITY', kind: 'language' },
   { key: 'relocation', label: 'Relocation', section: 'REQUIREMENTS & ELIGIBILITY', kind: 'relocation' },
 ];

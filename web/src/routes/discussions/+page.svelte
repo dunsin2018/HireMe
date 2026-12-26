@@ -1,8 +1,8 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import DiscussionFeed from '$lib/components/community/DiscussionFeed.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { breadcrumbJsonLd, jsonLdScript } from '$lib/seo';
+  import DiscussionFeed from '#lib/components/community/DiscussionFeed.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { breadcrumbJsonLd, jsonLdScript } from '#lib/seo.js';
 
   let { data } = $props();
 
@@ -11,7 +11,7 @@
   const jsonLd = $derived(
     jsonLdScript([
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Discussions', url: canonical },
       ]),
     ]),
@@ -19,8 +19,8 @@
 </script>
 
 <Seo
-  title="Discussions — hireme"
-  description="What job seekers are asking about companies and vacancies on hireme: is this posting real, does this employer reply, what is the process actually like."
+  title="Discussions — HireMeToday"
+  description="What job seekers are asking about companies and vacancies on HireMeToday: is this posting real, does this employer reply, what is the process actually like."
   {canonical}
 />
 
@@ -33,15 +33,10 @@
   <header class="mb-5">
     <h1 class="text-2xl font-semibold tracking-tight">Discussions</h1>
     <p class="mt-1 text-sm text-muted-foreground">
-      Every open topic across companies and vacancies, newest first. Anonymous — people
-      post under a pseudonym, not their name. To start one, open the company or vacancy
-      it is about.
+      Every open topic across companies and vacancies, newest first. Anonymous — people post under a pseudonym, not
+      their name. To start one, open the company or vacancy it is about.
     </p>
   </header>
 
-  <DiscussionFeed
-    initialThreads={data.threads}
-    initialCursor={data.nextCursor}
-    failed={data.failed}
-  />
+  <DiscussionFeed initialThreads={data.threads} initialCursor={data.nextCursor} failed={data.failed} />
 </div>

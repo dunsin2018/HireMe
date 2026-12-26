@@ -1,29 +1,27 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
+  import Seo from '#lib/components/Seo.svelte';
 
-  const contactEmail = 'Team@hiremetoday.ca';
+  const contactEmail = 'team@hiremetoday.ca';
   const canonical = $derived(`${page.url.origin}/delete-account`);
 </script>
 
 <Seo
-  title="Delete Your Account — hireme"
-  description="How to permanently delete your hireme account and data, on the web or in the mobile app."
+  title="Delete Your Account — HireMeToday"
+  description="How to permanently delete your HireMeToday account and data, on the web or in the mobile app."
   {canonical}
 />
 
 <div class="mx-auto w-full max-w-3xl px-4 py-6">
   <div class="flex flex-col gap-8">
     <header class="flex flex-col gap-3">
-      <p class="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">// legal</p>
-      <h1 class="text-4xl font-semibold leading-[1.0] tracking-tighter sm:text-5xl">
-        Delete Your Account
-      </h1>
+      <p class="font-mono text-xs text-muted-foreground">// legal</p>
+      <h1 class="text-4xl font-semibold leading-[1.0] tracking-tighter sm:text-5xl">Delete Your Account</h1>
     </header>
 
     <p class="text-base leading-relaxed text-muted-foreground">
-      You can permanently delete your hireme account and its data at any time, from the website
-      or the mobile app. This cannot be undone — there is no grace period and no recovery.
+      You can permanently delete your HireMeToday account and its data at any time, from the website or the mobile app.
+      This cannot be undone — there is no grace period and no recovery.
     </p>
 
     <section class="flex flex-col gap-3">
@@ -54,12 +52,23 @@
     </section>
 
     <section class="flex flex-col gap-3">
+      <h2 class="text-xl font-semibold tracking-tight">If you pay for a plan</h2>
+      <p class="text-sm leading-relaxed text-muted-foreground">
+        A plan you pay for on this website is cancelled together with your account: it ends right away and will not
+        renew. The days left are not refunded automatically. A plan bought in the iPhone app is run by Apple: cancel it
+        in <a
+          href=""
+          class="font-medium text-foreground underline-offset-4 hover:underline">Apple's subscription settings</a
+        > first, or Apple will keep charging you.
+      </p>
+    </section>
+
+    <section class="flex flex-col gap-3">
       <h2 class="text-xl font-semibold tracking-tight">Can't sign in?</h2>
       <p class="text-sm leading-relaxed text-muted-foreground">
         If you can't access your account to delete it yourself, email us at
-        <a
-          href="mailto:{contactEmail}"
-          class="font-medium text-foreground underline-offset-4 hover:underline">{contactEmail}</a
+        <a href="mailto:{contactEmail}" class="font-medium text-foreground underline-offset-4 hover:underline"
+          >{contactEmail}</a
         >
         from the address on the account and we'll delete it for you.
       </p>

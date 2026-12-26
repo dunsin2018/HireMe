@@ -1,29 +1,42 @@
 import { HIRE_ORIGIN } from './auth';
+import { planRefusedFrom } from './planRefused';
 
-/** Hosts whose /jobs/<slug> pages we recognise as hireme job postings.
+/** Hosts whose /jobs/<slug> pages we recognise as HireMeToday job postings.
  *
- * hireme.dev stays on purpose: it is the pre-migration domain, and a user can
- * still land on one of its job pages from an old link or bookmark. This list
- * recognises what a tab might show, so it must outlive the canonical domain. */
-const JOB_HOSTS = ['hiremetoday.ca', 'www.hiremetoday.ca', 'hireme.dev', 'localhost'];
+ * Only hiremetoday.ca (and localhost in development) is a HireMeToday host. */
+const JOB_HOSTS = new Set(['hiremetoday.ca', 'www.hiremetoday.ca', 'localhost']);
+
+/** Whether a page's origin is HireMeToday's own (the sites and the app's configured origin): its
+ *  settings and profile forms are not an application to read, fill or ask "did you submit" about. */
+export function isFreehireOrigin(origin: string): boolean {
+  try {
+    const url = new URL(origin);
+    return (
+      ['hiremetoday.ca', 'www.hiremetoday.ca'].includes(url.hostname) ||
+      url.origin === new URL(HIRE_ORIGIN).origin
+    );
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Returns the hireme job slug for a page URL, or null if the URL is not a
- * hireme job posting. Pure over its input.
+ * Returns the HireMeToday job slug for a page URL, or null if the URL is not a
+ * HireMeToday job posting. Pure over its input.
  */
-export function hiremeSlugFromUrl(rawUrl: string): string | null {
+export function freehireSlugFromUrl(rawUrl: string): string | null {
   let u: URL;
   try {
     u = new URL(rawUrl);
   } catch {
     return null;
   }
-  if (!JOB_HOSTS.includes(u.hostname)) return null;
+  if (!JOB_HOSTS.has(u.hostname)) return null;
   const m = u.pathname.match(/^\/jobs\/([^/]+)\/?$/);
   return m ? (m[1] ?? null) : null;
 }
 
-/** hireme's company-logo proxy URL for a company name (404s → placeholder).
+/** HireMeToday's company-logo proxy URL for a company name (404s → placeholder).
  *
  * logo.hiremetoday.ca, matching the web app's COMPANY_LOGO_BASE. Both hosts serve,
  * so this was not broken — only divergent, and divergence is what leaves one of
@@ -33,11 +46,11 @@ export function companyLogoUrl(company: string): string | null {
   return c ? `https://logo.hiremetoday.ca/${encodeURIComponent(c)}` : null;
 }
 
-/** The slice of a hireme job the card renders. Facet fields mirror
+/** The slice of a HireMeToday job the card renders. Facet fields mirror
  *  internal/jobview.Job's wire shape (see internal/jobview/AGENTS.md) — the
  *  handler already serves them on GET /jobs/{slug}, so no backend change was
  *  needed to read them here, only to widen this projection. */
-export interface HireMeJob {
+export interface FreehireJob {
   public_slug: string;
   title: string;
   company: string;
@@ -87,7 +100,7 @@ export interface JobMatch {
  *  import path into the web app's source. */
 export function partitionBlockers(blockers: Blocker[] | undefined): { unmet: Blocker[]; met: Blocker[] } {
   const all = blockers ?? [];
-  const unmet = all.filter((b) => !b.met).sort((a, b) => a.score_cap - b.score_cap);
+  const unmet = all.filter((b) => !b.met).toSorted((a, b) => a.score_cap - b.score_cap);
   const met = all.filter((b) => b.met);
   return { unmet, met };
 }
@@ -108,6 +121,14 @@ export function apiErrorMessage(path: string, status: number, body: string): str
   return reason ? `${reason} (HTTP ${status})` : `${path} → HTTP ${status}`;
 }
 
+function parseOrNull(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return null;
+  }
+}
+
 function serverReason(body: string): string {
   try {
     const { error } = JSON.parse(body) as { error?: unknown };
@@ -117,11 +138,21 @@ function serverReason(body: string): string {
   }
 }
 
-/** Reads the body once: as the payload when the call succeeded, as the reason when it did not. */
+/** Reads the body once: as the payload when the call succeeded, as the reason when it did not.
+ *  A 402 is the plan refusing a model call, and becomes a PlanRefused so the panel can
+ *  offer the upgrade the server named rather than print a status code. */
 async function unwrap<T>(path: string, res: Response): Promise<T> {
   const body = await res.text();
+  if (res.status === 402) throw planRefusedFrom(parseOrNull(body), "Your plan doesn't include this.");
   if (!res.ok) throw new Error(apiErrorMessage(path, res.status, body));
   return (JSON.parse(body) as { data: T }).data;
+}
+
+/** The door's address for an API path: `/api/v1/me/api/<rest>` serves `/api/v1/<rest>` to a
+ *  signed-in caller (internal/api/handler/signed_in_door.go). `/api/v1/me/*` is behind the
+ *  same exemption already and stays as it is. Pure. */
+export function signedInPath(path: string): string {
+  return path.startsWith('/api/v1/me/') ? path : path.replace(/^\/api\/v1\//, '/api/v1/me/api/');
 }
 
 // `credentials: 'omit'` is explicit, not the default's redundant restatement: this
@@ -131,8 +162,13 @@ async function unwrap<T>(path: string, res: Response): Promise<T> {
 // this forces it off. Endpoints that gate on "the extension's own Bearer connection"
 // (e.g. POST /me/autofill/run) read a cookie's mere presence as a *different* caller
 // and 403, regardless of the Bearer token also being valid.
+//
+// That leaves nothing to carry a Cloudflare clearance either. The edge challenges the
+// hosting and VPN networks, a fetch cannot solve a challenge, and on a VPN every catalogue
+// call answered 403 while the panel said "Signed in". So these calls go through the
+// server's signed-in door, whose path the edge exempts.
 function authedFetch(path: string, token: string, init?: RequestInit): Promise<Response> {
-  return fetch(`${HIRE_ORIGIN}${path}`, {
+  return fetch(`${HIRE_ORIGIN}${signedInPath(path)}`, {
     ...init,
     credentials: 'omit',
     headers: { Authorization: `Bearer ${token}`, ...init?.headers },
@@ -152,12 +188,21 @@ async function postData<T>(path: string, body: unknown, token: string): Promise<
   return unwrap<T>(path, res);
 }
 
+async function putData<T>(path: string, body: unknown, token: string): Promise<T> {
+  const res = await authedFetch(path, token, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return unwrap<T>(path, res);
+}
+
 async function deleteData<T>(path: string, token: string): Promise<T> {
   return unwrap<T>(path, await authedFetch(path, token, { method: 'DELETE' }));
 }
 
-export function getJob(slug: string, token: string): Promise<HireMeJob> {
-  return getData<HireMeJob>(`/api/v1/jobs/${encodeURIComponent(slug)}`, token);
+export function getJob(slug: string, token: string): Promise<FreehireJob> {
+  return getData<FreehireJob>(`/api/v1/jobs/${encodeURIComponent(slug)}`, token);
 }
 
 export function getMatch(slug: string, token: string): Promise<JobMatch> {
@@ -214,6 +259,8 @@ export interface MatchAnalysisResponse {
   has_cv: boolean;
   analysis: MatchAnalysisSummary | null;
   allowance: MatchAnalysisAllowance | null;
+  /** Today's tailoring sessions, metered apart from the analyses; same shape. */
+  tailor_allowance?: MatchAnalysisAllowance | null;
 }
 
 /** Whether the server would actually refuse a fresh analysis right now. An unlimited
@@ -233,7 +280,7 @@ export function getMatchAnalysis(slug: string, token: string): Promise<MatchAnal
   return getData<MatchAnalysisResponse>(`/api/v1/jobs/${encodeURIComponent(slug)}/match-analysis`, token);
 }
 
-/** Canonical autofill fields hireme assembles from the user's CV + account,
+/** Canonical autofill fields HireMeToday assembles from the user's CV + account,
  *  plus the candidate's own screening answers (internal/screeninganswers) —
  *  empty when the caller has stated nothing, never guessed. */
 export interface AutofillProfile {
@@ -268,7 +315,7 @@ export interface AutofillReport {
 }
 
 /**
- * Asks hireme's agent to fill the form on the page the panel is looking at. The
+ * Asks HireMeToday's agent to fill the form on the page the panel is looking at. The
  * agent drives this extension back over the browser-tool wire, so the panel's
  * ToolChannel has to be attached before this is called.
  */
@@ -276,9 +323,27 @@ export function runAgentAutofill(token: string): Promise<AutofillReport> {
   return postData<AutofillReport>('/api/v1/me/autofill/run', {}, token);
 }
 
+/**
+ * Saves the candidate's answer to one screening question into their answer bank, so
+ * the agent fills it on the next form asking the same thing. The bank keys it by what
+ * the question asks, not its wording — see internal/candidate/answerbank.
+ */
+export async function saveBankAnswer(question: string, answer: string, token: string): Promise<void> {
+  await putData<unknown>('/api/v1/me/answer-bank', { question, answer }, token);
+}
+
+/**
+ * Records that the candidate applied to this catalog job today — the same mark the job
+ * page's "I applied" sets, moving it into their Applied list. It records; it submits
+ * nothing to the employer.
+ */
+export async function markApplied(slug: string, token: string): Promise<void> {
+  await postData<unknown>(`/api/v1/jobs/${encodeURIComponent(slug)}/apply`, {}, token);
+}
+
 /** What the server did with a page we offered it.
  *  - `found`    the catalog already carried the posting
- *  - `tracked`  imported, and hireme already crawls this company's board
+ *  - `tracked`  imported, and HireMeToday already crawls this company's board
  *  - `imported` imported, and the board behind it is now queued for onboarding
  *  - `queued`   nothing could read the page, so the link went to manual triage */
 export type ResolveStatus = 'found' | 'tracked' | 'imported' | 'queued';
@@ -286,12 +351,12 @@ export type ResolveStatus = 'found' | 'tracked' | 'imported' | 'queued';
 export interface ResolvedPage {
   public_slug: string | null;
   status: ResolveStatus;
-  /** Set only for `tracked`: the company hireme already covers. */
+  /** Set only for `tracked`: the company HireMeToday already covers. */
   company_slug?: string;
 }
 
 /**
- * Offers the page to hireme: the server answers with the catalog posting for it,
+ * Offers the page to HireMeToday: the server answers with the catalog posting for it,
  * importing the vacancy when it can read the page and queueing the link for a
  * maintainer when it cannot. Authenticated — it makes the server fetch the URL.
  */
@@ -303,31 +368,42 @@ export function resolveJob(url: string, token: string): Promise<ResolvedPage> {
 export function resolveNotice(status: ResolveStatus): string {
   switch (status) {
     case 'imported':
-      return '✓ Added to hireme — here is your match.';
+      return '✓ Added to HireMeToday — here is your match.';
     case 'tracked':
-      return '✓ Added — hireme already follows this company, so its other roles will show up too.';
+      return '✓ Added — HireMeToday already follows this company, so its other roles will show up too.';
     case 'found':
-      return 'hireme already had this posting — here is your match.';
+      return 'HireMeToday already had this posting — here is your match.';
     case 'queued':
       return "We could not read this page, so we'll have a look at the link.";
     default:
-      return 'Sent this page to hireme.';
+      return 'Sent this page to HireMeToday.';
   }
 }
 
+/** What `/jobs/find` says about a page: the catalog slug it is, or null when the posting
+ *  is not one we carry — and, on a miss, whether the URL is an ATS board the server knows
+ *  how to crawl. */
+export interface FoundJob {
+  slug: string | null;
+  atsBoard: boolean;
+}
+
 /**
- * Resolves the page's URL to a hireme catalog slug, or null when the posting
- * is not one we carry (or is on an ATS the server cannot yet read a job id
- * from). The server matches on the posting's own identity in the URL; it used to
- * take a company and a guessed title, which was both unreliable and slow enough
- * to time out.
+ * Resolves the page's URL to a HireMeToday catalog slug (see `FoundJob`). The server matches
+ * on the posting's own identity in the URL; it used to take a company and a guessed title,
+ * which was both unreliable and slow enough to time out. Reads the envelope itself rather
+ * than through `getData`, because the ATS verdict travels in `meta`.
  */
-export async function findJob(url: string, token: string): Promise<string | null> {
-  const found = await getData<{ public_slug: string } | null>(
-    `/api/v1/jobs/find?url=${encodeURIComponent(url)}`,
-    token,
-  );
-  return found?.public_slug ?? null;
+export async function findJob(url: string, token: string): Promise<FoundJob> {
+  const path = `/api/v1/jobs/find?url=${encodeURIComponent(url)}`;
+  const res = await authedFetch(path, token);
+  const body = await res.text();
+  if (!res.ok) throw new Error(apiErrorMessage(path, res.status, body));
+  const parsed = JSON.parse(body) as {
+    data: { public_slug: string } | null;
+    meta?: { ats_board?: boolean };
+  };
+  return { slug: parsed.data?.public_slug ?? null, atsBoard: parsed.meta?.ats_board === true };
 }
 
 /** A tailored CV as `GET /me/cvs` lists it — mirrors internal/api/handler's
@@ -357,6 +433,17 @@ export function pickTailoredCVForJob(cvs: TailoredCV[], jobSlug: string): Tailor
 export async function getTailoredCVForJob(jobSlug: string, token: string): Promise<TailoredCV | null> {
   const cvs = await getData<TailoredCV[]>('/api/v1/me/cvs', token);
   return pickTailoredCVForJob(cvs, jobSlug);
+}
+
+/** What a tailoring run has written onto a CV so far: when it last changed, and its report. */
+export interface CVRunState {
+  updated_at: string;
+  autopilot_report?: unknown;
+}
+
+/** One CV's run state from `GET /me/cvs/:id` (the full record; only these fields are read). */
+export async function getCVRunState(id: string, token: string): Promise<CVRunState> {
+  return getData<CVRunState>(`/api/v1/me/cvs/${encodeURIComponent(id)}`, token);
 }
 
 /**

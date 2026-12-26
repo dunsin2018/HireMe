@@ -1,14 +1,17 @@
 <script lang="ts">
+  import { invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import { AsyncData } from '$lib/asyncData.svelte';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { consumeReauthDraft } from '$lib/recentAuth';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import type { ApiKey, CreatedApiKey } from '$lib/types';
-  import { Button, ConfirmDialog } from '$lib/ui';
-  import { timeAgo } from '$lib/utils';
+  import { X } from '@lucide/svelte';
+  import { api } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { consumeReauthDraft, type ReauthReturnPath } from '#lib/recentAuth.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { format, t } from '#lib/i18n/t.js';
+  import { announce } from '#lib/announce.svelte.js';
+  import type { ApiKey, CreatedApiKey } from '#lib/types.js';
+  import { Button, ConfirmDialog } from '#lib/ui/index.js';
+  import { timeAgo } from '#lib/utils.js';
   import { messages } from './ApiKeysView.messages';
   import ConfirmIdentity from './ConfirmIdentity.svelte';
   import CreateApiKeyDialog from './CreateApiKeyDialog.svelte';
@@ -18,6 +21,9 @@
   // form, and the identity check was spread across both: the password input lived in that
   // form while the revoke dialog demanded a password — from behind a modal backdrop, where
   // no input is reachable. Each dialog now carries its own confirmation.
+  // Where a provider re-authentication lands again: the page this view is mounted on.
+  let { returnTo = '/my/integrations/api-keys' }: { returnTo?: ReauthReturnPath } = $props();
+
   const s = $derived(t(messages, locale()));
 
   let createOpen = $state(false);
@@ -26,28 +32,42 @@
   // dismissed. It is never persisted client-side and never fetched again.
   let revealed = $state.raw<CreatedApiKey | null>(null);
   let copied = $state(false);
+  let copyFailed = $state(false);
+  // Dismissing destroys the only copy of the secret there will ever be, so an unconfirmed
+  // dismissal asks first — unless the key was already copied, which is the answer.
+  let confirmingDismiss = $state(false);
+  let tokenEl = $state<HTMLElement>();
+  // Where focus goes when the confirmation ends: back to the ✕ that asked, or — once the
+  // panel holding both is gone — to "Create key", the nearest control that is still there.
+  let dismissButton = $state<HTMLButtonElement>();
+  let createButton = $state<HTMLElement>();
+  const confirmTextId = $props.id();
 
   // Show the fastest path to actually using the key: hand it to the CLI and
   // search. The raw Bearer-header call still works (noted in the page intro),
   // but the CLI is the intended client — see /cli.
   const cliExample = $derived(
-    revealed
-      ? `hireme auth login --token ${revealed.token}\nhireme search "golang" --remote`
-      : '',
+    revealed ? `HireMeToday auth login --token ${revealed.token}\nfreehire search "golang" --remote` : '',
   );
 
   // Load once the session is confirmed (the boot-time /me resolution may still be
   // in flight when the page is opened directly), mirroring MyJobsView.
   const keysData = new AsyncData<ApiKey[]>([]);
   $effect(() => {
-    if (isAuthenticated()) void keysData.run(() => api.listApiKeys());
+    if (isAuthenticated()) loadKeys();
   });
   const status = $derived(keysData.status);
   const keys = $derived(keysData.value);
 
+  function loadKeys(): void {
+    void keysData.run(() => api.listApiKeys());
+  }
+
   function onCreated(key: CreatedApiKey): void {
     revealed = key;
     copied = false;
+    copyFailed = false;
+    confirmingDismiss = false;
     keysData.value = [key, ...keysData.value];
   }
 
@@ -56,9 +76,43 @@
     try {
       await navigator.clipboard.writeText(revealed.token);
       copied = true;
+      copyFailed = false;
+      announce(s.reveal.copied);
     } catch {
+      // A denied or missing clipboard must not look like nothing happened: say so, and do
+      // the first half of the manual copy for them by selecting the token.
       copied = false;
+      copyFailed = true;
+      announce(s.reveal.copyFailed, 'assertive');
+      if (tokenEl) window.getSelection()?.selectAllChildren(tokenEl);
     }
+  }
+
+  function requestDismiss(): void {
+    if (copied) {
+      dismiss();
+      return;
+    }
+    // The confirmation's "Yes" takes focus as it mounts (see its attachment).
+    confirmingDismiss = true;
+  }
+
+  function dismiss(): void {
+    revealed = null;
+    createButton?.focus();
+    // A failed user reload can redirect; defer it until the one-time token is dismissed.
+    void invalidateAll();
+  }
+
+  function keepRevealed(): void {
+    confirmingDismiss = false;
+    dismissButton?.focus();
+  }
+
+  // Escape answers "keep it": the safe choice, the same one leaving the question unanswered
+  // makes. On the bar's two buttons, which are the only places focus can be inside it.
+  function cancelOnEscape(e: KeyboardEvent): void {
+    if (e.key === 'Escape') keepRevealed();
   }
 
   let revokeTarget = $state<ApiKey | null>(null);
@@ -100,6 +154,7 @@
       keysData.value = keysData.value.filter((k) => k.id !== key.id);
       if (revealed?.id === key.id) revealed = null;
       revokePassword = '';
+      if (!revealed || copied) await invalidateAll();
     } catch (error) {
       // ConfirmDialog shows a thrown message in place and holds itself open, which is what
       // keeps the confirmation the member needs on screen beside the failure that asked
@@ -119,16 +174,29 @@
   <div class="flex flex-col gap-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="flex flex-col gap-1">
-        <h1 class="text-2xl font-semibold tracking-tight">{s.title}</h1>
+        <h2 class="text-lg font-semibold tracking-tight">{s.title}</h2>
         <p class="text-sm text-muted-foreground">
           {s.intro.lead}
-          <a href={resolve('/cli')} class="font-medium text-foreground underline-offset-4 hover:underline">{s.intro.cliLink}</a>{s.intro.orSendDirectly}
-          <code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">Authorization: Bearer &lt;key&gt;</code>{s.intro.seeThe}
-          <a href={resolve('/docs/api')} class="font-medium text-foreground underline-offset-4 hover:underline">{s.intro.apiReferenceLink}</a>
+          <a href={resolve('/cli')} class="font-medium text-foreground underline-offset-4 hover:underline"
+            >{s.intro.cliLink}</a
+          >{s.intro.orSendDirectly}
+          <code class="rounded bg-muted px-1 py-0.5 font-mono text-xs">Authorization: Bearer &lt;key&gt;</code>{s.intro
+            .seeThe}
+          <a href={resolve('/docs/api')} class="font-medium text-foreground underline-offset-4 hover:underline"
+            >{s.intro.apiReferenceLink}</a
+          >
           {s.intro.apiReferenceTail}
         </p>
       </div>
-      <Button variant="primary" onclick={() => (createOpen = true)}>{s.form.create}</Button>
+      <Button
+        variant="primary"
+        onclick={() => (createOpen = true)}
+        {@attach (el: HTMLElement) => {
+          createButton = el;
+        }}
+      >
+        {s.form.create}
+      </Button>
     </div>
 
     {#if revealed}
@@ -139,27 +207,54 @@
             <p class="text-xs text-muted-foreground">{s.reveal.copyNow}</p>
           </div>
           <button
+            bind:this={dismissButton}
             type="button"
-            onclick={() => (revealed = null)}
+            onclick={requestDismiss}
             aria-label={s.reveal.dismiss}
-            class="text-muted-foreground transition-colors hover:text-foreground"
+            class="-m-1.5 flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            ✕
+            <X class="size-4" aria-hidden="true" />
           </button>
         </div>
+        {#if confirmingDismiss}
+          <div
+            role="group"
+            aria-labelledby={confirmTextId}
+            class="flex flex-wrap items-center gap-2 rounded-md bg-warning/10 px-3 py-2 text-sm"
+          >
+            <p id={confirmTextId} class="flex-1">{s.reveal.dismissConfirm}</p>
+            <Button
+              variant="secondary"
+              size="sm"
+              onclick={dismiss}
+              onkeydown={cancelOnEscape}
+              {@attach (el: HTMLElement) => el.focus()}
+            >
+              {s.reveal.dismissConfirmYes}
+            </Button>
+            <Button variant="ghost" size="sm" onclick={keepRevealed} onkeydown={cancelOnEscape}>
+              {s.reveal.dismissConfirmNo}
+            </Button>
+          </div>
+        {/if}
         <div class="flex items-center gap-2">
-          <code class="flex-1 overflow-x-auto rounded bg-background px-3 py-2 font-mono text-sm"
+          <code bind:this={tokenEl} class="flex-1 overflow-x-auto rounded bg-background px-3 py-2 font-mono text-sm"
             >{revealed.token}</code
           >
           <Button variant="secondary" size="sm" onclick={copyToken}>
             {copied ? s.reveal.copied : s.reveal.copy}
           </Button>
         </div>
+        {#if copyFailed}
+          <p class="text-xs text-destructive">{s.reveal.copyFailed}</p>
+        {/if}
         <pre
           class="overflow-x-auto rounded bg-background px-3 py-2 font-mono text-xs text-muted-foreground">{cliExample}</pre>
         <p class="text-xs text-muted-foreground">
           {s.reveal.newToCli}
-          <a href={resolve('/cli')} class="font-medium text-foreground underline-offset-4 hover:underline">{s.reveal.commandReferenceLink}</a>.
+          <a href={resolve('/cli')} class="font-medium text-foreground underline-offset-4 hover:underline"
+            >{s.reveal.commandReferenceLink}</a
+          >.
         </p>
       </div>
     {/if}
@@ -167,7 +262,7 @@
     {#if status === 'loading'}
       <States state="loading" />
     {:else if status === 'error'}
-      <States state="error" message={s.list.loadError} />
+      <States state="error" message={s.list.loadError} onRetry={loadKeys} />
     {:else if keys.length === 0}
       <States state="empty" message={s.list.empty} />
     {:else}
@@ -186,7 +281,12 @@
                 {#if key.expires_at}· {s.list.expiresPrefix} {timeAgo(key.expires_at, locale())}{/if}
               </span>
             </div>
-            <Button variant="ghost" size="sm" onclick={() => requestRevoke(key)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={format(s.list.revokeAria, { name: key.name })}
+              onclick={() => requestRevoke(key)}
+            >
               {s.list.revoke}
             </Button>
           </li>
@@ -195,7 +295,7 @@
     {/if}
   </div>
 
-  <CreateApiKeyDialog bind:open={createOpen} {onCreated} />
+  <CreateApiKeyDialog bind:open={createOpen} {onCreated} {returnTo} />
 
   <ConfirmDialog
     bind:open={confirmRevokeOpen}
@@ -211,7 +311,7 @@
     <ConfirmIdentity
       bind:this={revokeIdentity}
       bind:password={revokePassword}
-      returnTo="/my/api-keys"
+      {returnTo}
       prompt={s.revokeDialog.confirmPrompt}
       draft={() => ({ surface: 'revoke-api-key', keyId: revokeTarget?.id ?? 0 })}
       active={confirmRevokeOpen}

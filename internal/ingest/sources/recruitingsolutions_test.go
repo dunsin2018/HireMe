@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // rsFake is a HeaderJSONPoster that records the customerId header and returns the canned
@@ -50,12 +51,6 @@ func rsRecord(baseID, lang, title, company, desc, teleID string, active bool) st
 
 func rsPage(count int, records ...string) string {
 	return fmt.Sprintf(`{"@odata.count":%d,"value":[%s]}`, count, strings.Join(records, ","))
-}
-
-func TestRecruitingSolutionsProvider(t *testing.T) {
-	if got := NewRecruitingSolutions(nil).Provider(); got != "recruitingsolutions" {
-		t.Errorf("Provider() = %q, want %q", got, "recruitingsolutions")
-	}
 }
 
 func TestRecruitingSolutionsFetchDedupsLocalesAndMaps(t *testing.T) {

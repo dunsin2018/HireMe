@@ -10,7 +10,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,10 +19,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/engage/telegramnotify"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/telegramnotify"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestTelegramLinkAndWebhook(t *testing.T) {
@@ -50,7 +50,7 @@ func TestTelegramLinkAndWebhook(t *testing.T) {
 		queries:               queries,
 		telegramLinks:         telegramnotify.NewLinkTokens("test-secret", 10*time.Minute),
 		telegramBot:           telegramnotify.NewClientWithBase("bottoken", stub.URL),
-		telegramBotUsername:   "hiremebot",
+		telegramBotUsername:   "freehirebot",
 		telegramWebhookSecret: "hook-secret",
 	}
 
@@ -92,10 +92,10 @@ func TestTelegramLinkAndWebhook(t *testing.T) {
 		t.Fatalf("link status = %d, want 200", res.StatusCode)
 	}
 	url := env["data"].(map[string]any)["url"].(string)
-	if !strings.HasPrefix(url, "https://t.me/hiremebot?start=") {
-		t.Fatalf("deep link = %q, want t.me/hiremebot?start=...", url)
+	if !strings.HasPrefix(url, "https://t.me/freehirebot?start=") {
+		t.Fatalf("deep link = %q, want t.me/freehirebot?start=...", url)
 	}
-	token := strings.TrimPrefix(url, "https://t.me/hiremebot?start=")
+	token := strings.TrimPrefix(url, "https://t.me/freehirebot?start=")
 	if uid, err := h.telegramLinks.Parse(token); err != nil || uid != userID {
 		t.Fatalf("deep-link token resolves to %d (%v), want %d", uid, err, userID)
 	}

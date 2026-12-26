@@ -1,4 +1,4 @@
-import { serverApi } from '$lib/server/api';
+import { serverApi } from '#lib/server/api.js';
 import type { PageServerLoad } from './$types';
 
 // The one number this page cannot get away with inventing: how many sources actually
@@ -8,7 +8,9 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ fetch, setHeaders }) => {
   setHeaders({ 'cache-control': 'public, max-age=300' });
 
-  const catalog = await serverApi(fetch).catalogScale().catch(() => null);
+  const catalog = await serverApi(fetch)
+    .catalogScale()
+    .catch(() => null);
 
   return {
     scale: {

@@ -1,6 +1,6 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
-  { headTitle: 'CV builder — hireme' },
-  { ru: { headTitle: 'Конструктор резюме — hireme' } },
+  { headTitle: 'Tailor CV — HireMeToday' },
+  { ru: { headTitle: 'Адаптация резюме — HireMeToday' } },
 );

@@ -1,29 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { ORIGIN, company } from './seoTestUtils';
 import {
-  articleJsonLd,
   collectionHeading,
-  collectionPageJsonLd,
-  companyListItems,
+  collectionPageRobots,
   companyMetaDescription,
   companyPageTitle,
   companiesPageTitle,
-  datasetJsonLd,
-  definedTermJsonLd,
   foreignContentLang,
-  jobListItems,
-  jobPostingJsonLd,
+  jobPageRobots,
+  jobsFeedSeo,
   listingRobots,
   metaDescription,
-  organizationJsonLd,
 } from './seo';
+import { jobPostingJsonLd } from './seoJobPosting';
 import { companyLogoUrl } from './logo';
-import type { PostMeta } from './blog';
-import type { Company, Job, JobCard } from './types';
-
-// collectionPageJsonLd reads only title + public_slug off each job.
-function job(title: string, slug: string): Job {
-  return { title, public_slug: slug } as Job;
-}
+import type { Job, JobCard } from './types';
 
 // A job carrying the fields jobPostingJsonLd reads; tests spread the facts under test.
 function postingJob(overrides: Partial<Job> = {}): Job {
@@ -36,25 +27,6 @@ function postingJob(overrides: Partial<Job> = {}): Job {
     ...overrides,
   } as Job;
 }
-
-// Minimal valid Company; individual tests spread in the facts under test.
-function company(overrides: Partial<Company> = {}): Company {
-  return {
-    slug: 'acme',
-    name: 'Acme',
-    collections: [],
-    created_at: null,
-    updated_at: null,
-    upvote_count: 0,
-    downvote_count: 0,
-    my_vote: 0,
-    feedback_count: 0,
-    feedback_rating_avg: null,
-    ...overrides,
-  };
-}
-
-const ORIGIN = 'https://hiremetoday.ca';
 
 describe('metaDescription', () => {
   it('strips tags and collapses whitespace without truncating short text', () => {
@@ -75,6 +47,25 @@ describe('metaDescription', () => {
     const text = 'a'.repeat(300);
     expect(metaDescription(text, 220)).toBe(`${'a'.repeat(219)}…`); // no spaces to cut at: falls back to a hard cut
   });
+
+  it('decodes character references the browser would, so a list card matches the job page', () => {
+    expect(metaDescription('<p>technology isn&#39;t about R&amp;D</p>')).toBe("technology isn't about R&D");
+    expect(metaDescription('it&#x27;s')).toBe("it's");
+    expect(metaDescription('Bachelor&amp;#39;s and &amp;#34;fit&amp;#34;')).toBe(`Bachelor's and "fit"`);
+    expect(metaDescription('R&amp;amp;D')).toBe('R&amp;D');
+  });
+
+  it('counts the decoded character toward the length budget, not the reference', () => {
+    expect(metaDescription(`${'a'.repeat(158)}&#39;`, 160)).toBe(`${'a'.repeat(158)}'`);
+  });
+
+  it('strips tags before decoding, so escaped markup stays visible text', () => {
+    expect(metaDescription('use &lt;b&gt; tags')).toBe('use <b> tags');
+  });
+
+  it('treats non-breaking spaces as whitespace', () => {
+    expect(metaDescription('<p>a&nbsp;&nbsp;b</p>')).toBe('a b');
+  });
 });
 
 describe('collectionHeading', () => {
@@ -93,7 +84,7 @@ describe('collectionHeading', () => {
 
 describe('companyMetaDescription', () => {
   it('falls back to the generic template when no facts are present', () => {
-    expect(companyMetaDescription(company())).toBe('Open jobs at Acme, aggregated by hireme.');
+    expect(companyMetaDescription(company())).toBe('Open jobs at Acme, aggregated by HireMeToday.');
   });
 
   it('leads with the tagline and appends industries, headcount and HQ', () => {
@@ -104,137 +95,25 @@ describe('companyMetaDescription', () => {
           industries: ['Aerospace', 'Robotics', 'Defense'],
           employee_count: 250,
           hq_country: 'us',
-        })
-      )
-    ).toBe('Rockets, on demand — Aerospace & Robotics, 250+ employees, United States. Open roles on hireme.');
+        }),
+      ),
+    ).toBe('Rockets, on demand — Aerospace & Robotics, 250+ employees, United States. Open roles on HireMeToday.');
   });
 
   it('prefers company_info.description over the tagline when no tagline is set', () => {
-    expect(
-      companyMetaDescription(company({ company_info: { description: 'Acme builds rockets.' } }))
-    ).toBe('Acme builds rockets. Open roles at Acme on hireme.');
+    expect(companyMetaDescription(company({ company_info: { description: 'Acme builds rockets.' } }))).toBe(
+      'Acme builds rockets. Open roles at Acme on HireMeToday.',
+    );
   });
 
   it('uses only the facts when there is no tagline or description', () => {
-    expect(companyMetaDescription(company({ hq_country: 'de' }))).toBe(
-      'Acme: Germany. Open roles on hireme.'
-    );
+    expect(companyMetaDescription(company({ hq_country: 'de' }))).toBe('Acme: Germany. Open roles on HireMeToday.');
   });
 
   it('truncates to max length with an ellipsis', () => {
     const result = companyMetaDescription(company({ tagline: 'x'.repeat(250) }), 50);
     expect(result.length).toBe(50);
     expect(result.endsWith('…')).toBe(true);
-  });
-});
-
-describe('organizationJsonLd', () => {
-  it('emits every company-info fact the company provides', () => {
-    const ld = organizationJsonLd(
-      company({
-        year_founded: 2015,
-        employee_count: 250,
-        hq_country: 'us',
-        company_info: {
-          logo: 'https://logo.dev/acme.png',
-          description: 'Acme builds rockets.',
-          website: 'https://acme.example',
-          linkedin: 'https://linkedin.com/company/acme',
-        },
-      }),
-      ORIGIN
-    );
-
-    expect(ld['@type']).toBe('Organization');
-    expect(ld.name).toBe('Acme');
-    expect(ld.url).toBe('https://hiremetoday.ca/companies/acme');
-    expect(ld.logo).toBe('https://logo.dev/acme.png');
-    expect(ld.description).toBe('Acme builds rockets.');
-    expect(ld.sameAs).toEqual([
-      'https://acme.example',
-      'https://linkedin.com/company/acme',
-    ]);
-    expect(ld.foundingDate).toBe('2015');
-    expect(ld.numberOfEmployees).toEqual({
-      '@type': 'QuantitativeValue',
-      value: 250,
-    });
-    expect(ld.address).toEqual({
-      '@type': 'PostalAddress',
-      addressCountry: 'US',
-    });
-  });
-
-  it('omits every fact a bare company lacks', () => {
-    const ld = organizationJsonLd(company(), ORIGIN);
-
-    expect(ld).toEqual({
-      '@context': 'https://schema.org',
-      '@type': 'Organization',
-      name: 'Acme',
-      url: 'https://hiremetoday.ca/companies/acme',
-    });
-  });
-
-  it('includes only the links that are present in sameAs', () => {
-    const ld = organizationJsonLd(
-      company({ company_info: { website: 'https://acme.example' } }),
-      ORIGIN
-    );
-
-    expect(ld.sameAs).toEqual(['https://acme.example']);
-  });
-
-  it('falls back to the homepage field and normalizes a bare domain to https', () => {
-    // The bulk company-info backfill stores the homepage under `homepage` (often a
-    // bare domain), not `website` — sameAs must still emit a valid absolute URL.
-    const ld = organizationJsonLd(
-      company({ company_info: { homepage: 'acme.com' } }),
-      ORIGIN
-    );
-
-    expect(ld.sameAs).toEqual(['https://acme.com']);
-  });
-
-  it('prefers website over homepage and leaves an already-absolute homepage as-is', () => {
-    const ld = organizationJsonLd(
-      company({
-        company_info: { website: 'https://acme.io', homepage: 'https://old.acme.com' },
-      }),
-      ORIGIN
-    );
-
-    expect(ld.sameAs).toEqual(['https://acme.io']);
-  });
-
-  it('omits sameAs entirely when no links are present', () => {
-    const ld = organizationJsonLd(
-      company({ company_info: { description: 'no links here' } }),
-      ORIGIN
-    );
-
-    expect(ld).not.toHaveProperty('sameAs');
-  });
-
-  it('emits aggregateRating when the company has feedback', () => {
-    const ld = organizationJsonLd(
-      company({ feedback_count: 12, feedback_rating_avg: 4.5 }),
-      ORIGIN
-    );
-
-    expect(ld.aggregateRating).toEqual({
-      '@type': 'AggregateRating',
-      ratingValue: 4.5,
-      reviewCount: 12,
-      bestRating: 5,
-      worstRating: 1,
-    });
-  });
-
-  it('omits aggregateRating when the company has no feedback yet', () => {
-    const ld = organizationJsonLd(company(), ORIGIN);
-
-    expect(ld).not.toHaveProperty('aggregateRating');
   });
 });
 
@@ -265,17 +144,13 @@ describe('foreignContentLang', () => {
 
   it('degrades rather than emitting a tag no consumer can resolve', () => {
     // Prose where a code belongs — the failure mode of an unenforced LLM field.
-    expect(
-      foreignContentLang(postingJob({ enrichment: { posting_language: 'russian' } }))
-    ).toBeUndefined();
+    expect(foreignContentLang(postingJob({ enrichment: { posting_language: 'russian' } }))).toBeUndefined();
     expect(foreignContentLang(postingJob({ enrichment: { posting_language: 'r u' } }))).toBeUndefined();
     // Real languages, wrong standard: ISO 639-3 and a regional subtag are not in
     // the contract today, so they degrade instead of corrupting. Widening the
     // pattern is what should flip these, not an accident.
     expect(foreignContentLang(postingJob({ enrichment: { posting_language: 'fil' } }))).toBeUndefined();
-    expect(
-      foreignContentLang(postingJob({ enrichment: { posting_language: 'pt-BR' } }))
-    ).toBeUndefined();
+    expect(foreignContentLang(postingJob({ enrichment: { posting_language: 'pt-BR' } }))).toBeUndefined();
   });
 
   it('degrades to silence on a Card, the projection that carries no enrichment', () => {
@@ -285,6 +160,11 @@ describe('foreignContentLang', () => {
 });
 
 describe('jobPostingJsonLd', () => {
+  it('declares directApply only for a vacancy that takes applications on HireMeToday', () => {
+    expect(jobPostingJsonLd(postingJob({ direct_apply: true, url: '' }), ORIGIN)).toMatchObject({ directApply: true });
+    expect(jobPostingJsonLd(postingJob(), ORIGIN)).not.toHaveProperty('directApply');
+  });
+
   it('states inLanguage whenever the posting language is known, English included', () => {
     const ru = jobPostingJsonLd(postingJob({ enrichment: { posting_language: 'ru' } }), ORIGIN);
     expect(ru.inLanguage).toBe('ru');
@@ -295,9 +175,9 @@ describe('jobPostingJsonLd', () => {
     expect(en.inLanguage).toBe('en');
 
     expect(jobPostingJsonLd(postingJob(), ORIGIN)).not.toHaveProperty('inLanguage');
-    expect(
-      jobPostingJsonLd(postingJob({ enrichment: { posting_language: 'russian' } }), ORIGIN)
-    ).not.toHaveProperty('inLanguage');
+    expect(jobPostingJsonLd(postingJob({ enrichment: { posting_language: 'russian' } }), ORIGIN)).not.toHaveProperty(
+      'inLanguage',
+    );
   });
 
   it('adds logo, skills, and experience/education requirements when present', () => {
@@ -307,7 +187,7 @@ describe('jobPostingJsonLd', () => {
         skills: ['Go', 'Kubernetes'],
         enrichment: { experience_years_min: 5, education_level: 'bachelor' },
       }),
-      ORIGIN
+      ORIGIN,
     );
 
     expect((ld.hiringOrganization as Record<string, unknown>).logo).toBe(companyLogoUrl('Acme'));
@@ -339,7 +219,7 @@ describe('jobPostingJsonLd', () => {
         skills: [],
         enrichment: { experience_years_min: 0, education_level: 'none' },
       }),
-      ORIGIN
+      ORIGIN,
     );
 
     expect(ld.hiringOrganization).not.toHaveProperty('logo');
@@ -363,9 +243,19 @@ describe('jobPostingJsonLd', () => {
   it('sets validThrough to the close time for a closed posting', () => {
     const ld = jobPostingJsonLd(
       postingJob({ closed_at: '2026-02-01T00:00:00Z', last_seen_at: '2026-01-30T00:00:00Z' }),
-      ORIGIN
+      ORIGIN,
     );
     expect(ld.validThrough).toBe('2026-02-01T00:00:00Z');
+  });
+
+  it('uses the stated inclusive application deadline instead of an estimated expiry', () => {
+    const datedJob = { ...postingJob({ last_seen_at: '2026-10-31T00:00:00Z' }), application_deadline: '2026-11-11' };
+    expect(jobPostingJsonLd(datedJob, ORIGIN).validThrough).toBe('2026-11-11T23:59:59Z');
+  });
+
+  it('keeps a closed posting expired even when its stated deadline is in the future', () => {
+    const closedJob = { ...postingJob({ closed_at: '2026-10-31T12:00:00Z' }), application_deadline: '2026-11-11' };
+    expect(jobPostingJsonLd(closedJob, ORIGIN).validThrough).toBe('2026-10-31T12:00:00Z');
   });
 
   it('estimates validThrough 30 days out from last_seen_at for an open posting', () => {
@@ -376,7 +266,7 @@ describe('jobPostingJsonLd', () => {
   it('falls back to posted_at, then created_at, when last_seen_at is absent', () => {
     const byPosted = jobPostingJsonLd(
       postingJob({ posted_at: '2026-01-01T00:00:00Z', created_at: '2025-01-01T00:00:00Z' }),
-      ORIGIN
+      ORIGIN,
     );
     expect(byPosted.validThrough).toBe('2026-01-31T00:00:00.000Z');
 
@@ -400,10 +290,7 @@ describe('jobPostingJsonLd', () => {
   // "APAC" is a value it cannot resolve — which leaves TELECOMMUTE without the
   // companion it requires. Every emitted name must be a real country.
   it('states applicantLocationRequirements as countries, never a region bloc', () => {
-    const ld = jobPostingJsonLd(
-      postingJob({ work_mode: 'remote', regions: ['north_america'] }),
-      ORIGIN
-    );
+    const ld = jobPostingJsonLd(postingJob({ work_mode: 'remote', regions: ['north_america'] }), ORIGIN);
     // Sorted by name so the emitted order is stable across runs (the map this
     // expands is keyed by ISO code, whose iteration order is an implementation
     // detail we don't want a golden test to pin).
@@ -413,13 +300,13 @@ describe('jobPostingJsonLd', () => {
     ]);
   });
 
-  it('prefers the posting\'s own countries over expanding its region', () => {
+  it("prefers the posting's own countries over expanding its region", () => {
     // countries is the precise fact (this posting is US-only); the region is the
     // coarse facet it rolls up to. Expanding north_america would wrongly claim
     // Canada is in scope.
     const ld = jobPostingJsonLd(
       postingJob({ work_mode: 'remote', regions: ['north_america'], countries: ['us'] }),
-      ORIGIN
+      ORIGIN,
     );
     expect(ld.jobLocationType).toBe('TELECOMMUTE');
     expect(ld.applicantLocationRequirements).toEqual({ '@type': 'Country', name: 'United States' });
@@ -434,10 +321,7 @@ describe('jobPostingJsonLd', () => {
   });
 
   it('ignores a worldwide reach, which names no country to require', () => {
-    const ld = jobPostingJsonLd(
-      postingJob({ work_mode: 'remote', regions: ['global'], location: 'Anywhere' }),
-      ORIGIN
-    );
+    const ld = jobPostingJsonLd(postingJob({ work_mode: 'remote', regions: ['global'], location: 'Anywhere' }), ORIGIN);
     expect(ld).not.toHaveProperty('jobLocationType');
     expect(ld).not.toHaveProperty('applicantLocationRequirements');
     // And it does not answer "where is this job" with the word that means "nowhere
@@ -448,18 +332,13 @@ describe('jobPostingJsonLd', () => {
   // A worldwide posting's location text is a restatement of its work mode, not a
   // place. Emitting it made 8 of the 10 postings sampled from the Remote Worldwide
   // collection claim a city called "Remote", with no addressCountry to place it.
-  it.each([
-    'Remote',
-    'remote',
-    ' Worldwide ',
-    'Anywhere',
-    'Fully Remote',
-    'Remote - Worldwide',
-    'Work from home',
-  ])('never emits %j as a place', (location) => {
-    const ld = jobPostingJsonLd(postingJob({ work_mode: 'remote', regions: [], location }), ORIGIN);
-    expect(ld).not.toHaveProperty('jobLocation');
-  });
+  it.each(['Remote', 'remote', ' Worldwide ', 'Anywhere', 'Fully Remote', 'Remote - Worldwide', 'Work from home'])(
+    'never emits %j as a place',
+    (location) => {
+      const ld = jobPostingJsonLd(postingJob({ work_mode: 'remote', regions: [], location }), ORIGIN);
+      expect(ld).not.toHaveProperty('jobLocation');
+    },
+  );
 
   // The same text is just as meaningless on a posting whose work mode was never
   // classified, and that is where most of them arrive.
@@ -473,7 +352,7 @@ describe('jobPostingJsonLd', () => {
   it('keeps a location that only begins with a placeholder word', () => {
     const ld = jobPostingJsonLd(
       postingJob({ work_mode: 'remote', regions: [], location: 'Remote within the US' }),
-      ORIGIN
+      ORIGIN,
     );
     expect(ld.jobLocation).toEqual({
       '@type': 'Place',
@@ -487,7 +366,7 @@ describe('jobPostingJsonLd', () => {
     // invalid combination, worse than the plain-jobLocation fallback.
     const ld = jobPostingJsonLd(
       postingJob({ work_mode: 'remote', regions: [], location: 'Farnborough, Hampshire' }),
-      ORIGIN
+      ORIGIN,
     );
     expect(ld).not.toHaveProperty('jobLocationType');
     expect(ld).not.toHaveProperty('applicantLocationRequirements');
@@ -511,154 +390,33 @@ describe('jobPostingJsonLd', () => {
       address: { '@type': 'PostalAddress', addressLocality: 'Berlin', addressCountry: 'DE' },
     });
   });
+
+  // A posting standing for its reposts lists every country they are open in, sorted —
+  // so the first one is Andorra, not the country of this row's "Mbabane, Eswatini"
+  // (#3646). With more than one there is no country to pin the locality to.
+  it('leaves addressCountry off when the posting spans several countries', () => {
+    const ld = jobPostingJsonLd(postingJob({ location: 'Mbabane, Eswatini', countries: ['ad', 'eg', 'sz'] }), ORIGIN);
+    expect(ld.jobLocation).toEqual({
+      '@type': 'Place',
+      address: { '@type': 'PostalAddress', addressLocality: 'Mbabane, Eswatini' },
+    });
+  });
 });
 
 describe('companyPageTitle', () => {
   it('states the open-role count, comma-grouped', () => {
-    expect(companyPageTitle('Amazon', 6531)).toBe('Amazon — 6,531 open jobs · hireme');
+    expect(companyPageTitle('Amazon', 6531)).toBe('Amazon — 6,531 open jobs · HireMeToday');
   });
 
   it('uses the singular for a lone opening', () => {
-    expect(companyPageTitle('Agiliway', 1)).toBe('Agiliway — 1 open job · hireme');
+    expect(companyPageTitle('Agiliway', 1)).toBe('Agiliway — 1 open job · HireMeToday');
   });
 
   // A company with nothing open, or whose count never arrived (the search call
   // failed), gets the plain title rather than a "0 open jobs" boast.
   it('falls back to the bare name without a usable count', () => {
-    expect(companyPageTitle('Acme', 0)).toBe('Acme · hireme');
-    expect(companyPageTitle('Acme', undefined)).toBe('Acme · hireme');
-  });
-});
-
-describe('collectionPageJsonLd', () => {
-  const URL = 'https://hiremetoday.ca/collections/react';
-
-  it('wraps the jobs in a CollectionPage → ItemList of summary ListItems', () => {
-    const ld = collectionPageJsonLd(
-      'React jobs',
-      'Every open React role.',
-      URL,
-      jobListItems(
-        [job('Senior React Engineer', 'senior-react-engineer-abc'), job('React Native Dev', 'react-native-dev-xyz')],
-        ORIGIN
-      )
-    );
-
-    expect(ld['@type']).toBe('CollectionPage');
-    expect(ld.name).toBe('React jobs');
-    expect(ld.description).toBe('Every open React role.');
-    expect(ld.url).toBe(URL);
-    expect(ld.mainEntity).toEqual({
-      '@type': 'ItemList',
-      itemListElement: [
-        {
-          '@type': 'ListItem',
-          position: 1,
-          name: 'Senior React Engineer',
-          url: 'https://hiremetoday.ca/jobs/senior-react-engineer-abc',
-        },
-        {
-          '@type': 'ListItem',
-          position: 2,
-          name: 'React Native Dev',
-          url: 'https://hiremetoday.ca/jobs/react-native-dev-xyz',
-        },
-      ],
-    });
-  });
-
-  it('emits an empty ItemList for a collection with no jobs', () => {
-    const ld = collectionPageJsonLd('Empty', 'Nothing yet.', URL, []);
-
-    expect(ld.mainEntity).toEqual({ '@type': 'ItemList', itemListElement: [] });
-  });
-
-  // The directory reuses the same CollectionPage with company items, so a company's
-  // ListItem must point at /companies/<slug>, never the job path.
-  it('wraps companies in the same CollectionPage shape', () => {
-    const ld = collectionPageJsonLd(
-      'Companies hiring in tech',
-      'Browse companies hiring in tech.',
-      'https://hiremetoday.ca/companies',
-      companyListItems(
-        [
-          { name: 'Acme', slug: 'acme' },
-          { name: 'Globex', slug: 'globex' },
-        ],
-        ORIGIN
-      )
-    );
-
-    expect(ld['@type']).toBe('CollectionPage');
-    expect(ld.mainEntity).toEqual({
-      '@type': 'ItemList',
-      itemListElement: [
-        { '@type': 'ListItem', position: 1, name: 'Acme', url: 'https://hiremetoday.ca/companies/acme' },
-        { '@type': 'ListItem', position: 2, name: 'Globex', url: 'https://hiremetoday.ca/companies/globex' },
-      ],
-    });
-  });
-});
-
-describe('datasetJsonLd', () => {
-  const URL = 'https://hiremetoday.ca/insights/salary/engineering';
-
-  // The insights pages are aggregate-only: an empty `distribution` array would be a
-  // dead end for a crawler, so the key must be absent rather than empty.
-  it('omits distribution when the page advertises no endpoint', () => {
-    const ld = datasetJsonLd('Engineering salaries', 'Bands by seniority.', URL, ORIGIN);
-
-    expect(ld['@type']).toBe('Dataset');
-    expect(ld.isAccessibleForFree).toBe(true);
-    expect(ld).not.toHaveProperty('distribution');
-  });
-
-  it('advertises each endpoint as a JSON DataDownload', () => {
-    const ld = datasetJsonLd('Live figures', 'Catalogue scale.', `${ORIGIN}/open`, ORIGIN, [
-      { name: 'Jobs API', contentUrl: `${ORIGIN}/api/v1/jobs` },
-    ]);
-
-    expect(ld.distribution).toEqual([
-      {
-        '@type': 'DataDownload',
-        name: 'Jobs API',
-        encodingFormat: 'application/json',
-        contentUrl: 'https://hiremetoday.ca/api/v1/jobs',
-      },
-    ]);
-  });
-});
-
-// articleJsonLd reads a validated PostMeta.
-function post(overrides: Partial<PostMeta> = {}): PostMeta {
-  return {
-    slug: 'launch',
-    title: 'Launch',
-    date: '2026-01-15',
-    summary: 'We shipped it.',
-    type: 'article',
-    tags: ['product', 'launch'],
-    draft: false,
-    ...overrides,
-  };
-}
-
-describe('articleJsonLd', () => {
-  const ORIGIN = 'https://hiremetoday.ca';
-
-  it('builds an Article with headline, description, date, url and keywords', () => {
-    const ld = articleJsonLd(post(), ORIGIN);
-    expect(ld['@type']).toBe('Article');
-    expect(ld.headline).toBe('Launch');
-    expect(ld.description).toBe('We shipped it.');
-    expect(ld.datePublished).toBe('2026-01-15');
-    expect(ld.url).toBe('https://hiremetoday.ca/blog/launch');
-    expect(ld.keywords).toBe('product, launch');
-  });
-
-  it('omits keywords when the post has no tags', () => {
-    const ld = articleJsonLd(post({ tags: [] }), ORIGIN);
-    expect(ld.keywords).toBeUndefined();
+    expect(companyPageTitle('Acme', 0)).toBe('Acme · HireMeToday');
+    expect(companyPageTitle('Acme', undefined)).toBe('Acme · HireMeToday');
   });
 });
 
@@ -692,8 +450,30 @@ describe('listingRobots', () => {
   });
 });
 
+describe('jobsFeedSeo', () => {
+  const at = (qs: string) => new URL(`${ORIGIN}/jobs${qs}`);
+
+  it('keeps the unfiltered feed canonical to /jobs and indexable', () => {
+    expect(jobsFeedSeo(at(''))).toEqual({ canonical: `${ORIGIN}/jobs`, robots: undefined });
+    expect(jobsFeedSeo(at('?page=3'))).toEqual({ canonical: `${ORIGIN}/jobs?page=3`, robots: undefined });
+  });
+
+  // Chrome's Share button copies the canonical URL: a filtered feed must name its filters.
+  it('makes a filtered feed self-canonical and noindex', () => {
+    expect(jobsFeedSeo(at('?regions=global&work_mode=remote'))).toEqual({
+      canonical: `${ORIGIN}/jobs?regions=global&work_mode=remote`,
+      robots: 'noindex, follow',
+    });
+    expect(jobsFeedSeo(at('?q=go&page=2')).canonical).toBe(`${ORIGIN}/jobs?q=go&page=2`);
+  });
+
+  it('drops params that are not filters', () => {
+    expect(jobsFeedSeo(at('?utm_source=x'))).toEqual({ canonical: `${ORIGIN}/jobs`, robots: undefined });
+  });
+});
+
 describe('companiesPageTitle', () => {
-  // "Companies · hireme" was 20 characters naming no subject — two thirds of the
+  // "Companies · HireMeToday" was 20 characters naming no subject — two thirds of the
   // SERP title width spent on the brand, and nothing a query could match.
   //
   // The comma grouping is asserted exactly because the helper pins 'en-US': this is
@@ -704,38 +484,43 @@ describe('companiesPageTitle', () => {
   // it would pass. Asserting the output rather than spying on the formatter is still
   // the right trade — the alternative tests the call, not the metadata.
   it('leads with the live count and the subject', () => {
-    expect(companiesPageTitle(294_021)).toBe('294,021 companies hiring in tech · hireme');
+    expect(companiesPageTitle(294_021)).toBe('294,021 companies hiring in tech · HireMeToday');
   });
 
   it('singularizes one company', () => {
-    expect(companiesPageTitle(1)).toBe('1 company hiring in tech · hireme');
+    expect(companiesPageTitle(1)).toBe('1 company hiring in tech · HireMeToday');
   });
 
   // A failed or empty search must not advertise "0 companies hiring in tech" — the
   // directory is still a real page, and the count is the decorative part.
   it('falls back to the plain subject with no usable count', () => {
-    expect(companiesPageTitle(undefined)).toBe('Companies hiring in tech · hireme');
-    expect(companiesPageTitle(0)).toBe('Companies hiring in tech · hireme');
+    expect(companiesPageTitle(undefined)).toBe('Companies hiring in tech · HireMeToday');
+    expect(companiesPageTitle(0)).toBe('Companies hiring in tech · HireMeToday');
   });
 });
 
-describe('definedTermJsonLd', () => {
-  // A glossary page defining a term is the textbook DefinedTerm case, and it is the
-  // one thing on the page a search engine cannot infer from the prose: that the
-  // heading names a term and the paragraph below it is that term's definition.
-  it('names the term, its definition and the set it belongs to', () => {
-    const ld = definedTermJsonLd(
-      { slug: 'dbt', label: 'dbt', description: 'A SQL transformation tool.' },
-      'https://hiremetoday.ca',
-    ) as Record<string, unknown>;
+describe('jobPageRobots', () => {
+  it('leaves an open posting indexable, whatever other collections it carries', () => {
+    expect(jobPageRobots({ collections: [] })).toBeUndefined();
+    expect(jobPageRobots({ collections: ['yc', 'bigtech'] })).toBeUndefined();
+  });
 
-    expect(ld['@type']).toBe('DefinedTerm');
-    expect(ld.name).toBe('dbt');
-    expect(ld.description).toBe('A SQL transformation tool.');
-    expect(ld['@id']).toBe('https://hiremetoday.ca/skills/dbt');
-    expect(ld.inDefinedTermSet).toMatchObject({
-      '@type': 'DefinedTermSet',
-      '@id': 'https://hiremetoday.ca/skills',
-    });
+  it('keeps a closed posting out of search results', () => {
+    expect(jobPageRobots({ closed_at: '2026-10-01T00:00:00Z', collections: [] })).toBe('noindex, follow');
+  });
+
+  it("keeps a talent network's posting out of search results", () => {
+    expect(jobPageRobots({ collections: ['yc', 'talent-networks'] })).toBe('noindex, follow');
+  });
+});
+
+describe('collectionPageRobots', () => {
+  it('keeps the talent-networks landing out of search results, like its postings', () => {
+    expect(collectionPageRobots('talent-networks')).toBe('noindex, follow');
+  });
+
+  it('leaves every other landing indexable', () => {
+    expect(collectionPageRobots('yc')).toBeUndefined();
+    expect(collectionPageRobots('remote-worldwide')).toBeUndefined();
   });
 });

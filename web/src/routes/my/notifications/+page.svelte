@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api } from '$lib/api';
-  import { notificationCenter } from '$lib/notificationCenter.svelte';
-  import { Paginator } from '$lib/paginated.svelte';
-  import NotificationCard from '$lib/components/NotificationCard.svelte';
-  import { LoadMore } from '$lib/ui';
-  import States from '$lib/components/States.svelte';
-  import type { NotificationItem } from '$lib/types';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { api } from '#lib/api.js';
+  import { notificationCenter } from '#lib/notificationCenter.svelte.js';
+  import { Paginator } from '#lib/paginated.svelte.js';
+  import NotificationCard from '#lib/components/NotificationCard.svelte';
+  import States from '#lib/components/States.svelte';
+  import { resolve } from '$app/paths';
+  import { Button, EmptyState, LoadMore } from '#lib/ui/index.js';
+  import type { NotificationItem } from '#lib/types.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
   import { messages } from './messages';
 
   const s = $derived(t(messages, locale()));
@@ -58,7 +59,7 @@
   <title>{s.headTitle}</title>
 </svelte:head>
 
-<div class="max-w-2xl">
+<div>
   <!-- The section heading lives in the layout, above the tab strip; this pane keeps only
        its own action, and nothing at all when there is none. -->
   {#if hasUnread}
@@ -78,7 +79,12 @@
   {:else if pager.status === 'error'}
     <States state="error" />
   {:else if pager.items.length === 0}
-    <States state="empty" message={s.empty} />
+    <!-- An empty history says what will arrive here and how to start it, not one grey line. -->
+    <EmptyState title={s.empty} description={s.emptyHint} class="rounded-xl border border-dashed border-border">
+      {#snippet action()}
+        <Button variant="secondary" size="sm" href={resolve('/my/notifications/searches')}>{s.emptyAction}</Button>
+      {/snippet}
+    </EmptyState>
   {:else}
     <ul class="overflow-hidden rounded-md border border-border">
       {#each pager.items as item (item.id)}

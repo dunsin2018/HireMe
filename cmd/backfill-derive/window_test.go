@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // derivableJob is a job whose stored derived columns are empty, so a pass over it

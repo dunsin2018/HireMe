@@ -49,6 +49,11 @@ func seedBoardHealth(t *testing.T, pool *pgxpool.Pool, provider, board string, f
 	if err != nil {
 		t.Fatalf("seed board_health %s/%s: %v", provider, board, err)
 	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO boards (provider, board, company, status)
+ VALUES ($1,$2,$2,'active') ON CONFLICT DO NOTHING`, provider, board); err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 func daysAgo(d int) time.Time {
@@ -65,7 +70,7 @@ func TestRecordBoardSuccessSetsFirstSeenAtOnce(t *testing.T) {
 	ctx := context.Background()
 	truncateBoardHealth(t, pool)
 
-	if err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
+	if _, err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
 		Provider: "acme", Board: "b1", Region: "",
 		LastIngestedCount: pgtype.Int4{Int32: 5, Valid: true},
 	}); err != nil {
@@ -73,7 +78,7 @@ func TestRecordBoardSuccessSetsFirstSeenAtOnce(t *testing.T) {
 	}
 	first := boardHealthFirstSeenAt(t, pool, "acme", "b1")
 
-	if err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
+	if _, err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
 		Provider: "acme", Board: "b1", Region: "",
 		LastIngestedCount: pgtype.Int4{Int32: 9, Valid: true},
 	}); err != nil {
@@ -116,6 +121,100 @@ func TestRecordBoardFailureDoesNotTouchFirstSeenAt(t *testing.T) {
 
 	if !after.Equal(first) {
 		t.Fatalf("first_seen_at moved across repeated failures: got %v, want %v", after, first)
+	}
+}
+
+func TestBoardGoneEvidenceCountsOnlyConsecutiveExplicitFailures(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncateBoardHealth(t, pool)
+
+	for range 2 {
+		if _, err := q.RecordBoardFailure(ctx, RecordBoardFailureParams{
+			Provider: "teamtailor", Board: "gone", Region: "",
+			LastError: pgtype.Text{String: "board no longer exists on the platform", Valid: true}, BoardGone: true,
+		}); err != nil {
+			t.Fatalf("record board-gone failure: %v", err)
+		}
+	}
+	if _, err := q.RecordBoardFailure(ctx, RecordBoardFailureParams{
+		Provider: "teamtailor", Board: "gone", Region: "",
+		LastError: pgtype.Text{String: "429 too many requests", Valid: true}, BoardGone: false,
+	}); err != nil {
+		t.Fatalf("record rate-limit failure: %v", err)
+	}
+	var count int32
+	var since *time.Time
+	if err := pool.QueryRow(ctx, `SELECT consecutive_board_gone_failures, board_gone_since
+		FROM board_health WHERE provider = 'teamtailor' AND board = 'gone'`).Scan(&count, &since); err != nil {
+		t.Fatalf("read board-gone state: %v", err)
+	}
+	if count != 0 || since != nil {
+		t.Fatalf("after ordinary failure, gone evidence = (%d, %v), want (0, nil)", count, since)
+	}
+
+	if _, err := q.RecordBoardFailure(ctx, RecordBoardFailureParams{
+		Provider: "teamtailor", Board: "gone", Region: "",
+		LastError: pgtype.Text{String: "board no longer exists on the platform", Valid: true}, BoardGone: true,
+	}); err != nil {
+		t.Fatalf("record board-gone failure: %v", err)
+	}
+	if _, err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
+		Provider: "teamtailor", Board: "gone", Region: "",
+		LastIngestedCount: pgtype.Int4{Int32: 0, Valid: true}, Reached: false,
+	}); err != nil {
+		t.Fatalf("record recovery: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT consecutive_board_gone_failures, board_gone_since
+		FROM board_health WHERE provider = 'teamtailor' AND board = 'gone'`).Scan(&count, &since); err != nil {
+		t.Fatalf("read recovered board-gone state: %v", err)
+	}
+	if count != 0 || since != nil {
+		t.Fatalf("after success, gone evidence = (%d, %v), want (0, nil)", count, since)
+	}
+}
+
+func TestListBoardGoneBoardsRequiresRecentHealthySibling(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncateBoardHealth(t, pool)
+	for range 3 {
+		if _, err := q.RecordBoardFailure(ctx, RecordBoardFailureParams{
+			Provider: "teamtailor", Board: "gone", Region: "",
+			LastError: pgtype.Text{String: "board no longer exists on the platform", Valid: true}, BoardGone: true,
+		}); err != nil {
+			t.Fatalf("record board-gone failure: %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, "UPDATE board_health SET board_gone_since = now() - interval '8 days'"); err != nil {
+		t.Fatalf("age board-gone evidence: %v", err)
+	}
+	ageWindow := pgtype.Interval{Days: 7, Valid: true}
+	rows, err := q.ListBoardGoneBoards(ctx, ageWindow)
+	if err != nil {
+		t.Fatalf("list without healthy sibling: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("gone boards without a healthy sibling = %+v, want none", rows)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE board_health SET last_error_at = now() - interval '1 day'"); err != nil {
+		t.Fatalf("age latest gone failure: %v", err)
+	}
+
+	if _, err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
+		Provider: "teamtailor", Board: "healthy", Region: "",
+		LastIngestedCount: pgtype.Int4{Int32: 1, Valid: true}, Reached: true,
+	}); err != nil {
+		t.Fatalf("record healthy sibling: %v", err)
+	}
+	rows, err = q.ListBoardGoneBoards(ctx, ageWindow)
+	if err != nil {
+		t.Fatalf("list with healthy sibling: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Board != "gone" {
+		t.Fatalf("gone boards with a healthy sibling = %+v, want gone", rows)
 	}
 }
 
@@ -216,7 +315,7 @@ func TestRecordBoardSuccessConvergesOnAnExistingRowUnderANewCasing(t *testing.T)
 		t.Fatalf("record failure under the old casing: %v", err)
 	}
 
-	if err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
+	if _, err := q.RecordBoardSuccess(ctx, RecordBoardSuccessParams{
 		Provider: "smartrecruiters", Board: "ATLAS4", Region: "",
 		LastIngestedCount: pgtype.Int4{Int32: 5, Valid: true},
 	}); err != nil {
@@ -341,10 +440,11 @@ func TestSetBoardCooldownGuardsOnConsecutiveFailures(t *testing.T) {
 }
 
 func getCooldown(ctx context.Context, q *Queries, provider, board string) (time.Time, bool, error) {
-	ts, err := q.GetBoardCooldown(ctx, GetBoardCooldownParams{Provider: provider, Board: board, Region: ""})
+	row, err := q.GetBoardCooldown(ctx, GetBoardCooldownParams{Provider: provider, Board: board, Region: ""})
 	if err != nil {
 		return time.Time{}, false, err
 	}
+	ts := row.CooldownUntil
 	if !ts.Valid {
 		return time.Time{}, false, nil
 	}

@@ -1,7 +1,7 @@
 //go:build integration
 
 // Integration tests for GetTrackedApplication's new auto_apply field
-// (openspec/changes/auto-apply-review-tracking): the tracker drawer's own read of a job's
+// (openspec/changes/archive/2026-09-05-auto-apply-review-tracking): the tracker drawer's own read of a job's
 // live auto-apply attempt.
 // Run with: go test -tags=integration ./internal/api/handler/
 package handler
@@ -9,7 +9,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,10 +18,11 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func newAutoApplyReviewInfoApp(pool *pgxpool.Pool, iss *auth.Issuer) *fiber.App {
@@ -30,7 +30,7 @@ func newAutoApplyReviewInfoApp(pool *pgxpool.Pool, iss *auth.Issuer) *fiber.App 
 	h := newInboxHandlers(queries, pool, nil, nil, "", false, "")
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	api := app.Group("/api/v1")
-	api.Get("/me/tracking/:slug", auth.RequireAuth(iss, testVersions), h.GetTrackedApplication)
+	api.Get("/me/tracking/:slug", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{inboxHandlers: h}))
 	return app
 }
 

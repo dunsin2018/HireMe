@@ -1,6 +1,6 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
-  { headTitle: 'Tracking · List — hireme' },
-  { ru: { headTitle: 'Отслеживание · Список — hireme' } },
+  { headTitle: 'Tracking · List — HireMeToday' },
+  { ru: { headTitle: 'Отслеживание · Список — HireMeToday' } },
 );

@@ -8,17 +8,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/ingest/telegram"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/telegram"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func main() {
@@ -26,7 +27,7 @@ func main() {
 }
 
 func run() int {
-	ctx, _, pool, cleanup, err := worker.Bootstrap(context.Background())
+	ctx, cfg, pool, cleanup, err := worker.Bootstrap(context.Background())
 	if err != nil {
 		log.Printf("database: %v", err)
 		return 1
@@ -45,6 +46,8 @@ func run() int {
 		Store:   &postStore{q: q},
 		Delay:   2 * time.Second, // polite pacing toward t.me
 		Links:   linkMatcher{reg: linksource.All(sources.NewClient())},
+		// Without TYPESAFE_API_KEY there is no judge and the markers alone decide.
+		Judge: telegram.JudgeFromKey(cfg.TypesafeAPIKey),
 	}
 
 	stats, err := runner.Run(ctx, chanCfg.Channels)
@@ -52,8 +55,8 @@ func run() int {
 		log.Printf("crawl: %v", err)
 		return 1
 	}
-	log.Printf("tg-ingest done: stored=%d filtered=%d failed=%d",
-		stats.Stored, stats.Filtered, stats.Failed)
+	log.Printf("tg-ingest done: stored=%d (rescued=%d) filtered=%d failed=%d",
+		stats.Stored, stats.Rescued, stats.Filtered, stats.Failed)
 	return worker.ExitCode(stats.Failed, 0)
 }
 
@@ -65,7 +68,7 @@ type postStore struct {
 func (s *postStore) Insert(ctx context.Context, channel string, p telegram.Post, done bool) (bool, error) {
 	var extractedAt pgtype.Timestamptz
 	if done {
-		extractedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+		extractedAt = pgconv.Instant(time.Now())
 	}
 	links := []byte("[]")
 	if len(p.Links) > 0 {
@@ -80,13 +83,17 @@ func (s *postStore) Insert(ctx context.Context, channel string, p telegram.Post,
 		MsgID:       p.MsgID,
 		Text:        p.Text,
 		Links:       links,
-		PostedAt:    pgtype.Timestamptz{Time: p.PostedAt, Valid: true},
+		PostedAt:    pgconv.Instant(p.PostedAt),
 		ExtractedAt: extractedAt,
 	})
 	if err != nil {
 		return false, err
 	}
 	return rows > 0, nil
+}
+
+func (s *postStore) Requeue(ctx context.Context, channel string, msgID int64) (int64, error) {
+	return s.q.RequeueTelegramPost(ctx, db.RequeueTelegramPostParams{Channel: channel, MsgID: msgID})
 }
 
 var _ telegram.PostStore = (*postStore)(nil)

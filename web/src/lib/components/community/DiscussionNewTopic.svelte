@@ -2,11 +2,11 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { signinUrl } from '$lib/signin';
-  import { communityFormError } from '$lib/community';
-  import { Button, Input } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { signinUrl } from '#lib/signin.js';
+  import { communityFormError } from '#lib/community.js';
+  import { Button, Input } from '#lib/ui/index.js';
 
   let {
     subjectType,
@@ -67,8 +67,9 @@
 
 {#if isAuthenticated()}
   <form class="topic-form" onsubmit={submit}>
-    <Input bind:value={title} placeholder="A short title" maxlength={140} />
-    <textarea bind:value={body} rows="6" placeholder="Say more…" class="topic-form__body"></textarea>
+    <Input bind:value={title} placeholder="A short title" aria-label="Topic title" maxlength={140} />
+    <textarea bind:value={body} rows="6" placeholder="Say more…" aria-label="Topic body" class="topic-form__body"
+    ></textarea>
     {#if formError}<p class="topic-form__error">{formError}</p>{/if}
     <div class="topic-form__actions">
       <Button variant="ghost" href={listHref}>Cancel</Button>
@@ -78,7 +79,8 @@
 {:else}
   <p class="signin-hint">
     <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- signinUrl() wraps resolve('/signin'); the rule can't see through the appended query -->
-    <a class="linklike" href={signinUrl({ returnTo: page.url.pathname + page.url.search, mode: 'login' })}>Sign in</a> to start a topic.
+    <a class="linklike" href={signinUrl({ returnTo: page.url.pathname + page.url.search, mode: 'login' })}>Sign in</a> to
+    start a topic.
   </p>
 {/if}
 

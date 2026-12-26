@@ -3,7 +3,7 @@ package atsapply
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 // Real custom questions Webflow's Greenhouse posting asked in the 2026-09-02 live smoke

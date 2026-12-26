@@ -4,9 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // PostgresRepository is the Repository backed by the generated queries. It holds no
@@ -21,8 +20,12 @@ func NewPostgresRepository(q *db.Queries) *PostgresRepository {
 	return &PostgresRepository{q: q}
 }
 
-func (r *PostgresRepository) JobsToPing(ctx context.Context, engine string, limit int32) ([]Candidate, error) {
-	rows, err := r.q.ListJobsToPing(ctx, db.ListJobsToPingParams{Engine: engine, BatchSize: limit})
+func (r *PostgresRepository) JobsToPing(ctx context.Context, engine string, tier Tier, limit int32) ([]Candidate, error) {
+	rows, err := r.q.ListJobsToPing(ctx, db.ListJobsToPingParams{
+		Technical: tier == TierTech,
+		Engine:    engine,
+		BatchSize: limit,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -71,11 +74,10 @@ func (r *PostgresRepository) RecordPing(ctx context.Context, c Candidate, engine
 	})
 }
 
-// PingsSince sums BOTH ledgers. The budget belongs to the engine and a company page
-// costs it exactly what a posting does, so counting only one would let the day's
-// allowance be spent close to twice over the moment an engine takes both.
+// PingsSince sums BOTH ledgers: the budget belongs to the engine, and a company page
+// costs what a posting does.
 func (r *PostgresRepository) PingsSince(ctx context.Context, engine string, since time.Time) (int64, error) {
-	at := pgtype.Timestamptz{Time: since, Valid: true}
+	at := pgconv.Instant(since)
 
 	jobs, err := r.q.CountJobSearchPingsSince(ctx, db.CountJobSearchPingsSinceParams{Engine: engine, Since: at})
 	if err != nil {

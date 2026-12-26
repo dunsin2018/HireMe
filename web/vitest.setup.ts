@@ -35,3 +35,36 @@ if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.sho
     this.dispatchEvent(new Event('close'));
   };
 }
+
+// jsdom has no `matchMedia`, and Svelte's `prefersReducedMotion` (svelte/motion) reads it
+// the moment a component asks for `.current`. The stub answers "no match" for every query,
+// which is the default a browser without the preference gives.
+if (typeof window !== 'undefined' && !window.matchMedia) {
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
+}
+
+// jsdom has no Web Animations API, and Svelte's `in:`/`out:` transitions run on
+// `element.animate`. The stub finishes every animation at once, so a component with a
+// transition renders its end state here.
+if (typeof Element !== 'undefined' && typeof Element.prototype.animate !== 'function') {
+  Element.prototype.animate = function animate() {
+    const animation = {
+      onfinish: null as (() => void) | null,
+      currentTime: 0,
+      cancel() {},
+      finish() {},
+    };
+    queueMicrotask(() => animation.onfinish?.());
+    return animation as unknown as Animation;
+  };
+}

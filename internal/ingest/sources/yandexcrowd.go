@@ -2,9 +2,10 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // yandexcrowd adapts Yandex Crowd's public vacancy catalogue (crowd.yandex.ru/vacancies) — the
@@ -20,14 +21,14 @@ type yandexcrowd struct {
 }
 
 // NewYandexCrowd builds the Yandex Crowd adapter over the given HTTP client. It needs
-// GetLargeText, not GetText: the listing inlines every posting's full description, and by
-// September 2026 that page had grown past GetText's 2 MiB link-probe cap.
+// GetLargeText, not GetText: the listing inlines every posting's full description and exceeds
+// GetText's 2 MiB link-probe cap.
 func NewYandexCrowd(c LargeTextGetter) Source { return yandexcrowd{http: c} }
 
 func (yandexcrowd) Provider() string { return "yandexcrowd" }
 
 // yandexcrowd is single-company, so its config entry carries no board.
-func (yandexcrowd) boardless() {}
+func (yandexcrowd) Boardless() {}
 
 const (
 	yandexCrowdListURL = "https://crowd.yandex.ru/vacancies"

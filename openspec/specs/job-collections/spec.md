@@ -15,17 +15,23 @@ Membership SHALL NOT be derivable from a job's text or its ATS source — it is 
 fact about the company, populated only from the registry's sources.
 
 The `kind` SHALL distinguish an **editorial** collection (a curated theme, such as
-Big Tech or Unicorns) from a **credential** (a verifiable fact drawn from an
-authoritative public register). The kind SHALL be part of the registry contract
-shared with the frontend, because it determines how a tag is presented; it SHALL
-NOT be hand-mirrored in a second place where it could drift from the Go registry.
+Big Tech or Unicorns), a **credential** (a verifiable fact drawn from an
+authoritative public register), and a **backer** (the accelerator or fund that
+selected the company). The kind SHALL be part of the registry contract shared with
+the frontend, because it determines how a tag is presented; it SHALL NOT be
+hand-mirrored in a second place where it could drift from the Go registry.
 
 A dataset SHALL be defined by a parser yielding **records** rather than bare names.
 A record SHALL carry the member's name and MAY carry source metadata (for example a
 route, a locality, or a registry identifier) for later gating. A dataset SHALL
-supply its payload by exactly one of a fixed URL, an embedded blob, or a resolver
-that determines the URL at fetch time — the last of these for a source whose
-published URL changes between snapshots.
+supply its payload by exactly one of a fixed URL, an embedded blob, a resolver that
+determines the URL at fetch time, or a self-fetching source that produces records
+directly — the resolver for a source whose published URL changes between snapshots,
+the self-fetching source for one no single URL can express, such as a paginated
+directory. A self-fetching source SHALL be responsible for reading its source
+completely; a partial read SHALL be an error rather than a smaller membership,
+because a truncated fetch is indistinguishable from a shrunken source and would
+reconcile the tag off every company it failed to read.
 
 A registry entry MAY carry a **gate**: a predicate over the candidate company and
 the matched record that SHALL hold before the tag is applied. An entry with no gate
@@ -59,25 +65,57 @@ SHALL be matched on name alone, unchanged from prior behaviour.
 - **WHEN** a dataset defines a resolver instead of a fixed URL
 - **THEN** the URL is determined during the run and the payload is fetched from it
 
+#### Scenario: A self-fetching dataset produces records directly
+
+- **WHEN** a dataset defines a self-fetching source instead of a URL, blob or resolver
+- **THEN** it is invoked during the run and returns the membership records itself
+
+#### Scenario: A dataset declaring two payload forms is rejected
+
+- **WHEN** a dataset declares both a self-fetching source and any of a URL, blob or
+  resolver
+- **THEN** the registry is invalid and the run refuses to proceed
+
 ### Requirement: Collection membership is propagated onto jobs for the search facet
 
-The system SHALL denormalize a company's collection set onto every job that
+The system SHALL denormalize a company's collection set onto the jobs that
 company owns, into a `jobs.collections` field, so that "jobs in a collection" is a
-single-table/search filter with no join — mirroring `company_slug`. The
-propagation SHALL set each job's `collections` to its company's `collections`
-(matched by `company_slug`). A job whose company has no collections SHALL carry an
-empty `collections` set. Propagation is a deterministic copy, distinct from
-`jobderive` (which derives only from the job's own text).
+single-table/search filter with no join — mirroring `company_slug`. A public job SHALL
+take its company's set (matched by `company_slug`) when it is first written. When the two
+differ later (the company's set changed, or the job moved to another company or
+reopened), propagation SHALL bring the open public jobs in line and queue the ones search
+lists, so the change reaches the index without a rebuild. A closed job MAY keep an
+older set. A private job (`is_private`), which search never lists, SHALL be left out of
+both. A public job whose company has no collections SHALL carry an empty `collections`
+set. The copy is deterministic, distinct from `jobderive` (which derives only from the
+job's own text).
 
-#### Scenario: A tagged company's job carries the collection
+#### Scenario: A new job of a tagged company carries the collection
 
-- **WHEN** company `acme` is in collection `yc` and propagation runs
-- **THEN** every job with `company_slug = acme` has `yc` in its `collections`
+- **WHEN** company `acme` is in collection `yc` and a public job with
+  `company_slug = acme` is written
+- **THEN** the job has `yc` in its `collections` from that write on
+
+#### Scenario: A company gains a collection
+
+- **WHEN** company `acme` is added to collection `yc` and propagation runs
+- **THEN** every open public job with `company_slug = acme` has `yc` in its
+  `collections`, and those that search lists are queued for the index
 
 #### Scenario: An untagged company's job carries no collections
 
 - **WHEN** a company has an empty collection set and propagation runs
-- **THEN** its jobs carry an empty `collections` set
+- **THEN** its open public jobs carry an empty `collections` set
+
+#### Scenario: A private job is left alone
+
+- **WHEN** a private job has `company_slug = acme` and propagation runs
+- **THEN** its `collections` stay as they were and nothing is queued for the index
+
+#### Scenario: A closed job reopens
+
+- **WHEN** a job closed before its company's set changed is reopened and propagation runs
+- **THEN** it carries the company's current set
 
 ### Requirement: The import worker resolves and populates membership idempotently
 
@@ -93,7 +131,8 @@ membership) and SHALL only modify the collection tags it manages, leaving any ot
 tags on a company untouched. If any collection's source cannot be resolved (e.g. a
 dataset fetch fails, or a parse yields zero records) the worker SHALL abort before
 writing — a partial resolve would reconcile a collection's tag off every company.
-After propagation the worker SHALL signal that a search reindex is required.
+Propagation SHALL cover every open public job that differs from its company, whichever
+run left it behind, so a run that died halfway is completed by the next one.
 
 Where a gate needs company attributes beyond the slug and the current tag set, the
 worker SHALL load those attributes alongside the membership it reconciles.
@@ -272,4 +311,47 @@ as `work_mode=remote` and `regions=global`.
 
 - **WHEN** the filter-collection registry is loaded
 - **THEN** every entry has a unique `slug` and a non-empty `params` map
+
+### Requirement: A single-skill filter collection links to its glossary entry
+
+A filter collection whose `params` pin exactly one facet, `skills`, to a single scalar value
+SHALL link to that skill's glossary page. The link SHALL be absent for every other collection.
+
+This is the reciprocal of the link the glossary now carries to the collection, and the third
+side of a division of labour the landing pages already keep between them: the collection page
+answers "who is hiring for this", the role landing it already links to answers "where are they
+and what do they pay", and the glossary answers "what is it". Each of the three is a distinct
+search intent and a distinct page, so linking them is not duplication — leaving them unlinked
+is what makes two of them look like competing answers to one question.
+
+The condition SHALL be read from the collection's own `params`, never from its slug matching a
+skill's. Four slugs name both a skill and a collection while the collection pins a **category**
+(`data-science`, `data-engineering`, `devops`, `machine-learning`); a category feed and a skill
+facet are different sets, so a slug match would publish a link promising one and delivering the
+other. The scalar condition matters for the same class of reason: a list-valued `skills` pin
+expands to repeated keys with OR semantics, which is not any single skill's set.
+
+Resolving the link SHALL require no description lookup. Every canonical skill carries a
+glossary entry, so a pinned `skills` value — which is a canonical facet value — has a page by
+construction, and the collection page pays no fetch to discover it.
+
+#### Scenario: A collection pinning one skill
+
+- **WHEN** a reader opens `/collections/kotlin`, whose params are `{ skills: 'kotlin' }`
+- **THEN** the page links to that skill's glossary entry
+
+#### Scenario: A collection pinning a category that shares a skill's name
+
+- **WHEN** a reader opens `/collections/devops`, whose params are `{ category: 'devops' }`
+- **THEN** the page carries no glossary link, because the feed is not the skill's set
+
+#### Scenario: A collection pinning more than one facet
+
+- **WHEN** a reader opens a collection pinning a skill alongside a region
+- **THEN** the page carries no glossary link, because the feed is narrower than the skill
+
+#### Scenario: A company-membership collection
+
+- **WHEN** a reader opens a collection whose membership is company-level rather than a filter
+- **THEN** the page carries no glossary link
 

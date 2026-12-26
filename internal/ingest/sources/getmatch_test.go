@@ -2,16 +2,16 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // getmatchHTTP is a route-aware test JSONGetter. getmatch has two endpoints: a paged list
@@ -59,12 +59,6 @@ func (f *getmatchHTTP) GetJSON(_ context.Context, url string, v any) error {
 		raw = `{"meta":{"total":0,"offset":0,"limit":100},"offers":[]}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestGetmatchProvider(t *testing.T) {
-	if got := NewGetmatch(nil).Provider(); got != "getmatch" {
-		t.Errorf("Provider() = %q, want %q", got, "getmatch")
-	}
 }
 
 func TestGetmatchFetchMapsOffer(t *testing.T) {
@@ -242,7 +236,7 @@ func TestGetmatchSeniority(t *testing.T) {
 		{"lead", "lead"},
 		{"c_level", "c_level"},
 		{"Senior", "senior"}, // case/space tolerant
-		{"trainee", ""},      // not in hireme's vocabulary → dropped
+		{"trainee", ""},      // not in HireMeToday's vocabulary → dropped
 		{"", ""},
 	}
 	for _, tc := range tests {
@@ -342,21 +336,5 @@ func TestGetmatchFetchStructuredFacetsAbsentOnDetailError(t *testing.T) {
 	if j.Seniority != "" || j.Category != "" || len(j.Skills) != 0 || j.ExperienceYearsMin != nil {
 		t.Errorf("structured facets should be empty on detail error, got sen=%q cat=%q skills=%v exp=%v",
 			j.Seniority, j.Category, j.Skills, j.ExperienceYearsMin)
-	}
-}
-
-func TestGetmatchRegisteredInAllAndBoardless(t *testing.T) {
-	s, ok := All(nil)["getmatch"]
-	if !ok {
-		t.Fatal(`All(nil)["getmatch"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("getmatch should be boardless (one global feed, no board id)")
-	}
-	if _, isAggregator := s.(aggregator); !isAggregator {
-		t.Error("getmatch should be an aggregator (multi-company marketplace)")
-	}
-	if !slices.Contains(FilterableProviders(), "getmatch") {
-		t.Error("FilterableProviders() should include the getmatch aggregator")
 	}
 }

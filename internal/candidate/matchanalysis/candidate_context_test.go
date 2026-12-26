@@ -3,7 +3,7 @@ package matchanalysis
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // The predicate a caller needs to say WHY an analysis came back empty.

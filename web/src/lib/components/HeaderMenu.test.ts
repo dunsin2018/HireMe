@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // infrastructure at all (see jobActionStrip.test.ts's own comment: no Svelte
 // plugin, no DOM in vitest.config.ts).
 //
-// openspec/changes/split-header-profile-menu split the desktop profile/account
+// openspec/changes/archive/2026-09-16-split-header-profile-menu split the desktop profile/account
 // items and Log out off into HeaderProfileMenu.svelte, leaving this component's
 // own dropdown as site nav + theme toggle on desktop. The mobile drawer is
 // unchanged — same markup, now scoped with `sm:hidden` rather than removed.
@@ -29,6 +29,14 @@ describe('HeaderMenu desktop/mobile split', () => {
     const bar = SOURCE.slice(0, SOURCE.indexOf('role="menu"'));
     expect(bar).not.toContain('aria-label="Profile"');
     expect(bar).not.toContain('aria-label="Sign in"');
+  });
+
+  // The same switcher the desktop profile menu renders, so a phone and a laptop offer
+  // the same way into each workspace.
+  it('renders the workspace switcher, not the section list, for a signed-in phone user', () => {
+    const mobile = SOURCE.slice(SOURCE.indexOf('<div class="sm:hidden">'));
+    expect(mobile.indexOf('<WorkspaceSwitcher')).toBeLessThan(mobile.indexOf("resolve('/submit')"));
+    expect(SOURCE).not.toContain('visibleAccountNav');
   });
 
   it('scopes the account-items block to mobile with sm:hidden', () => {

@@ -15,8 +15,8 @@ import (
 
 	"github.com/meilisearch/meilisearch-go"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skillvec"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/dict/skillvec"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // TestIntegration_EnsureIndexLeavesTheSkillEmbedderInPlace is the regression that
@@ -31,7 +31,7 @@ func TestIntegration_EnsureIndexLeavesTheSkillEmbedderInPlace(t *testing.T) {
 		t.Fatalf("EnsureIndex: %v", err)
 	}
 
-	got, err := c.facet.GetEmbeddersWithContext(ctx)
+	got, err := c.facet.GetEmbedders(ctx)
 	if err != nil {
 		t.Fatalf("GetEmbedders: %v", err)
 	}
@@ -55,12 +55,78 @@ func TestIntegration_RebuildPreparesTheSkillEmbedder(t *testing.T) {
 		t.Fatalf("Prepare: %v", err)
 	}
 
-	got, err := r.rebuild.GetEmbeddersWithContext(ctx)
+	got, err := r.rebuild.GetEmbedders(ctx)
 	if err != nil {
 		t.Fatalf("GetEmbedders: %v", err)
 	}
 	if _, ok := got[SkillEmbedder]; !ok {
 		t.Fatalf("the rebuild index carries no %q embedder; a rebuild would ship without the match sort", SkillEmbedder)
+	}
+}
+
+func TestIntegration_RebuildPromotesWiderSkillVectors(t *testing.T) {
+	ctx := context.Background()
+	c := startMeili(t)
+	if err := c.EnsureIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const newSkill = "systems-analysis"
+	position, ok := skillvec.Position(newSkill)
+	if !ok || position < skillvec.LegacyDimensions {
+		t.Fatalf("%s position = %d, want a position outside the old index", newSkill, position)
+	}
+
+	awaitOK(t, ctx, c, func() (*meilisearch.TaskInfo, error) {
+		return c.facet.UpdateEmbedders(ctx, map[string]meilisearch.Embedder{
+			SkillEmbedder: {Source: meilisearch.UserProvidedEmbedderSource, Dimensions: skillvec.LegacyDimensions},
+		})
+	})
+
+	legacy, err := FromJob(db.Job{
+		ID: 1, Title: "Go Engineer", PublicSlug: "go-engineer", Skills: []string{"go", newSkill},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := FromJob(db.Job{
+		ID: 2, Title: "Systems Analyst", PublicSlug: "systems-analyst", Skills: []string{newSkill},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := skillvec.ProfileVector([]string{"go", newSkill})
+	if err := c.IndexJobs(ctx, []JobDocument{legacy, doc}); err != nil {
+		t.Fatalf("write to the old index: %v", err)
+	}
+	old, err := c.Search(ctx, SearchParams{Vector: profile, Limit: 10})
+	if err != nil || len(old.Hits) == 0 || old.Hits[0].ID != legacy.ID {
+		t.Fatalf("vector search on the old index = %v, %v; want document %d first", old.Hits, err, legacy.ID)
+	}
+	if len(legacy.Vectors.Skills) != skillvec.Dimensions {
+		t.Fatal("the live write modified the caller's document for the wider rebuild")
+	}
+
+	r := c.NewFacetRebuild()
+	if err := r.Prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Push(ctx, []JobDocument{doc}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Promote(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := c.Search(ctx, SearchParams{Vector: profile, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hits) != 1 || res.Hits[0].ID != doc.ID {
+		t.Fatalf("vector search after promotion = %v, want document %d", res.Hits, doc.ID)
+	}
+	if err := c.IndexJobs(ctx, []JobDocument{legacy}); err != nil {
+		t.Fatalf("write to the wider index: %v", err)
 	}
 }
 
@@ -82,7 +148,7 @@ func TestIntegration_VectorSearchRanksByTheSkillVector(t *testing.T) {
 	}
 	docs := make([]JobDocument, 0, len(jobs))
 	for _, j := range jobs {
-		d, err := FromJob(j)
+		d, err := FromJob(j, "")
 		if err != nil {
 			t.Fatalf("FromJob: %v", err)
 		}
@@ -119,7 +185,7 @@ func TestIntegration_LosingSkillsClearsTheStoredVector(t *testing.T) {
 		PublicSlug: "go-acme-a", Category: "backend", Description: "Build things.",
 		Skills: []string{"go", "docker"}}
 
-	withSkills, err := FromJob(job)
+	withSkills, err := FromJob(job, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -134,7 +200,7 @@ func TestIntegration_LosingSkillsClearsTheStoredVector(t *testing.T) {
 
 	// The same job, re-indexed with its skills gone.
 	job.Skills = nil
-	cleared, err := FromJob(job)
+	cleared, err := FromJob(job, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -151,7 +217,7 @@ func TestIntegration_LosingSkillsClearsTheStoredVector(t *testing.T) {
 			Embeddings [][]float32 `json:"embeddings"`
 		} `json:"_vectors"`
 	}
-	if err := c.facet.GetDocumentWithContext(ctx, "1", &meilisearch.DocumentQuery{RetrieveVectors: true}, &stored); err != nil {
+	if err := c.facet.GetDocument(ctx, "1", &meilisearch.DocumentQuery{RetrieveVectors: true}, &stored); err != nil {
 		t.Fatalf("GetDocument: %v", err)
 	}
 	if n := len(stored.Vectors[SkillEmbedder].Embeddings); n != 0 {
@@ -165,5 +231,73 @@ func TestIntegration_LosingSkillsClearsTheStoredVector(t *testing.T) {
 	}
 	if len(res.Hits) == 0 {
 		t.Error("clearing the vector removed the job from keyword search")
+	}
+}
+
+// The live index and a rebuild carry exactly the embedders facetSettings declares:
+// ensure() resets the set before applying it, so an embedder a previous binary declared
+// (the description one, `desc`) is dropped rather than left indexing every write.
+func TestIntegration_EnsureDropsAnUndeclaredEmbedder(t *testing.T) {
+	ctx := context.Background()
+	c := startMeili(t)
+
+	if err := c.EnsureIndex(ctx); err != nil {
+		t.Fatalf("EnsureIndex: %v", err)
+	}
+	task, err := c.facet.UpdateEmbedders(ctx, map[string]meilisearch.Embedder{
+		"desc": {Source: meilisearch.UserProvidedEmbedderSource, Dimensions: 768},
+	})
+	if err != nil {
+		t.Fatalf("UpdateEmbedders: %v", err)
+	}
+	if err := c.awaitTask(ctx, c.facet, task.TaskUID); err != nil {
+		t.Fatalf("UpdateEmbedders task: %v", err)
+	}
+	if got, err := c.facet.GetEmbedders(ctx); err != nil {
+		t.Fatalf("GetEmbedders: %v", err)
+	} else if _, ok := got["desc"]; !ok {
+		t.Fatalf("setup: the live index carries no desc embedder; it has %v", got)
+	}
+
+	if err := c.EnsureIndex(ctx); err != nil {
+		t.Fatalf("EnsureIndex (second): %v", err)
+	}
+	r := c.NewFacetRebuild()
+	if err := r.Prepare(ctx); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	for name, idx := range map[string]meilisearch.IndexManager{"live": c.facet, "rebuild": r.rebuild} {
+		got, err := idx.GetEmbedders(ctx)
+		if err != nil {
+			t.Fatalf("GetEmbedders (%s): %v", name, err)
+		}
+		if _, ok := got[SkillEmbedder]; len(got) != 1 || !ok {
+			t.Errorf("%s index embedders = %v, want exactly %q", name, got, SkillEmbedder)
+		}
+	}
+}
+
+// facetSearch has to be OFF on the live index and on a rebuild's, even though the
+// client cannot carry a false inside Settings: a fresh index defaults it to true, and
+// while it is on every document write also rebuilds the facet-search data.
+func TestIntegration_EnsureTurnsFacetSearchOff(t *testing.T) {
+	ctx := context.Background()
+	c := startMeili(t)
+
+	if err := c.EnsureIndex(ctx); err != nil {
+		t.Fatalf("EnsureIndex: %v", err)
+	}
+	r := c.NewFacetRebuild()
+	if err := r.Prepare(ctx); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	for name, idx := range map[string]meilisearch.IndexManager{"live": c.facet, "rebuild": r.rebuild} {
+		on, err := idx.GetFacetSearch(ctx)
+		if err != nil {
+			t.Fatalf("GetFacetSearch(%s): %v", name, err)
+		}
+		if on {
+			t.Errorf("%s index has facetSearch on; want off", name)
+		}
 	}
 }

@@ -1,231 +1,19 @@
 package main
 
 import (
-	"reflect"
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/pipeline"
+	"github.com/strelov1/freehire/internal/ingest/pipeline"
+	sweeppolicy "github.com/strelov1/freehire/internal/ingest/sweep"
 )
-
-// In a multi-provider run only the providers that ingested at least one job are swept,
-// so a provider whose crawl failed (ingested 0) never has its catalogue mass-closed. The
-// result is sorted for a deterministic sweep order.
-func TestSweepableProviders(t *testing.T) {
-	rs := pipeline.RunStats{
-		"vk":   {Ingested: 5},
-		"ozon": {Ingested: 0, Failed: 3}, // crawl failed → excluded
-		"sber": {Ingested: 2},
-	}
-	got := sweepableProviders(rs)
-	want := []string{"sber", "vk"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("sweepableProviders = %v, want %v", got, want)
-	}
-}
-
-// The sweep guard: closing stale jobs is only safe after a run that actually saw
-// postings — a zero-ingest run (total crawl outage) must not trigger the sweep.
-func TestShouldSweep(t *testing.T) {
-	cases := []struct {
-		name  string
-		stats pipeline.Stats
-		want  bool
-	}{
-		{"normal run", pipeline.Stats{Ingested: 100, Failed: 3}, true},
-		{"zero ingested", pipeline.Stats{Ingested: 0, Failed: 550}, false},
-		{"all boards ok but empty", pipeline.Stats{Ingested: 0, Failed: 0}, false},
-	}
-	for _, tc := range cases {
-		if got := shouldSweep(tc.stats); got != tc.want {
-			t.Errorf("%s: shouldSweep = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// A slice-crawled source declares a window wider than the default so a posting that merely
-// drifted past the crawl's page depth is not closed and then reopened; every other provider
-// keeps the default untouched.
-func TestSweepWindowFor(t *testing.T) {
-	grace := map[string]time.Duration{"whatjobs": 14 * 24 * time.Hour}
-
-	cases := []struct {
-		name     string
-		provider string
-		want     time.Duration
-	}{
-		{"declaring provider gets its wider window", "whatjobs", 14 * 24 * time.Hour},
-		{"ordinary provider keeps the default", "greenhouse", staleAfter},
-	}
-	for _, tc := range cases {
-		if got := sweepWindowFor(grace, tc.provider); got != tc.want {
-			t.Errorf("%s: sweepWindowFor(%q) = %v, want %v", tc.name, tc.provider, got, tc.want)
-		}
-	}
-}
-
-// A fullCatalog source may close by source only after a clean (zero-Failed) run: a truncated
-// crawl looks like a shrunken catalogue and a source-scoped close would mass-close the postings
-// it never reached, so a partial run must fall back to the company-scoped close.
-func TestSweepBySource(t *testing.T) {
-	cases := []struct {
-		name        string
-		stats       pipeline.Stats
-		fullCatalog bool
-		want        bool
-	}{
-		{"full-catalog, clean run", pipeline.Stats{Ingested: 1000, Failed: 0}, true, true},
-		{"full-catalog, a board failed", pipeline.Stats{Ingested: 1000, Failed: 1}, true, false},
-		{"not full-catalog, clean run", pipeline.Stats{Ingested: 1000, Failed: 0}, false, false},
-		// The source scope drops the company scope entirely, so it is the one close
-		// sweepableCompanies cannot narrow — a single unread posting disqualifies it.
-		{"full-catalog, one posting unread", pipeline.Stats{Ingested: 1000, Unreadable: 1}, true, false},
-	}
-	for _, tc := range cases {
-		if got := sweepBySource(tc.stats, tc.fullCatalog); got != tc.want {
-			t.Errorf("%s: sweepBySource = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// The company-scoped close asks "which companies did this run see enough of to retire their
-// unseen postings", and writing a job is no longer the whole answer: a board whose detail
-// requests died wrote everything it could read while missing postings that are still live, so
-// its companies are subtracted here. Recording and closing are separate decisions, and only
-// the second one lacks the evidence.
-func TestSweepableCompanies(t *testing.T) {
-	cases := []struct {
-		name    string
-		crawled []string
-		stats   pipeline.Stats
-		want    []string
-	}{
-		{
-			name:    "nothing withheld leaves the crawled scope untouched",
-			crawled: []string{"acme", "globex"},
-			want:    []string{"acme", "globex"},
-		},
-		{
-			name:    "a company whose board could not read what it listed is withheld",
-			crawled: []string{"acme", "globex"},
-			stats:   pipeline.Stats{UnprovenCompanies: []string{"globex"}},
-			want:    []string{"acme"},
-		},
-		{
-			// A company under two boards, one of which read cleanly, is still withheld: the
-			// other board's unread postings belong to that same company, and the close cannot
-			// tell them apart.
-			name:    "one withheld board withholds the company its other board also crawled",
-			crawled: []string{"acme"},
-			stats:   pipeline.Stats{UnprovenCompanies: []string{"acme", "acme"}},
-			want:    nil,
-		},
-		{
-			// nil rather than an empty slice, but either way the close's `= ANY($slugs)`
-			// matches no row — the point is that it closes NOTHING, never everything.
-			name:    "withholding every crawled company leaves no scope at all",
-			crawled: []string{"acme"},
-			stats:   pipeline.Stats{UnprovenCompanies: []string{"acme"}},
-			want:    nil,
-		},
-		{
-			name:    "a withheld company this run never wrote for changes nothing",
-			crawled: []string{"acme"},
-			stats:   pipeline.Stats{UnprovenCompanies: []string{"globex"}},
-			want:    []string{"acme"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := sweepableCompanies(tc.crawled, tc.stats)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("sweepableCompanies(%v, %v) = %v, want %v", tc.crawled, tc.stats.UnprovenCompanies, got, tc.want)
-			}
-		})
-	}
-}
-
-// The board-scoped close (hireme#2328) only ever touches a board the provider's adapter is
-// registered as listing to completion, and is withheld from a provider excluded for the same
-// reasons sweepBySource withholds the source-scoped close: a sweepGrace provider (its crawl
-// deliberately reaches only a slice) or a fullCatalog provider (already closes by source alone,
-// strictly broader — belt-and-braces since today's fullCatalog adapters are boardless anyway).
-// Duplicate board entries (a repeated board-file row, or one board id recurring across regional
-// slices) are de-duplicated so neither the close nor its log line double-counts.
-func TestSweepableBoards(t *testing.T) {
-	noneAmbiguous := map[string]bool{}
-	cases := []struct {
-		name                                    string
-		stats                                   pipeline.Stats
-		hasGrace, fullCatalog, fullBoardListing bool
-		crossShardAmbiguous                     map[string]bool
-		want                                    []string
-	}{
-		{
-			name:             "registered provider's qualifying boards are returned sorted",
-			stats:            pipeline.Stats{QualifyingBoards: []string{"zeta-inc", "acme-corp"}},
-			fullBoardListing: true,
-			want:             []string{"acme-corp", "zeta-inc"},
-		},
-		{
-			name:             "duplicate boards are de-duplicated",
-			stats:            pipeline.Stats{QualifyingBoards: []string{"acme-corp", "acme-corp"}},
-			fullBoardListing: true,
-			want:             []string{"acme-corp"},
-		},
-		{
-			name:  "a provider not registered as fullBoardListing gets none",
-			stats: pipeline.Stats{QualifyingBoards: []string{"acme-corp"}},
-			want:  nil,
-		},
-		{
-			// Distinguishes hasGrace from fullCatalog independently (both otherwise zero the
-			// result the same way), so a future edit transposing them at the call site fails.
-			name:             "a sweepGrace provider is excluded even if registered, and not for the fullCatalog reason",
-			stats:            pipeline.Stats{QualifyingBoards: []string{"acme-corp"}},
-			hasGrace:         true,
-			fullCatalog:      false,
-			fullBoardListing: true,
-			want:             nil,
-		},
-		{
-			name:             "a fullCatalog provider is excluded even if registered, and not for the sweepGrace reason",
-			stats:            pipeline.Stats{QualifyingBoards: []string{"acme-corp"}},
-			hasGrace:         false,
-			fullCatalog:      true,
-			fullBoardListing: true,
-			want:             nil,
-		},
-		{
-			// The cross-shard case (hireme#2328 review): a board name this provider's run
-			// saw as unambiguous (it only ever crawled one of its regions) can still be
-			// region-ambiguous across the FULL, unsharded catalog — sources.Config.Shard
-			// groups by company slug, not board, so the other region may be a different
-			// shard's problem entirely. sweepableBoards must refuse it regardless.
-			name:                "a board ambiguous across the full unsharded catalog is excluded even though this run's own Stats saw it as unambiguous",
-			stats:               pipeline.Stats{QualifyingBoards: []string{"acme-corp"}},
-			fullBoardListing:    true,
-			crossShardAmbiguous: map[string]bool{"acme-corp": true},
-			want:                nil,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			ambiguous := tc.crossShardAmbiguous
-			if ambiguous == nil {
-				ambiguous = noneAmbiguous
-			}
-			got := sweepableBoards(tc.stats, tc.hasGrace, tc.fullCatalog, tc.fullBoardListing, ambiguous)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("sweepableBoards() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
 
 // HYDRATION_RETRY_DAYS widens the window during which a body-less row is re-offered for
 // detail hydration, so an operator can repair a backlog the ordinary two-week window has
-// already aged past (hireme#1866). Unset means the default; a value that is not a positive
+// already aged past (HireMe#1866). Unset means the default; a value that is not a positive
 // number is a config error, not a silent fallback — a typo on a repair run would otherwise
 // look like a run that repaired nothing.
 func TestHydrationRetryWindowFor(t *testing.T) {
@@ -251,70 +39,6 @@ func TestHydrationRetryWindowFor(t *testing.T) {
 		if err == nil && got != tc.want {
 			t.Errorf("%s: hydrationRetryWindowFor(%q) = %v, want %v", tc.name, tc.env, got, tc.want)
 		}
-	}
-}
-
-func TestBodyRefreshFor(t *testing.T) {
-	// 2026-09-06 is day 249 of the year; 249 % 30 = 9.
-	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
-	cases := []struct {
-		name       string
-		days       string
-		slice      string
-		wantOn     bool
-		wantSlot   int64
-		wantSlices int64
-		wantErr    bool
-	}{
-		{name: "unset is disabled", wantSlot: bodyRefreshDisabledSlot, wantSlices: 1},
-		{name: "enabled with the default slice", days: "45", wantOn: true, wantSlot: 9, wantSlices: 30},
-		{name: "enabled with a custom slice", days: "45", slice: "10", wantOn: true, wantSlot: 9, wantSlices: 10},
-		{name: "one slice re-reads every stale row", days: "45", slice: "1", wantOn: true, wantSlot: 0, wantSlices: 1},
-		{name: "days not a number", days: "six weeks", wantErr: true},
-		{name: "days zero", days: "0", wantErr: true},
-		{name: "days negative", days: "-1", wantErr: true},
-		{name: "slice not a number", days: "45", slice: "half", wantErr: true},
-		{name: "slice zero", days: "45", slice: "0", wantErr: true},
-		// A slice set without days is a knob that would silently do nothing, which reads
-		// exactly like a refresh that found nothing to refresh.
-		{name: "slice without days", slice: "10", wantErr: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := bodyRefreshFor(tc.days, tc.slice, now)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("bodyRefreshFor(%q, %q) err = %v, wantErr %v", tc.days, tc.slice, err, tc.wantErr)
-			}
-			if tc.wantErr {
-				return
-			}
-			if got.enabled() != tc.wantOn {
-				t.Errorf("enabled() = %v, want %v", got.enabled(), tc.wantOn)
-			}
-			if got.slot != tc.wantSlot {
-				t.Errorf("slot = %d, want %d", got.slot, tc.wantSlot)
-			}
-			if got.slices != tc.wantSlices {
-				t.Errorf("slices = %d, want %d", got.slices, tc.wantSlices)
-			}
-		})
-	}
-}
-
-// The disabled form must make the SQL arm a no-op through the ordinary parameters rather than
-// through a second query: a slot no row can hash to. Every other value it carries is then
-// irrelevant, which is the point.
-func TestBodyRefreshDisabledSlotMatchesNoRow(t *testing.T) {
-	off, err := bodyRefreshFor("", "", time.Now())
-	if err != nil {
-		t.Fatalf("bodyRefreshFor: %v", err)
-	}
-	if off.slices < 1 {
-		t.Errorf("slices = %d, want a positive divisor even when disabled (a zero modulus raises)", off.slices)
-	}
-	// abs(hashtext(x)) % slices is never negative, so a negative slot cannot be matched.
-	if off.slot >= 0 {
-		t.Errorf("slot = %d, want a negative slot so no row is ever withheld", off.slot)
 	}
 }
 
@@ -354,6 +78,152 @@ func TestRefetchAllFor(t *testing.T) {
 func defaultSeenPolicy() seenPolicy {
 	return seenPolicy{
 		hydrationWindow: pipeline.HydrationRetryWindow,
-		bodies:          bodyRefresh{slices: 1, slot: bodyRefreshDisabledSlot},
+		bodies:          sweeppolicy.BodyRefresh{Slices: 1, Slot: sweeppolicy.BodyRefreshDisabledSlot},
+	}
+}
+
+// A red ingest unit must mean the run is broken. A provider of thousands of boards always has
+// a few failing ones, and those belong to board_health, not to the exit code.
+func TestCrawlReachedNothing(t *testing.T) {
+	cases := []struct {
+		name  string
+		total pipeline.Stats
+		want  bool
+	}{
+		{"a few dead boards beside a working crawl", pipeline.Stats{Ingested: 26362, Failed: 5}, false},
+		{"every posting covered, so only refreshed", pipeline.Stats{Refreshed: 40, Failed: 1}, false},
+		{"every board failed", pipeline.Stats{Failed: 12}, true},
+		{"every save failed", pipeline.Stats{Skipped: 4149}, true},
+		{"nothing to do: every board quiet", pipeline.Stats{Quiet: 300}, false},
+	}
+	for _, tc := range cases {
+		if got := crawlReachedNothing(tc.total); got != tc.want {
+			t.Errorf("%s: crawlReachedNothing(%+v) = %t, want %t", tc.name, tc.total, got, tc.want)
+		}
+	}
+}
+
+func TestRecentWindowFor(t *testing.T) {
+	for _, tc := range []struct {
+		env     string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"", 0, false},
+		{"1", 24 * time.Hour, false},
+		{"3", 72 * time.Hour, false},
+		{"30", 30 * 24 * time.Hour, false},
+		{"0", 0, true},
+		{"-2", 0, true},
+		{"31", 0, true},
+		{"abc", 0, true},
+		{"1.5", 0, true},
+		{" 3", 0, true},
+	} {
+		got, err := recentWindowFor(tc.env)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("recentWindowFor(%q) = %v, %v; want %v, err=%t", tc.env, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
+// A recent run must not reach the database at all: nil queries would panic if any close ran.
+func TestSweepDoesNothingInRecentMode(t *testing.T) {
+	stats := pipeline.RunStats{"adzuna": {Ingested: 5, QualifyingBoards: []pipeline.BoardRef{{Board: "it-jobs", Region: "gb"}}}}
+	if failed := sweep(t.Context(), nil, nil, stats, newCrawledSet(), nil, false, true); failed != 0 {
+		t.Fatalf("failed = %d, want 0", failed)
+	}
+}
+
+func noEnv(string) string { return "" }
+
+func TestParseArgs_RejectsWhatTodayRunsAsAFullCrawl(t *testing.T) {
+	for _, args := range [][]string{
+		{"greenhouse", "--boad=acme"},
+		{"greenhouse", "-board=acme"},
+		{"greenhouse", "--shardd=2/6"},
+		{"linkedin", "--reconcile-linkedn"},
+		{"greenhouse", "lever"},
+		{"--board=x"},                 // no provider
+		{"--boad=acme", "greenhouse"}, // flag before the provider
+	} {
+		if _, err := parseArgs(args, noEnv); err == nil {
+			t.Errorf("parseArgs(%q) accepted, want an error", args)
+		}
+	}
+}
+
+func TestParseArgs_AcceptsEveryExistingForm(t *testing.T) {
+	cases := []struct {
+		args []string
+		env  map[string]string
+		want cliArgs
+	}{
+		{[]string{"greenhouse"}, nil, cliArgs{provider: "greenhouse"}},
+		{[]string{"greenhouse", "--shard=2/6"}, nil, cliArgs{provider: "greenhouse", shardSpec: "2/6"}},
+		{[]string{"x", "--board=X", "--region=IT"}, nil, cliArgs{provider: "x", boardFilter: "X", regionFilter: "IT"}},
+		{[]string{"linkedin", "--reconcile-linkedin", "--reconcile-after=5"}, nil, cliArgs{provider: "linkedin", reconcileLinkedIn: true, reconcileAfter: 5}},
+		{nil, map[string]string{"INGEST_PROVIDER": "lever", "SHARD": "1/3"}, cliArgs{provider: "lever", shardSpec: "1/3"}},
+	}
+	for _, tc := range cases {
+		got, err := parseArgs(tc.args, func(k string) string { return tc.env[k] })
+		if err != nil || got != tc.want {
+			t.Errorf("parseArgs(%q) = %+v, %v; want %+v", tc.args, got, err, tc.want)
+		}
+	}
+}
+
+// Rule (a): a reconcile flag without its partner, or reconcile with a filter, is exit 2.
+func TestParseArgs_ReconcileCombinationsExitTwo(t *testing.T) {
+	for _, args := range [][]string{
+		{"linkedin", "--reconcile-after=5"},
+		{"linkedin", "--reconcile-linkedin", "--board=x"},
+		{"linkedin", "--reconcile-linkedin", "--region=IT"},
+		{"linkedin", "--reconcile-linkedin", "--shard=1/2"},
+		{"greenhouse", "--reconcile-linkedin"},
+		{"linkedin", "--reconcile-linkedin", "--reconcile-after=-1"},
+	} {
+		_, err := parseArgs(args, noEnv)
+		if err == nil || argsExitCode(err) != 2 {
+			t.Errorf("parseArgs(%q) err=%v code=%d, want an error with exit 2", args, err, argsExitCode(err))
+		}
+	}
+	if _, err := parseArgs([]string{"greenhouse", "--boad=x"}, noEnv); argsExitCode(err) != 1 {
+		t.Errorf("unknown flag exit = %d, want 1", argsExitCode(err))
+	}
+}
+
+// An unfinished reconciliation batch is a failure; a crawl its own budget cut short is not,
+// unless it wrote nothing or something other than the deadline stopped it.
+func TestExitCodes(t *testing.T) {
+	clean := pipeline.Stats{Ingested: 10}
+	deadline := fmt.Errorf("the fetch window closed before every board was read: %w", context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name        string
+		total       pipeline.Stats
+		crawlErr    error
+		sweepFailed int
+		want        int
+	}{
+		{"clean", clean, nil, 0, 0},
+		{"cut by its budget after writing", clean, deadline, 0, 0},
+		{"cut by its budget after only refreshing", pipeline.Stats{Refreshed: 4}, deadline, 0, 0},
+		{"cut by its budget before writing anything", pipeline.Stats{Interrupted: 2}, deadline, 0, 1},
+		{"cut by a signal", clean, context.Canceled, 0, 1},
+		{"sweep failure", clean, nil, 1, 1},
+		{"reached nothing", pipeline.Stats{Failed: 3}, nil, 0, 1},
+	} {
+		if got := runExitCode(tc.total, tc.crawlErr, tc.sweepFailed); got != tc.want {
+			t.Errorf("%s: runExitCode = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	if got := reconcileExitCode(ownershipReport{More: true}, nil); got != 1 {
+		t.Errorf("More batch exit = %d, want 1", got)
+	}
+	if got := reconcileExitCode(ownershipReport{}, errors.New("x")); got != 1 {
+		t.Errorf("error exit = %d, want 1", got)
+	}
+	if got := reconcileExitCode(ownershipReport{}, nil); got != 0 {
+		t.Errorf("done exit = %d, want 0", got)
 	}
 }

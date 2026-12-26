@@ -1,57 +1,90 @@
 package userjob
 
-// activeRank is the forward position of each ACTIVE stage — how far along the pipeline an
-// application has got. It is deliberately NOT the index in Stages: accepted, rejected and
-// withdrawn sit after offer in the vocabulary but are outcomes, not positions. An application
-// does not pass THROUGH them, so they have no rank.
+// activeRank is the forward position of each ACTIVE stage, and false for a settled one or
+// one outside the vocabulary. It is NOT the index in Stages: accepted, rejected and
+// withdrawn follow offer there but are outcomes an application does not pass THROUGH,
+// so they have no rank.
 //
-// This lives here rather than in the package that reads mail because "how an application may
-// move through its stages" is a tracking rule. It was in internal/application/mailclassify, which welded
-// the mail vocabulary to the application state machine and let a real drift through: a stage
-// inserted into Stages got rank 0, ranking BELOW applied and absent from the terminal set, so
-// any forward signal advanced the application backward out of it. TestEveryStageIsRankedOrTerminal
-// is what now fails instead.
-//
-// The keys are the same six that silenceThresholds keys on — a test binds them — though
-// `preparing`'s threshold is unreachable in practice; see silenceThresholds' own comment.
-var activeRank = map[string]int{
-	"preparing": 0,
-	"applied":   1,
-	"screening": 2,
-	"responded": 3,
-	"interview": 4,
-	"offer":     5,
+// A switch rather than a map, so a stage added to Stages fails the exhaustive lint here
+// until it is ranked or settled; TestEveryStageIsRankedOrTerminal keeps it one or the
+// other. The ranked stages match internal/job/silence's thresholds (a test binds them).
+func activeRank(stage Stage) (int, bool) {
+	switch stage {
+	case StagePreparing:
+		return 0, true
+	case StageApplied:
+		return 1, true
+	case StageScreening:
+		return 2, true
+	case StageResponded:
+		return 3, true
+	case StageInterview:
+		return 4, true
+	case StageOffer:
+		return 5, true
+	case StageAccepted, StageRejected, StageWithdrawn, StageExpired:
+		return 0, false
+	default:
+		return 0, false
+	}
 }
 
-// terminalStages are the settled outcomes. An automatic advance must never move an application
-// out of one — that would resurrect a dead application — and never into one either: deciding an
-// application is rejected, accepted or withdrawn is the candidate's call or an explicit action,
-// never an inference from a piece of mail.
-// `expired` is settled without anyone deciding: the employer never answered, or the posting
-// went away. It is the candidate's own conclusion, never an inference — nothing computes it
-// from a threshold, so the silence state stays the only automatic reading of a quiet employer.
-var terminalStages = map[string]bool{
-	"accepted":  true,
-	"rejected":  true,
-	"withdrawn": true,
-	"expired":   true,
+// IsTerminal reports whether stage is a settled outcome. An automatic advance must never
+// move an application out of one (it would resurrect it) nor into one: accepted, rejected
+// and withdrawn are the candidate's call, never inferred from mail.
+// `expired` is settled too, but is likewise the candidate's own conclusion; nothing
+// computes it from a threshold, so silence stays the only automatic reading of a
+// quiet employer.
+func IsTerminal(stage Stage) bool {
+	switch stage {
+	case StageAccepted, StageRejected, StageWithdrawn, StageExpired:
+		return true
+	case StagePreparing, StageApplied, StageScreening, StageResponded, StageInterview, StageOffer:
+		return false
+	default:
+		return false
+	}
 }
-
-// IsTerminal reports whether stage is a settled outcome.
-func IsTerminal(stage string) bool { return terminalStages[stage] }
 
 // Forward reports whether an application at `current` may be advanced to `target` automatically.
 //
 // Strictly forward, and only between active stages. An empty or unranked `current` ranks below
 // every stage, so a first classified email can seed the stage. A target that is not an active
 // stage — a terminal outcome, or anything unknown — is never an automatic advance.
-func Forward(current, target string) bool {
+func Forward(current, target Stage) bool {
 	if IsTerminal(current) {
 		return false
 	}
-	next, ok := activeRank[target]
+	next, ok := activeRank(target)
 	if !ok {
 		return false
 	}
-	return next > activeRank[current]
+	from, _ := activeRank(current)
+	return next > from
+}
+
+// EmployerMay reports whether an employer's own pipeline move may set the candidate's stage
+// from `current` to `target`. `currentByEmployer` is whether the employer set `current`
+// themselves (the newest stage event's source).
+//
+// Unlike Forward, an employer's move is an explicit statement about the application, not an
+// inference from mail, so it may settle it: a rejection or a hire is theirs to announce. It
+// still never overrides the candidate. A stage the candidate set is moved only forward, and
+// one they settled (withdrawn, or an outcome they recorded) is never reopened. A stage the
+// employer set is theirs to correct in any direction — a rejection clicked by mistake has to
+// be undoable, or the candidate keeps reading a decision nobody made.
+func EmployerMay(current Stage, currentByEmployer bool, target Stage) bool {
+	if current == target || !ValidStage(target) {
+		return false
+	}
+	if currentByEmployer {
+		return true
+	}
+	if IsTerminal(current) {
+		return false
+	}
+	if IsTerminal(target) {
+		return true
+	}
+	return Forward(current, target)
 }

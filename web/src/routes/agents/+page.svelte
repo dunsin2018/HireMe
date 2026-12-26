@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { AGENTS_FAQ } from '$lib/agentsFaq';
-  import AgentsLandingView from '$lib/components/AgentsLandingView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '$lib/seo';
+  import { AGENTS_FAQ } from '#lib/agentsFaq.js';
+  import AgentsLandingView from '#lib/components/AgentsLandingView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/agents`);
@@ -11,16 +11,16 @@
     jsonLdScript([
       faqPageJsonLd(AGENTS_FAQ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Agents', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="hireme for AI agents — CLI, MCP and ChatGPT"
-  description="Point your AI agent at the hireme job catalogue. A local harness driving the CLI reaches the whole surface; an MCP host or ChatGPT covers most of it. Search needs no API key."
+  title="HireMeToday for AI agents — MCP, CLI and Jobs API"
+  description="Every tech job, straight from company ATS boards, for your agent: connect Claude, ChatGPT, Grok Build or Codex over MCP, script it from the CLI, or build on the Jobs API. Free search, open source."
   {canonical}
 />
 

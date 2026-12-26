@@ -38,9 +38,11 @@ var interchangeableSurfaces = map[string][]string{
 	"data-pipelines":            {"data pipelines", "data pipeline"},
 	"data-visualization":        {"data visualization", "data visualisation"},
 	"data-warehousing":          {"data warehousing", "data warehouse"},
+	"deepseek":                  {"DeepSeek", "Deep Seek"},
 	"design-patterns":           {"design patterns", "design pattern"},
 	"dimensional-modeling":      {"dimensional modeling", "dimensional modelling"},
 	"docs-as-code":              {"docs as code", "docs-as-code"},
+	"duckdb":                    {"DuckDB", "Duck DB"},
 	"ecommerce":                 {"ecommerce", "e commerce"},
 	"event-driven-architecture": {"event driven architecture", "event driven"},
 	"express":                   {"Express", "Express.js", "ExpressJS"},
@@ -56,6 +58,7 @@ var interchangeableSurfaces = map[string][]string{
 	"iso-27001":                 {"ISO 27001", "ISO27001"},
 	"kubernetes":                {"Kubernetes", "K8s"},
 	"link-building":             {"link building", "linkbuilding"},
+	"litellm":                   {"LiteLLM", "Lite LLM"},
 	"llamaindex":                {"LlamaIndex", "Llama Index"},
 	"llm":                       {"LLMs", "LLM"},
 	"looker-studio":             {"Looker Studio", "Data Studio"},
@@ -82,6 +85,7 @@ var interchangeableSurfaces = map[string][]string{
 	"react":                     {"React", "React.js", "ReactJS"},
 	"recommendation-systems":    {"recommendation systems", "recommendation system"},
 	"scikit-learn":              {"scikit-learn", "scikit"},
+	"sglang":                    {"SGLang", "SG Lang"},
 	"smart-contracts":           {"smart contracts", "smart contract"},
 	"tcp-ip":                    {"TCP/IP", "TCP IP"},
 	"tdd":                       {"test driven development", "TDD"},
@@ -126,8 +130,7 @@ func newSurfaceVariant(canonical, display string) surfaceVariant {
 
 // surfaceIndex compiles interchangeableSurfaces once at startup, and proseDisplays is the
 // ProseSurfaces answer materialised alongside it — that one is read per canonical per prose
-// string during an alignment, and rebuilding the slice there was the dominant cost of the
-// whole pass.
+// string during an alignment, so it is built once rather than per call.
 //
 // Each canonical's variants are ordered longest-first, so a vacancy that writes both
 // "Kubernetes" and "k8s" resolves to the fuller spelling, and prose rewriting cannot match
@@ -161,4 +164,19 @@ var surfaceIndex, proseDisplays = func() (map[string][]surfaceVariant, map[strin
 // already resolves whatever the chip says. The result is shared and must not be modified.
 func ProseSurfaces(canonical string) []string {
 	return proseDisplays[canonical]
+}
+
+// Spellings returns the names a search may use for canonical: its label, then the curated
+// spellings of the same skill, which can repeat the label. Aliases would be too wide: "spring
+// boot" resolves to spring, but a posting that asks for Spring must not be found as Spring Boot.
+// "TS" is left out: it also reads as a Top Secret clearance ("TS/SCI"), and hardly anyone
+// searches for it.
+func Spellings(canonical string) []string {
+	names := []string{Label(canonical)}
+	for _, s := range interchangeableSurfaces[canonical] {
+		if s != "TS" {
+			names = append(names, s)
+		}
+	}
+	return names
 }

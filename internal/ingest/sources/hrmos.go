@@ -10,9 +10,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// hrmosMaxPages bounds the listing walk. The largest live sample measured (CyberAgent Group,
-// 413 jobs at 100/page) needs 5; this leaves generous headroom the same way other per-tenant
-// paginated adapters in this package do.
+// hrmosMaxPages bounds the listing walk, with generous headroom over the largest tenant.
 const hrmosMaxPages = 50
 
 // hrmos adapts HRMOS career pages (hrmos.co), a Japanese multi-tenant ATS by Bizreach. The
@@ -37,7 +35,7 @@ func (hrmos) Provider() string { return "hrmos" }
 // fullBoardListing: crawlAllPagedLinks fails the whole Fetch if ANY listing page fails, not
 // just the first — never a silently truncated listing. See the fullBoardListing interface
 // for the bar.
-func (hrmos) fullBoardListing() {}
+func (hrmos) FullBoardListing() {}
 
 func (h hrmos) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	base, err := url.Parse(fmt.Sprintf("https://hrmos.co/pages/%s/jobs", e.Board))
@@ -60,7 +58,7 @@ func (h hrmos) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 }
 
 // hrmosEmploymentTypes maps schema.org's employmentType enum onto vocab.EmploymentTypeValues.
-// Only a value with a genuine hireme equivalent is mapped; TEMPORARY, VOLUNTEER, PER_DIEM,
+// Only a value with a genuine HireMeToday equivalent is mapped; TEMPORARY, VOLUNTEER, PER_DIEM,
 // and OTHER have none and are deliberately absent, so the pipeline's own dictionary decides
 // rather than this adapter guessing a best-effort match.
 var hrmosEmploymentTypes = map[string]string{
@@ -120,10 +118,9 @@ func (h hrmos) detail(ctx context.Context, e CompanyEntry, link string) (Job, bo
 }
 
 // isHrmosJobLink reports whether href is a job posting link for board: exactly
-// "/pages/<board>/jobs/<jobID>" (host empty or hrmos.co). Requiring the literal "jobs"
-// segment — rather than accepting any single segment after the board — deliberately avoids
-// the class of bug herp-source's review found: a looser one-segment match also matches the
-// platform's own single-segment navigation links.
+// "/pages/<board>/jobs/<jobID>" (host empty or hrmos.co). Requiring the literal "jobs" segment,
+// rather than any single segment after the board, avoids matching the platform's own
+// single-segment navigation links.
 func isHrmosJobLink(board, href string) bool {
 	u, err := url.Parse(href)
 	if err != nil {

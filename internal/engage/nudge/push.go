@@ -1,77 +1,36 @@
 package nudge
 
 import (
-	"context"
 	"fmt"
-	"strconv"
 
-	"github.com/dunsin2018/HireMe/internal/engage/pushnotify"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/engage/pushnotify"
 )
 
-// Compile-time proof PushNotifier satisfies the engine's Notifier seam.
-var _ Notifier = (*PushNotifier)(nil)
+// PushNotifier delivers a nudge as a mobile push to every device registered for the
+// account. The send is the shared notify.Push; this package owns only the copy.
+type PushNotifier = notify.Push[[]Message]
 
-// PushTokenLister lists a user's registered push devices. *db.Queries
-// satisfies it via its generated ListPushTokensForUser method.
-type PushTokenLister interface {
-	ListPushTokensForUser(ctx context.Context, userID int64) ([]db.UserPushToken, error)
-}
-
-// PushNotifier delivers a nudge as a mobile push, fanning out to every device
-// registered for the account (unlike Telegram/email, which have exactly one
-// destination) via pushnotify.SendToDevices.
-type PushNotifier struct {
-	tokens    PushTokenLister
-	transport pushnotify.Notifier
-}
-
-// NewPushNotifier builds a PushNotifier listing devices through tokens and
+// NewPushNotifier builds a PushNotifier resolving devices through tokens and
 // sending through transport.
-func NewPushNotifier(tokens PushTokenLister, transport pushnotify.Notifier) *PushNotifier {
-	return &PushNotifier{tokens: tokens, transport: transport}
+func NewPushNotifier(tokens notify.PushTokenLister, transport pushnotify.Notifier) *PushNotifier {
+	return notify.NewPush(tokens, transport, func(ms []Message) (title, body, slug string) {
+		title, body = renderNudgeBatch(ms[0].Kind, ms)
+		// The deep link needs one destination: only a single-job batch carries it.
+		if len(ms) == 1 {
+			slug = ms[0].Slug
+		}
+		return title, body, slug
+	})
 }
 
-// Send resolves dest as a user id, lists that user's registered devices, and fans
-// ONE notification for the whole batch out to all of them. The channel argument is
-// ignored — this notifier only serves the push channel.
-func (n *PushNotifier) Send(ctx context.Context, _ string, dest, kind string, ms []Message) error {
-	if len(ms) == 0 {
-		return nil
-	}
-	userID, err := strconv.ParseInt(dest, 10, 64)
-	if err != nil {
-		return fmt.Errorf("nudge: invalid push user id %q: %w", dest, err)
-	}
-	devices, err := n.tokens.ListPushTokensForUser(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("nudge: list push tokens for user %d: %w", userID, err)
-	}
-	tokens := make([]string, len(devices))
-	for i, d := range devices {
-		tokens[i] = d.Token
-	}
-
-	title, body := renderNudgeBatch(kind, ms)
-	// The deep link needs one destination, so it is carried only when the batch
-	// names one job.
-	var data map[string]string
-	if len(ms) == 1 {
-		data = map[string]string{"slug": ms[0].Slug}
-	}
-	return pushnotify.SendToDevices(ctx, n.transport, tokens, title, body, data)
-}
-
-// renderNudgeBatch is the shared title/body copy for one (account, kind) batch,
-// used by both the push channel (Send, above) and the notification-center record
-// written by Runner.deliverBatch in nudge.go — one rendering, two readers, so the
-// in-app record never drifts from what push already shows.
+// renderNudgeBatch is the shared title/body copy for one (account, kind) batch, used
+// by both the push channel and the notification-center record, so the in-app record
+// never drifts from push.
 //
-// The default arm is not reachable today — application_nudges.kind is CHECKed
-// against exactly the three above — but it is the copy a fourth kind would ship
-// with until someone gave it its own, so it says what the notification is about
-// rather than naming the product.
-func renderNudgeBatch(kind string, ms []Message) (title, body string) {
+// The default arm is unreachable while application_nudges.kind is CHECKed to the
+// known kinds; it is the copy a new kind ships with until it gets its own.
+func renderNudgeBatch(kind Kind, ms []Message) (title, body string) {
 	if len(ms) == 1 {
 		return renderNudge(ms[0])
 	}
@@ -88,13 +47,16 @@ func renderNudgeBatch(kind string, ms []Message) (title, body string) {
 		return "⚠️ Needs your attention", fmt.Sprintf("Auto-apply couldn't finish %d applications — a required question needs your own answer.", len(ms))
 	case KindAutoApplyFailed:
 		return "Auto-apply couldn't submit", fmt.Sprintf("Auto-apply couldn't submit %d applications, and won't try again.", len(ms))
+	case KindAutoApplyReviewReady:
+		return "📝 Ready to send", fmt.Sprintf("%d tailored applications are waiting for your OK before auto-apply sends them.", len(ms))
+	case KindApplyPending:
+		return "✉️ Not applied yet", fmt.Sprintf("You started %d applications for jobs that are still open.", len(ms))
 	default:
 		return "🔔 Jobs you're tracking", fmt.Sprintf("%d updates on jobs you are tracking.", len(ms))
 	}
 }
 
-// renderNudge is the single-nudge wording, kept as its own function because it is
-// the one a batch of one must be indistinguishable from.
+// renderNudge is the single-nudge wording; a batch of one must read identically.
 func renderNudge(m Message) (title, body string) {
 	switch m.Kind {
 	case KindFollowUp:
@@ -109,6 +71,10 @@ func renderNudge(m Message) (title, body string) {
 		return "⚠️ Needs your attention", fmt.Sprintf("Auto-apply couldn't finish %s at %s — a required question needs your own answer.", m.JobTitle, m.Company)
 	case KindAutoApplyFailed:
 		return "Auto-apply couldn't submit", fmt.Sprintf("Auto-apply couldn't submit %s at %s, and won't try again.", m.JobTitle, m.Company)
+	case KindAutoApplyReviewReady:
+		return "📝 Ready to send", fmt.Sprintf("Your application to %s at %s is tailored and waiting for your OK.", m.JobTitle, m.Company)
+	case KindApplyPending:
+		return "✉️ Not applied yet", fmt.Sprintf("You started an application for %s at %s, and it's still open.", m.JobTitle, m.Company)
 	default:
 		return "🔔 A job you're tracking", fmt.Sprintf("%s at %s", m.JobTitle, m.Company)
 	}

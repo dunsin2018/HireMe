@@ -2,14 +2,14 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -69,12 +69,6 @@ func (f *jobdanmarkHTTP) GetHTML(_ context.Context, url string) (*html.Node, err
 func jobdanmarkDetailHTML(datePosted, description string) string {
 	ld := `{"@type":"JobPosting","datePosted":"` + datePosted + `","description":` + strconv.Quote(description) + `}`
 	return `<html><head><script type="application/ld&#x2B;json">` + ld + `</script></head><body></body></html>`
-}
-
-func TestJobdanmarkProvider(t *testing.T) {
-	if got := NewJobdanmark(nil).Provider(); got != "jobdanmark" {
-		t.Errorf("Provider() = %q, want %q", got, "jobdanmark")
-	}
 }
 
 func TestJobdanmarkFetchMapsJob(t *testing.T) {

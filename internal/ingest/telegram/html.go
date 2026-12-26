@@ -1,7 +1,7 @@
 package telegram
 
 import (
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // TextToHTML converts an extracted plain-text description into minimal safe HTML:

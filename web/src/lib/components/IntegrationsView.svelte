@@ -2,15 +2,16 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
-  import { api, ApiError } from '$lib/api';
-  import type { GmailStatus } from '$lib/api';
-  import type { DiscordStatus } from '$lib/types';
-  import { notifications } from '$lib/notifications.svelte';
-  import { onRouterReady } from '$lib/routerReady';
-  import { Badge, Button, ConfirmDialog, ProviderIcon } from '$lib/ui';
+  import { announce } from '#lib/announce.svelte.js';
+  import { api, ApiError } from '#lib/api.js';
+  import type { GmailStatus } from '#lib/api.js';
+  import { notifications } from '#lib/notifications.svelte.js';
+  import { onRouterReady } from '#lib/routerReady.js';
+  import { Badge, Button, ConfirmDialog, ProviderIcon } from '#lib/ui/index.js';
   import { Mail, CalendarDays } from '@lucide/svelte';
-  import { errorMessage } from '$lib/utils';
+  import { errorMessage } from '#lib/utils.js';
   import GmailConnectDialog from './GmailConnectDialog.svelte';
+  import InterviewSchedulingSetup from './InterviewSchedulingSetup.svelte';
 
   // The account-level home for every third-party connection: Google (Gmail +
   // Calendar, two separate consents on the same grant) and Telegram (the alert
@@ -28,9 +29,14 @@
   let confirmDisconnectOpen = $state(false);
 
   const hasGmail = $derived(!!gmail?.connected);
-  const hasCalendar = $derived(gmail?.calendar_connected === true);
-  const hasMentorCalendar = $derived(gmail?.mentor_calendar_connected === true);
-  const hasMentorBusySync = $derived(gmail?.mentor_busy_sync_connected === true);
+  // One consent covers every calendar use, so the row is connected only when the grant
+  // covers all of them. A grant made before the consents merged may hold just one part;
+  // it shows Connect, and reconnecting completes it.
+  const hasCalendar = $derived(
+    gmail?.calendar_connected === true &&
+      gmail?.mentor_calendar_connected === true &&
+      gmail?.mentor_busy_sync_connected === true,
+  );
 
   async function loadGmail() {
     gmailLoading = true;
@@ -40,6 +46,37 @@
       gmailError = errorMessage(e, 'Failed to load Gmail status.');
     } finally {
       gmailLoading = false;
+    }
+  }
+
+  let scheduling = $state<Awaited<ReturnType<typeof api.interviewSchedulingStatus>> | null>(null);
+  let schedulingBusy = $state(false);
+  let schedulingError = $state('');
+  // Turning on goes through the hours-and-consent step first; once on, it reopens to edit hours.
+  let schedulingSetupOpen = $state(false);
+
+  async function loadScheduling() {
+    try {
+      scheduling = await api.interviewSchedulingStatus();
+    } catch {
+      scheduling = null;
+    }
+  }
+
+  function connectScheduling() {
+    window.location.href = '/api/v1/me/interview-scheduling/connect';
+  }
+
+  async function disableScheduling() {
+    schedulingBusy = true;
+    schedulingError = '';
+    try {
+      await api.disableInterviewScheduling();
+      await loadScheduling();
+    } catch (e) {
+      schedulingError = errorMessage(e, 'Could not turn off interview scheduling.');
+    } finally {
+      schedulingBusy = false;
     }
   }
 
@@ -55,8 +92,10 @@
     try {
       await api.syncGmail();
       syncStarted = true;
+      announce('Sync started — new mail will show up in the Inbox shortly.');
     } catch (e) {
       gmailError = errorMessage(e, 'Sync failed.');
+      announce(gmailError, 'assertive');
     } finally {
       syncing = false;
     }
@@ -65,9 +104,16 @@
   async function disconnectGmail() {
     try {
       await api.disconnectGmail();
-      gmail = { connected: false, available: gmail?.available, calendar_connected: false };
+      gmail = {
+        connected: false,
+        available: gmail?.available ?? false,
+        calendar_connected: false,
+        mentor_calendar_connected: false,
+        mentor_busy_sync_connected: false,
+      };
     } catch (e) {
       gmailError = errorMessage(e, 'Failed to disconnect.');
+      announce(gmailError, 'assertive');
     }
   }
 
@@ -81,51 +127,46 @@
     exchange: 'Google did not finish handing over access. Try connecting again.',
   });
   const GMAIL_CONNECT_ERRORS = connectErrors('Gmail');
-  // Shared with the mentor calendar flow below: both name the same product ("Calendar")
-  // to the reader, so the same messages apply to either failing.
-  const CALENDAR_CONNECT_ERRORS = connectErrors('Calendar');
+  const CALENDAR_CONNECT_ERRORS: Record<string, string> = {
+    ...connectErrors('Calendar'),
+    partial:
+      'Google connected Calendar without every permission. Connect again and keep every box ticked: interviews need to read your calendar, Meet links need to add events.',
+  };
   let googleNotice = $state<{ ok: boolean; text: string } | null>(null);
 
   function readGoogleVerdict() {
     const params = page.url.searchParams;
     const gmailFailed = params.get('gmail_error');
     const calendarFailed = params.get('calendar_error');
-    const mentorCalendarFailed = params.get('mentor_calendar_error');
-    const mentorBusyFailed = params.get('mentor_busy_error');
-    if (gmailFailed) {
+    const schedulingFailed = params.get('scheduling_error');
+    if (schedulingFailed) {
+      googleNotice = {
+        ok: false,
+        text:
+          schedulingFailed === 'partial'
+            ? 'Google did not grant all the permissions needed to send replies and create meetings. Try connecting again.'
+            : 'Could not connect the interview scheduler. Try again.',
+      };
+    } else if (params.get('scheduling') === 'connected') {
+      googleNotice = { ok: true, text: 'Interview scheduling is on.' };
+    } else if (gmailFailed) {
       googleNotice = { ok: false, text: GMAIL_CONNECT_ERRORS[gmailFailed] ?? 'Connecting Gmail failed. Try again.' };
     } else if (calendarFailed) {
       googleNotice = {
         ok: false,
         text: CALENDAR_CONNECT_ERRORS[calendarFailed] ?? 'Connecting Calendar failed. Try again.',
       };
-    } else if (mentorCalendarFailed) {
-      googleNotice = {
-        ok: false,
-        text: CALENDAR_CONNECT_ERRORS[mentorCalendarFailed] ?? 'Connecting Calendar failed. Try again.',
-      };
-    } else if (mentorBusyFailed) {
-      googleNotice = {
-        ok: false,
-        text: CALENDAR_CONNECT_ERRORS[mentorBusyFailed] ?? 'Connecting Calendar failed. Try again.',
-      };
     } else if (params.get('gmail') === 'connected') {
       googleNotice = { ok: true, text: 'Gmail connected — your ATS mail will show up in the Inbox shortly.' };
     } else if (params.get('calendar') === 'connected') {
-      googleNotice = { ok: true, text: 'Calendar connected — accepted interviews will show up on the Tracking calendar.' };
-    } else if (params.get('mentor_calendar') === 'connected') {
       googleNotice = {
         ok: true,
-        text: 'Calendar connected — your mentorship bookings will get an automatic Meet link.',
-      };
-    } else if (params.get('mentor_busy') === 'connected') {
-      googleNotice = {
-        ok: true,
-        text: 'Calendar connected — your busy time will be kept out of your mentorship slots.',
+        text: 'Calendar connected — accepted interviews will show up on the Tracking calendar.',
       };
     } else {
       return;
     }
+    announce(googleNotice.text, googleNotice.ok ? 'polite' : 'assertive');
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- shallow same-page URL clean-up to the current pathname; nothing to resolve
     replaceState(page.url.pathname, {});
   }
@@ -146,6 +187,7 @@
       tgConnecting = true;
     } catch (e) {
       tgError = e instanceof ApiError ? e.message : 'Could not start the Telegram connection. Please try again.';
+      announce(tgError, 'assertive');
     } finally {
       tgBusy = false;
     }
@@ -157,10 +199,16 @@
     tgError = null;
     try {
       await notifications.refreshTelegram();
-      if (notifications.telegram.linked) tgConnecting = false;
-      else tgError = 'Not connected yet — tap “Start” in Telegram, then retry.';
+      if (notifications.telegram.linked) {
+        tgConnecting = false;
+        announce('Telegram connected.');
+      } else {
+        tgError = 'Not connected yet — tap “Start” in Telegram, then retry.';
+        announce(tgError, 'assertive');
+      }
     } catch {
       tgError = 'Could not check the connection. Please try again.';
+      announce(tgError, 'assertive');
     } finally {
       tgBusy = false;
     }
@@ -174,129 +222,39 @@
       await notifications.unlink();
     } catch (e) {
       tgError = e instanceof ApiError ? e.message : 'Could not disconnect Telegram. Please try again.';
+      announce(tgError, 'assertive');
     } finally {
       tgBusy = false;
     }
   }
 
-  // --- Discord ---
-  let discord = $state<DiscordStatus | null>(null);
-  let discordBusy = $state(false);
-  let discordError = $state<string | null>(null);
-  let discordNotice = $state<{ ok: boolean; text: string } | null>(null);
-
-  const DISCORD_CONNECT_ERRORS: Record<string, string> = {
-    auth: 'Your session expired while you were on Discord. Sign in and try again.',
-    state: 'That connect link expired or was opened out of order. Start the connection again.',
-    denied: 'You declined the Discord permission, so nothing was connected.',
-    exchange: 'Discord did not finish handing over access. Try connecting again.',
-    // Its own message, because this one is the user's to resolve and "try again" would
-    // leave them retrying forever.
-    taken: 'That Discord account is already linked to another HireMe account. Disconnect it there first.',
-  };
-
-  async function loadDiscord() {
-    try {
-      discord = await api.discordStatus();
-    } catch (e) {
-      // A 404 means this deployment has no Discord application configured, so the feature
-      // is not offered here at all — the card stays hidden rather than showing an error for
-      // something the user cannot act on.
-      if (e instanceof ApiError && e.status === 404) discord = null;
-      else discordError = errorMessage(e, 'Failed to load Discord status.');
-    }
-  }
-
-  function connectDiscord() {
-    window.location.href = '/api/v1/me/discord/connect';
-  }
-
-  async function disconnectDiscord() {
-    if (discordBusy) return;
-    discordBusy = true;
-    discordError = null;
-    try {
-      await api.discordUnlink();
-      await loadDiscord();
-    } catch (e) {
-      discordError = errorMessage(e, 'Could not disconnect Discord. Please try again.');
-    } finally {
-      discordBusy = false;
-    }
-  }
-
-  function readDiscordVerdict() {
-    const params = page.url.searchParams;
-    const failed = params.get('discord_error');
-    if (failed) {
-      discordNotice = { ok: false, text: DISCORD_CONNECT_ERRORS[failed] ?? 'Connecting Discord failed. Try again.' };
-    } else if (params.get('discord') === 'connected') {
-      discordNotice = { ok: true, text: 'Discord connected — the members-only channels are open to you now.' };
-    } else {
-      return;
-    }
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- shallow same-page URL clean-up to the current pathname; nothing to resolve
-    replaceState(page.url.pathname, {});
-  }
-
-  // Both verdicts are read through onRouterReady, not onMount: each ends in a shallow
+  // The verdict is read through onRouterReady, not onMount: it ends in a shallow
   // `replaceState` to scrub the OAuth result out of the address bar, and the router
   // is not ready for one while this component is mounting. Returning from a provider is
   // a full page load onto this exact URL, so that was every single time.
   onRouterReady(readGoogleVerdict);
-  onRouterReady(readDiscordVerdict);
 
   onMount(() => {
     void loadGmail();
-    void loadDiscord();
+    void loadScheduling();
     void notifications.ensureLoaded();
   });
 
-  // Shared by every "already connected" badge below (Mail, Calendar, Telegram, Discord).
+  // Shared by every "already connected" badge below (Mail, Calendar, Telegram).
   const CONNECTED_BADGE_CLASS = 'border-brand-ring/40 text-brand-strong';
 </script>
 
-{#snippet googleConsentRow(
-  label: string,
-  connected: boolean,
-  connectedText: string,
-  disconnectedText: string,
-  connectHref: string,
-)}
-  <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-    <div class="min-w-0">
-      <div class="flex items-center gap-1.5 text-sm">
-        <CalendarDays class="h-3.5 w-3.5 text-muted-foreground" />
-        {label}
-        {#if connected}
-          <Badge variant="outline" class={CONNECTED_BADGE_CLASS}>Connected</Badge>
-        {/if}
-      </div>
-      <p class="text-xs text-muted-foreground">{connected ? connectedText : disconnectedText}</p>
-    </div>
-    {#if !connected && gmail?.available}
-      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API route the browser must navigate to so Google can redirect it back, not a SvelteKit page to resolve -->
-      <a
-        href={connectHref}
-        class="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
-        >Connect</a
-      >
-      <!-- eslint-enable svelte/no-navigation-without-resolve -->
-    {/if}
-  </div>
-{/snippet}
-
 <div class="flex flex-col gap-4">
   <div class="flex flex-col gap-1">
-    <h1 class="text-2xl font-semibold tracking-tight">Integrations</h1>
-    <p class="text-sm text-muted-foreground">Connect the third-party accounts hireme can use on your behalf.</p>
+    <h2 class="text-lg font-semibold tracking-tight">Connected accounts</h2>
+    <p class="text-sm text-muted-foreground">Connect the third-party accounts HireMeToday can use on your behalf.</p>
   </div>
 
   {#if googleNotice}
     <p
       class="rounded-md border px-3 py-2 text-sm {googleNotice.ok
         ? 'border-brand/30 bg-brand/10 text-foreground'
-        : 'border-destructive/30 bg-destructive/10 text-destructive'}"
+        : 'border-destructive/30 bg-destructive/10 text-destructive-strong'}"
     >
       {googleNotice.text}
     </p>
@@ -352,36 +310,38 @@
           <p class="text-xs text-muted-foreground">Sync started — new mail will show up in the Inbox shortly.</p>
         {/if}
 
-        <!-- Calendar: a separate consent, so it needs its own status and its own connect. -->
-        {@render googleConsentRow(
-          'Calendar',
-          hasCalendar,
-          'Accepted interviews appear on the Tracking calendar.',
-          'Connecting Mail does not grant this — it asks separately.',
-          '/api/v1/me/calendar/connect',
-        )}
-
-        <!-- Mentor calendar: a THIRD, separate write consent — never inferred from the
-             read-only Calendar grant above, which candidates connect for an unrelated
-             purpose and must not silently be handed write access over. -->
-        {@render googleConsentRow(
-          'Mentor calendar',
-          hasMentorCalendar,
-          'New mentorship bookings get an automatic Google Meet link.',
-          'For mentors: get an automatic Google Meet link on every booking instead of a fixed link.',
-          '/api/v1/me/mentor-calendar/connect',
-        )}
-
-        <!-- Mentor calendar sync: a FOURTH, separate consent — it shares the read-only
-             Calendar grant's own scope (Google has no narrower one for free/busy alone),
-             but must never be inferred from that unrelated grant. -->
-        {@render googleConsentRow(
-          'Mentor calendar sync',
-          hasMentorBusySync,
-          'Your busy time from Google Calendar is kept out of your mentorship slots.',
-          'For mentors: keep your existing Google Calendar commitments out of your mentorship slots.',
-          '/api/v1/me/mentor-busy-sync/connect',
-        )}
+        <!-- Calendar: a separate consent from Mail, so it needs its own status and its own
+             connect. One consent for every calendar use, candidate and mentor alike. -->
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 text-sm">
+              <CalendarDays class="h-3.5 w-3.5 text-muted-foreground" />
+              Calendar
+              {#if hasCalendar}
+                <Badge variant="outline" class={CONNECTED_BADGE_CLASS}>Connected</Badge>
+              {/if}
+            </div>
+            <p class="text-xs text-muted-foreground">
+              {#if hasCalendar}
+                Accepted interviews appear on the Tracking calendar. Mentors get a Meet link on every booking, and their
+                busy time stays out of their slots.
+              {:else}
+                Show accepted interviews on the Tracking calendar. For mentors: a Meet link on every booking, and your
+                busy time kept out of your slots.
+              {/if}
+            </p>
+          </div>
+          {#if !hasCalendar && gmail?.available}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- an API route the browser must navigate to so Google can redirect it back, not a SvelteKit page to resolve -->
+            <a
+              href="/api/v1/me/calendar/connect"
+              data-sveltekit-reload
+              class="shrink-0 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground"
+              >Connect</a
+            >
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
+        </div>
       </div>
     {/if}
 
@@ -389,6 +349,47 @@
       <p class="mt-2 text-xs text-destructive">{gmailError}</p>
     {/if}
   </div>
+
+  {#if scheduling?.available}
+    <div class="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0">
+          <h3 class="flex items-center gap-2 text-sm font-medium">
+            Interview scheduling
+            {#if scheduling.enabled && scheduling.connected}
+              <Badge variant="outline" class={CONNECTED_BADGE_CLASS}>On</Badge>
+            {/if}
+          </h3>
+          <p class="mt-1 text-xs text-muted-foreground">
+            Let HireMeToday offer times and reply to recruiters from your Gmail. It can book Google Meet interviews and
+            invite recruiters from your Calendar. See what happened in one daily email. Available with Pro.
+          </p>
+        </div>
+        <div class="flex shrink-0 flex-wrap gap-2">
+          {#if scheduling.enabled && !scheduling.connected}
+            <Button variant="primary" size="sm" onclick={connectScheduling}>Reconnect Google</Button>
+          {/if}
+          <Button
+            variant={scheduling.enabled ? 'outline' : 'primary'}
+            size="sm"
+            aria-expanded={schedulingSetupOpen}
+            onclick={() => (schedulingSetupOpen = !schedulingSetupOpen)}
+          >
+            {scheduling.enabled ? 'Hours' : 'Set up'}
+          </Button>
+          {#if scheduling.enabled}
+            <Button variant="outline" size="sm" disabled={schedulingBusy} onclick={disableScheduling}>Turn off</Button>
+          {/if}
+        </div>
+      </div>
+      {#if schedulingError}
+        <p class="text-xs text-destructive" role="alert">{schedulingError}</p>
+      {/if}
+      {#if schedulingSetupOpen}
+        <InterviewSchedulingSetup onconnect={scheduling.enabled ? undefined : connectScheduling} />
+      {/if}
+    </div>
+  {/if}
 
   <!-- Telegram -->
   {#if tg.enabled}
@@ -435,48 +436,6 @@
       {/if}
       {#if tgError}
         <p class="mt-2 text-xs text-destructive">{tgError}</p>
-      {/if}
-    </div>
-  {/if}
-
-  <!-- Discord. Absent entirely unless the deployment has a Discord application: the status
-       endpoint 404s then, and loadDiscord leaves `discord` null. -->
-  {#if discord?.enabled}
-    <div class="rounded-xl border border-border bg-card p-4">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="flex items-center gap-2 text-sm font-medium">
-            <ProviderIcon provider="discord" class="h-4 w-4" /> Discord
-            {#if discord.linked}
-              <Badge variant="outline" class={CONNECTED_BADGE_CLASS}>Connected</Badge>
-            {/if}
-          </div>
-          <p class="mt-1 text-xs text-muted-foreground">
-            {discord.linked
-              ? discord.role_granted
-                ? 'Connected — the members-only channels are open on the community server.'
-                : 'Connected. The members-only channels open up while your subscription is active.'
-              : 'Connect once to join the community server and unlock the members-only channels.'}
-          </p>
-        </div>
-        <div class="shrink-0">
-          {#if discord.linked}
-            <Button variant="outline" size="sm" disabled={discordBusy} onclick={disconnectDiscord}>
-              {discordBusy ? 'Disconnecting…' : 'Disconnect'}
-            </Button>
-          {:else}
-            <Button variant="primary" size="sm" onclick={connectDiscord}>Connect</Button>
-          {/if}
-        </div>
-      </div>
-
-      {#if discordNotice}
-        <p class={`mt-2 text-xs ${discordNotice.ok ? 'text-muted-foreground' : 'text-destructive'}`}>
-          {discordNotice.text}
-        </p>
-      {/if}
-      {#if discordError}
-        <p class="mt-2 text-xs text-destructive">{discordError}</p>
       {/if}
     </div>
   {/if}

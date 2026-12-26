@@ -8,7 +8,7 @@ import (
 
 	"github.com/ledongthuc/pdf"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cv"
 )
 
 // errNoRenderer is CV scoring's own missing-renderer error, covering both halves of the

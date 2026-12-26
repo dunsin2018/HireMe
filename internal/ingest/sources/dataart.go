@@ -3,9 +3,9 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -32,7 +32,7 @@ func NewDataArt(c dataartHTTP) Source { return dataart{http: c} }
 func (dataart) Provider() string { return "dataart" }
 
 // dataart is single-company, so its config entries carry no board.
-func (dataart) boardless() {}
+func (dataart) Boardless() {}
 
 func (d dataart) Fetch(ctx context.Context, ce CompanyEntry) ([]Job, error) {
 	// Keep only canonical English vacancy pages: the listing root, unrelated pages, and the

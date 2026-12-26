@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/safehttp"
+	"github.com/strelov1/freehire/internal/platform/safehttp"
 )
 
 // maxPreviewBody caps how much of a t.me preview page is read into memory. The
@@ -31,7 +31,7 @@ func NewFetcher() *Fetcher {
 		// transport is defence-in-depth against a redirect to an internal target.
 		httpClient: safehttp.NewClient(15 * time.Second),
 		baseURL:    "https://t.me",
-		userAgent:  "hireme/0.1 (+https://hiremetoday.ca)",
+		userAgent:  "HireMe/0.1 (+https://hiremetoday.ca)",
 	}
 }
 

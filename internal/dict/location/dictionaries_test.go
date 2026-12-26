@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // TestDictionariesStayInVocabulary pins the hand-maintained dictionaries to the

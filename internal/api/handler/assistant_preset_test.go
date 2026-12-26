@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/assistant"
 )
 
 // presetAPI wires enough of the API for a registry to be built.

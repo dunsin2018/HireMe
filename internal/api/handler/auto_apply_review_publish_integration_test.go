@@ -17,8 +17,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // fakeEventPublisher records every publish call and, when err is set, fails every one of
@@ -86,7 +86,7 @@ func TestPostAutoApplyReview_PublishesReviewDecidedEvent(t *testing.T) {
 	pool := startPostgres(t)
 	truncateAutoApplyTailorTables(t, pool)
 	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, h, _ := newAutoApplyTailorAppFull(pool, iss, &turnModel{}, plan.DefaultConfig(), "", nil)
+	app, h, _ := newAutoApplyTailorAppFull(pool, iss, &turnModel{}, plan.DefaultConfig(), "")
 	events := &fakeEventPublisher{}
 	h.events = events
 
@@ -114,7 +114,7 @@ func TestPostAutoApplyReview_PublishFailureDoesNotChangeTheResponse(t *testing.T
 	pool := startPostgres(t)
 	truncateAutoApplyTailorTables(t, pool)
 	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, h, _ := newAutoApplyTailorAppFull(pool, iss, &turnModel{}, plan.DefaultConfig(), "", nil)
+	app, h, _ := newAutoApplyTailorAppFull(pool, iss, &turnModel{}, plan.DefaultConfig(), "")
 	events := &fakeEventPublisher{err: errors.New("inngest event api unreachable")}
 	h.events = events
 

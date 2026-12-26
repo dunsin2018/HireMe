@@ -1,13 +1,10 @@
 // Package ogimage renders the fixed-layout Open Graph preview card used by pages
 // that carry no page-specific card of their own (currently /open and /about):
-// the hireme wordmark, a heading and tagline, and a strip of catalogue-scale
-// figures. 1200x630, matching the size the site's other cards (rendered
-// separately in web/src/lib/server/og, for jobs/companies/blog posts) already
-// use.
+// the HireMeToday wordmark, a heading and tagline, and a strip of catalogue-scale
+// figures. 1200x630, like the site's other cards (web/src/lib/server/og).
 //
-// This package takes a plain Stats value rather than a catalogstats.Result, so
-// it stays testable and reusable without importing the snapshot-loading
-// machinery — internal/api/handler is the one place that bridges the two.
+// It takes a plain Stats value rather than a catalogstats.Result to avoid importing
+// the snapshot-loading machinery; internal/api/handler bridges the two.
 package ogimage
 
 import (
@@ -58,24 +55,26 @@ func init() {
 }
 
 // Stats is the subset of a catalogstats.Result a catalogue card needs: the
-// exact open-jobs/companies counts when available, the always-available
-// registry-derived source count, and whether the counts are exact or the
-// degraded estimate.
+// exact unique-jobs/companies/channel counts when available, the raw open-jobs
+// estimate the degraded path falls back to, the always-available
+// registry-derived source count, and whether the counts are exact.
+//
+// The exact card quotes UniqueOpenJobs, not OpenJobs: the raw figure counts a
+// posting once per board that carries it, overstating what a visitor can browse.
 type Stats struct {
-	OpenJobs  int64
-	Companies int64
-	Sources   int
-	Exact     bool
+	OpenJobs         int64
+	UniqueOpenJobs   int64
+	Companies        int64
+	Sources          int
+	TelegramChannels int
+	Exact            bool
 }
 
-// RenderCatalogCard renders the 1200x630 catalogue-scale OG card: the hireme
-// wordmark, heading and tagline, and a strip of catalogue-scale figures drawn
-// from stats.
+// RenderCatalogCard renders the 1200x630 catalogue-scale OG card: the HireMeToday
+// wordmark, heading and tagline, and a strip of figures drawn from stats.
 //
-// When stats is not exact, the companies figure is omitted rather than shown
-// as zero — the degraded snapshot leaves it unset — and the open-jobs figure
-// is marked as an estimate, mirroring how catalogstats itself distinguishes a
-// measurement from a fallback.
+// When stats is not exact, the companies figure is omitted rather than shown as zero
+// and the open-jobs figure is marked as an estimate, as catalogstats does.
 func RenderCatalogCard(heading, tagline string, stats Stats) ([]byte, error) {
 	wordmarkFace, err := newFace(boldFont, 32)
 	if err != nil {
@@ -106,7 +105,7 @@ func RenderCatalogCard(heading, tagline string, stats Stats) ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(img, img.Bounds(), image.NewUniform(colorWhite), image.Point{}, draw.Src)
 
-	drawText(img, wordmarkFace, colorInk, marginX, 96, "hireme")
+	drawText(img, wordmarkFace, colorInk, marginX, 96, "HireMeToday")
 
 	const (
 		headingLineHeight = 62
@@ -126,8 +125,9 @@ func RenderCatalogCard(heading, tagline string, stats Stats) ([]byte, error) {
 
 	drawStatStrip(img, numberFace, labelFace, stats)
 
-	footer := "hiremetoday.ca"
-	drawText(img, labelFace, colorMuted, width-marginX-textWidth(labelFace, footer), 566, footer)
+	// The domain sits on the wordmark's line: a four-figure strip runs to the right margin.
+	domain := "hiremetoday.ca"
+	drawText(img, labelFace, colorMuted, width-marginX-textWidth(labelFace, domain), 96, domain)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -143,8 +143,10 @@ type statChip struct {
 }
 
 // chips builds the stat strip for stats. The degraded (non-exact) path omits
-// companies rather than render the zero the snapshot leaves it at, and marks
-// the open-jobs figure as an estimate.
+// the database-only figures rather than render the zeros the snapshot leaves
+// them at, and marks the open-jobs figure as an estimate. On the exact path a
+// zero is still an absent measurement — the unique count is unset when
+// Meilisearch was unreachable at publish time — so it is dropped too.
 func chips(s Stats) []statChip {
 	if !s.Exact {
 		return []statChip{
@@ -152,11 +154,18 @@ func chips(s Stats) []statChip {
 			{value: strconv.Itoa(s.Sources), label: "sources"},
 		}
 	}
-	return []statChip{
-		{value: groupThousands(s.OpenJobs), label: "postings tracked"},
-		{value: groupThousands(s.Companies), label: "companies"},
-		{value: strconv.Itoa(s.Sources), label: "sources"},
+	var out []statChip
+	if s.UniqueOpenJobs > 0 {
+		out = append(out, statChip{value: groupThousands(s.UniqueOpenJobs), label: "unique jobs"})
 	}
+	out = append(out,
+		statChip{value: groupThousands(s.Companies), label: "companies"},
+		statChip{value: strconv.Itoa(s.Sources), label: "sources"},
+	)
+	if s.TelegramChannels > 0 {
+		out = append(out, statChip{value: strconv.Itoa(s.TelegramChannels), label: "Telegram channels"})
+	}
+	return out
 }
 
 func drawStatStrip(img *image.RGBA, numberFace, labelFace font.Face, s Stats) {
@@ -192,8 +201,7 @@ func textWidth(f font.Face, s string) int {
 }
 
 // wrapLines greedily wraps s to lines no wider than maxWidth, measured in f.
-// Fixed-content headings/taglines are short enough that this never needs a
-// line cap — the card's vertical layout gives it room.
+// It needs no line cap: the fixed headings and taglines are short.
 func wrapLines(f font.Face, s string, maxWidth int) []string {
 	words := strings.Fields(s)
 	if len(words) == 0 {
@@ -214,9 +222,7 @@ func wrapLines(f font.Face, s string, maxWidth int) []string {
 }
 
 // groupThousands formats n with comma thousands separators, e.g. 3300658 ->
-// "3,300,658". Go's stdlib has no built-in for this, and pulling in
-// golang.org/x/text/message for one formatter would be a heavier dependency
-// than this handful of lines.
+// "3,300,658", avoiding a golang.org/x/text/message dependency for one formatter.
 func groupThousands(n int64) string {
 	s := strconv.FormatInt(n, 10)
 	neg := strings.HasPrefix(s, "-")

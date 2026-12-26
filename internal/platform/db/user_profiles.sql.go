@@ -12,6 +12,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const createUserProfileIfAbsent = `-- name: CreateUserProfileIfAbsent :one
+INSERT INTO user_profiles (user_id, specializations, skills, seniorities, excluded_skills, excluded_sources, location_preferences, job_languages)
+VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::text[], '{}'::text[]))
+ON CONFLICT (user_id) DO NOTHING
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
+`
+
+type CreateUserProfileIfAbsentParams struct {
+	UserID              int64           `json:"user_id"`
+	Specializations     []string        `json:"specializations"`
+	Skills              []string        `json:"skills"`
+	Seniorities         []string        `json:"seniorities"`
+	ExcludedSkills      []string        `json:"excluded_skills"`
+	ExcludedSources     []string        `json:"excluded_sources"`
+	LocationPreferences json.RawMessage `json:"location_preferences"`
+	JobLanguages        []string        `json:"job_languages"`
+}
+
+// A partial update based on a missing-row snapshot must not replace a profile that
+// another writer created meanwhile. No returned row means the caller must reload.
+func (q *Queries) CreateUserProfileIfAbsent(ctx context.Context, arg CreateUserProfileIfAbsentParams) (UserProfile, error) {
+	row := q.db.QueryRow(ctx, createUserProfileIfAbsent,
+		arg.UserID,
+		arg.Specializations,
+		arg.Skills,
+		arg.Seniorities,
+		arg.ExcludedSkills,
+		arg.ExcludedSources,
+		arg.LocationPreferences,
+		arg.JobLanguages,
+	)
+	var i UserProfile
+	err := row.Scan(
+		&i.UserID,
+		&i.Skills,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Specializations,
+		&i.LocationPreferences,
+		&i.ExcludedSkills,
+		&i.Seniorities,
+		&i.ExcludedSources,
+		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
+	)
+	return i, err
+}
+
 const deleteUserProfile = `-- name: DeleteUserProfile :execrows
 DELETE FROM user_profiles
 WHERE user_id = $1
@@ -27,8 +76,50 @@ func (q *Queries) DeleteUserProfile(ctx context.Context, userID int64) (int64, e
 	return result.RowsAffected(), nil
 }
 
+const excludeCompany = `-- name: ExcludeCompany :one
+INSERT INTO user_profiles (user_id, specializations, skills, seniorities, excluded_skills, excluded_sources, excluded_companies)
+VALUES ($1, '{}', '{}', '{}', '{}', '{}', ARRAY[$2::text])
+ON CONFLICT (user_id) DO UPDATE
+SET excluded_companies = array_append(user_profiles.excluded_companies, $2::text),
+    updated_at         = now()
+WHERE NOT ($2::text = ANY(user_profiles.excluded_companies))
+  AND cardinality(user_profiles.excluded_companies) < $3::int
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
+`
+
+type ExcludeCompanyParams struct {
+	UserID      int64  `json:"user_id"`
+	CompanySlug string `json:"company_slug"`
+	MaxCount    int32  `json:"max_count"`
+}
+
+// Hide one company: append its slug to excluded_companies, creating a minimal profile when
+// the caller has none. ON CONFLICT DO UPDATE takes the row lock, so it serializes with the
+// autosave upserts and with concurrent additions, and the bound is checked under that lock.
+// No returned row means the slug is already listed or the list is full; the caller reads the
+// profile to tell which. An actual change advances updated_at (the feed's filter version).
+func (q *Queries) ExcludeCompany(ctx context.Context, arg ExcludeCompanyParams) (UserProfile, error) {
+	row := q.db.QueryRow(ctx, excludeCompany, arg.UserID, arg.CompanySlug, arg.MaxCount)
+	var i UserProfile
+	err := row.Scan(
+		&i.UserID,
+		&i.Skills,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Specializations,
+		&i.LocationPreferences,
+		&i.ExcludedSkills,
+		&i.Seniorities,
+		&i.ExcludedSources,
+		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
+	)
+	return i, err
+}
+
 const getUserProfile = `-- name: GetUserProfile :one
-SELECT user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies FROM user_profiles
+SELECT user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles FROM user_profiles
 WHERE user_id = $1
 `
 
@@ -48,33 +139,36 @@ func (q *Queries) GetUserProfile(ctx context.Context, userID int64) (UserProfile
 		&i.Seniorities,
 		&i.ExcludedSources,
 		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
 	)
 	return i, err
 }
 
-const listUserProfilesExcludedSkills = `-- name: ListUserProfilesExcludedSkills :many
-SELECT user_id, excluded_skills FROM user_profiles
+const listUserProfileSkillSets = `-- name: ListUserProfileSkillSets :many
+SELECT user_id, skills, excluded_skills FROM user_profiles
 WHERE user_id = ANY($1::bigint[])
 `
 
-type ListUserProfilesExcludedSkillsRow struct {
+type ListUserProfileSkillSetsRow struct {
 	UserID         int64    `json:"user_id"`
+	Skills         []string `json:"skills"`
 	ExcludedSkills []string `json:"excluded_skills"`
 }
 
-// excluded_skills for a batch of users, one round trip regardless of batch size. A user_id
-// with no profile row simply produces no row here; the caller treats absence as an empty
-// exclude set.
-func (q *Queries) ListUserProfilesExcludedSkills(ctx context.Context, userIds []int64) ([]ListUserProfilesExcludedSkillsRow, error) {
-	rows, err := q.db.Query(ctx, listUserProfilesExcludedSkills, userIds)
+// skills and excluded_skills for a batch of users, one round trip regardless of batch size.
+// A user_id with no profile row simply produces no row here; the caller treats absence as
+// empty sets.
+func (q *Queries) ListUserProfileSkillSets(ctx context.Context, userIds []int64) ([]ListUserProfileSkillSetsRow, error) {
+	rows, err := q.db.Query(ctx, listUserProfileSkillSets, userIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListUserProfilesExcludedSkillsRow{}
+	items := []ListUserProfileSkillSetsRow{}
 	for rows.Next() {
-		var i ListUserProfilesExcludedSkillsRow
-		if err := rows.Scan(&i.UserID, &i.ExcludedSkills); err != nil {
+		var i ListUserProfileSkillSetsRow
+		if err := rows.Scan(&i.UserID, &i.Skills, &i.ExcludedSkills); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -85,19 +179,92 @@ func (q *Queries) ListUserProfilesExcludedSkills(ctx context.Context, userIds []
 	return items, nil
 }
 
+const setUserProfileTitles = `-- name: SetUserProfileTitles :one
+INSERT INTO user_profiles (user_id, specializations, skills, seniorities, excluded_skills, excluded_sources, titles)
+VALUES ($1, '{}', '{}', '{}', '{}', '{}', COALESCE($2::text[], '{}'::text[]))
+ON CONFLICT (user_id) DO UPDATE
+SET titles     = EXCLUDED.titles,
+    updated_at = now()
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
+`
+
+type SetUserProfileTitlesParams struct {
+	UserID int64    `json:"user_id"`
+	Titles []string `json:"titles"`
+}
+
+// Replace the exact job titles the caller follows, creating a minimal profile when there is
+// none. Like excluded_companies, the list has this writer only: the autosave upserts never
+// assign it, so a save from a stale page cannot erase it. The service has normalized and
+// capped the list. The write advances updated_at (the feed's filter version).
+func (q *Queries) SetUserProfileTitles(ctx context.Context, arg SetUserProfileTitlesParams) (UserProfile, error) {
+	row := q.db.QueryRow(ctx, setUserProfileTitles, arg.UserID, arg.Titles)
+	var i UserProfile
+	err := row.Scan(
+		&i.UserID,
+		&i.Skills,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Specializations,
+		&i.LocationPreferences,
+		&i.ExcludedSkills,
+		&i.Seniorities,
+		&i.ExcludedSources,
+		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
+	)
+	return i, err
+}
+
+const unexcludeCompany = `-- name: UnexcludeCompany :one
+UPDATE user_profiles
+SET excluded_companies = array_remove(excluded_companies, $1::text),
+    updated_at         = now()
+WHERE user_id = $2 AND $1::text = ANY(excluded_companies)
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
+`
+
+type UnexcludeCompanyParams struct {
+	CompanySlug string `json:"company_slug"`
+	UserID      int64  `json:"user_id"`
+}
+
+// Restore one company. No returned row means there is no profile or the slug was not listed:
+// the handler treats both as success without touching updated_at.
+func (q *Queries) UnexcludeCompany(ctx context.Context, arg UnexcludeCompanyParams) (UserProfile, error) {
+	row := q.db.QueryRow(ctx, unexcludeCompany, arg.CompanySlug, arg.UserID)
+	var i UserProfile
+	err := row.Scan(
+		&i.UserID,
+		&i.Skills,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Specializations,
+		&i.LocationPreferences,
+		&i.ExcludedSkills,
+		&i.Seniorities,
+		&i.ExcludedSources,
+		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
+	)
+	return i, err
+}
+
 const upsertUserProfile = `-- name: UpsertUserProfile :one
-INSERT INTO user_profiles (user_id, specializations, skills, seniorities, excluded_skills, excluded_sources, excluded_companies, location_preferences)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO user_profiles (user_id, specializations, skills, seniorities, excluded_skills, excluded_sources, location_preferences, job_languages)
+VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::text[], '{}'::text[]))
 ON CONFLICT (user_id) DO UPDATE
 SET specializations      = EXCLUDED.specializations,
     skills               = EXCLUDED.skills,
     seniorities          = EXCLUDED.seniorities,
     excluded_skills      = EXCLUDED.excluded_skills,
     excluded_sources     = EXCLUDED.excluded_sources,
-    excluded_companies   = EXCLUDED.excluded_companies,
     location_preferences = EXCLUDED.location_preferences,
+    job_languages        = EXCLUDED.job_languages,
     updated_at           = now()
-RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
 `
 
 type UpsertUserProfileParams struct {
@@ -107,16 +274,17 @@ type UpsertUserProfileParams struct {
 	Seniorities         []string        `json:"seniorities"`
 	ExcludedSkills      []string        `json:"excluded_skills"`
 	ExcludedSources     []string        `json:"excluded_sources"`
-	ExcludedCompanies   []string        `json:"excluded_companies"`
 	LocationPreferences json.RawMessage `json:"location_preferences"`
+	JobLanguages        []string        `json:"job_languages"`
 }
 
 // Create-or-replace the user's one profile. The PRIMARY KEY (user_id) makes this an
 // idempotent upsert: first save inserts, later saves overwrite specializations/skills/
-// seniorities/excluded_skills/excluded_sources/excluded_companies/location_preferences and
-// bump updated_at. All fields are already normalized by the service; seniorities,
-// excluded_skills, excluded_sources and excluded_companies may be empty;
-// location_preferences is a validated JSONB block or NULL (no preferences).
+// seniorities/excluded_skills/excluded_sources/location_preferences and bump updated_at.
+// All fields are already normalized by the service; seniorities, excluded_skills and
+// excluded_sources may be empty; location_preferences is a validated JSONB block or NULL.
+// excluded_companies is never assigned here: ExcludeCompany/UnexcludeCompany own it, so a
+// stale autosave cannot erase a hidden company.
 func (q *Queries) UpsertUserProfile(ctx context.Context, arg UpsertUserProfileParams) (UserProfile, error) {
 	row := q.db.QueryRow(ctx, upsertUserProfile,
 		arg.UserID,
@@ -125,8 +293,8 @@ func (q *Queries) UpsertUserProfile(ctx context.Context, arg UpsertUserProfilePa
 		arg.Seniorities,
 		arg.ExcludedSkills,
 		arg.ExcludedSources,
-		arg.ExcludedCompanies,
 		arg.LocationPreferences,
+		arg.JobLanguages,
 	)
 	var i UserProfile
 	err := row.Scan(
@@ -140,6 +308,8 @@ func (q *Queries) UpsertUserProfile(ctx context.Context, arg UpsertUserProfilePa
 		&i.Seniorities,
 		&i.ExcludedSources,
 		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
 	)
 	return i, err
 }
@@ -151,11 +321,11 @@ SET specializations      = $2,
     seniorities          = $4,
     excluded_skills      = $5,
     excluded_sources     = $6,
-    excluded_companies   = $7,
-    location_preferences = $8,
+    location_preferences = $7,
+    job_languages        = $9,
     updated_at           = now()
-WHERE user_id = $1 AND updated_at = $9
-RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies
+WHERE user_id = $1 AND updated_at = $8
+RETURNING user_id, skills, created_at, updated_at, specializations, location_preferences, excluded_skills, seniorities, excluded_sources, excluded_companies, job_languages, titles
 `
 
 type UpsertUserProfileIfUnchangedParams struct {
@@ -165,9 +335,9 @@ type UpsertUserProfileIfUnchangedParams struct {
 	Seniorities         []string           `json:"seniorities"`
 	ExcludedSkills      []string           `json:"excluded_skills"`
 	ExcludedSources     []string           `json:"excluded_sources"`
-	ExcludedCompanies   []string           `json:"excluded_companies"`
 	LocationPreferences json.RawMessage    `json:"location_preferences"`
 	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+	JobLanguages        []string           `json:"job_languages"`
 }
 
 // Same write as UpsertUserProfile, guarded on the row's updated_at still matching what the
@@ -184,9 +354,9 @@ func (q *Queries) UpsertUserProfileIfUnchanged(ctx context.Context, arg UpsertUs
 		arg.Seniorities,
 		arg.ExcludedSkills,
 		arg.ExcludedSources,
-		arg.ExcludedCompanies,
 		arg.LocationPreferences,
 		arg.UpdatedAt,
+		arg.JobLanguages,
 	)
 	var i UserProfile
 	err := row.Scan(
@@ -200,6 +370,8 @@ func (q *Queries) UpsertUserProfileIfUnchanged(ctx context.Context, arg UpsertUs
 		&i.Seniorities,
 		&i.ExcludedSources,
 		&i.ExcludedCompanies,
+		&i.JobLanguages,
+		&i.Titles,
 	)
 	return i, err
 }

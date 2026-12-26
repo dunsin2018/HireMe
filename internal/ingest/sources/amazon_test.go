@@ -2,13 +2,14 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // amazonHTTP is an offset-aware test JSONGetter: amazon.jobs pages its search.json by an
@@ -37,12 +38,6 @@ func (f *amazonHTTP) GetJSON(_ context.Context, url string, v any) error {
 		raw = `{"hits":0,"jobs":[]}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestAmazonProvider(t *testing.T) {
-	if got := NewAmazon(nil).Provider(); got != "amazon" {
-		t.Errorf("Provider() = %q, want %q", got, "amazon")
-	}
 }
 
 func TestAmazonFetchPaginatesAndMaps(t *testing.T) {
@@ -113,15 +108,5 @@ func TestAmazonTransportErrorFailsBoard(t *testing.T) {
 	fake := &amazonHTTP{fail: true}
 	if _, err := NewAmazon(fake).Fetch(context.Background(), CompanyEntry{Company: "Amazon"}); err == nil {
 		t.Fatal("Fetch: want transport error, got nil")
-	}
-}
-
-func TestAmazonRegisteredInAllAndBoardless(t *testing.T) {
-	s, ok := All(nil)["amazon"]
-	if !ok {
-		t.Fatal(`All(nil)["amazon"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("amazon should be boardless (single company, no board id)")
 	}
 }

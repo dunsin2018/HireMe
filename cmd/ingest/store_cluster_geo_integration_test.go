@@ -11,10 +11,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // editedCityPosting is cityPosting with a changed apply URL: a content change the index

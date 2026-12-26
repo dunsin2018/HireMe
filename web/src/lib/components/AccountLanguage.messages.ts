@@ -1,16 +1,18 @@
-import { defineMessages } from '$lib/i18n/t';
-import type { Locale } from '$lib/locale';
+import { defineMessages } from '#lib/i18n/t.js';
+import type { Locale } from '#lib/i18n/locale.js';
 
 export const messages = defineMessages(
   {
     heading: 'Language',
     description:
-      'Your preferred language for the assistant and CV. The account interface is available in English and Russian.',
+      'The language of these account pages and of the assistant’s replies. CVs and cover letters follow each vacancy’s own language. The account interface is available in English and Russian.',
     saving: 'Saving…',
     saved: 'Saved',
     saveFailed: 'Could not save.',
     searchPlaceholder: 'Search a language…',
     noMatches: 'No matches',
+    // Spoken after the saved language's name; the check mark beside it is visual only.
+    currentChoice: '(current)',
     // Display names for the picker's entries — a language CODE (`ru`, `es`, …)
     // stays a wire token, but the name a reader sees in the combobox is prose.
     // Typed as `Record<Locale, string>` so adding a locale to `SUPPORTED_LOCALES`
@@ -29,12 +31,13 @@ export const messages = defineMessages(
     ru: {
       heading: 'Язык',
       description:
-        'Ваш предпочитаемый язык для ассистента и резюме. Интерфейс аккаунта доступен на английском и русском.',
+        'Язык страниц аккаунта и ответов ассистента. Резюме и сопроводительные письма пишутся на языке вакансии. Интерфейс аккаунта доступен на английском и русском.',
       saving: 'Сохраняем…',
       saved: 'Сохранено',
       saveFailed: 'Не удалось сохранить.',
       searchPlaceholder: 'Поиск языка…',
       noMatches: 'Совпадений нет',
+      currentChoice: '(текущий)',
       languageNames: {
         en: 'Английский',
         ru: 'Русский',

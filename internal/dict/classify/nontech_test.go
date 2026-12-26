@@ -70,14 +70,14 @@ func TestIsNonTech(t *testing.T) {
 	}
 }
 
-// A title the category dictionary places in engineering_design must never be deleted
-// on the non-tech dictionary's word match. The two vocabularies overlap by design —
+// A title the category dictionary places in engineering_design must resolve that category
+// despite the non-tech dictionary's word match. The two vocabularies overlap by design —
 // the physical trades the non-tech list anchors ("hvac", "sheet metal", "machinist")
 // are the same trades that post draughting work — and engineering_design is a
 // deliberate placement, not the absence of a signal. Without this veto, splitting the
 // category out of `design` (where TechCategories supplied the veto for free) turns an
-// "HVAC Designer" away at ingest and hard-deletes the stored rows through prune.
-func TestConfirmedNonTech_EngineeringDesignIsVetoed(t *testing.T) {
+// "HVAC Designer" away at ingest.
+func TestNonTechEngineeringDesignResolvesACategory(t *testing.T) {
 	vetoed := []string{
 		"HVAC Design Engineer",
 		"HVAC Designer",
@@ -90,28 +90,38 @@ func TestConfirmedNonTech_EngineeringDesignIsVetoed(t *testing.T) {
 		if !IsNonTech(title) {
 			t.Fatalf("precondition: %q must match the non-tech dictionary for this test to mean anything", title)
 		}
-		if ConfirmedNonTech(title, false) {
-			t.Errorf("ConfirmedNonTech(%q, false) = true, want false (engineering_design vetoes deletion)", title)
+		if Parse(title).Category == "" {
+			t.Errorf("Parse(%q) resolved no category, want one (engineering_design vetoes deletion)", title)
 		}
 	}
 
-	// The veto is scoped to the craft categories: a genuinely non-technical title with no
-	// category, and one in another non-tech category, are still confirmed.
-	for _, title := range []string{"HVAC Technician", "Warehouse Janitorial Cleaner", "Registered Nurse"} {
-		if !ConfirmedNonTech(title, false) {
-			t.Errorf("ConfirmedNonTech(%q, false) = false, want true — the veto must not widen", title)
+}
+
+// The catalogue is broader than IT: a non-technical title the dictionary files is kept
+// under its facet — the consumer and service categories as much as the craft ones.
+func TestNonTechTitlesResolveACategory(t *testing.T) {
+	for _, title := range []string{
+		"Registered Nurse", "Line Cook", "Cashier", "HVAC Technician",
+		"Warehouse Janitorial Cleaner", "Pharmacist", "Administrative Assistant",
+		"Повар", "Продавец-кассир", "Operador(a) de Caixa",
+	} {
+		if !IsNonTech(title) {
+			t.Fatalf("precondition: %q must match the non-tech dictionary for this test to mean anything", title)
+		}
+		if Parse(title).Category == "" {
+			t.Errorf("Parse(%q) resolved no category, want one", title)
 		}
 	}
+
 }
 
 // The same veto, reached from the other direction and with a sharper edge. The non-tech
 // term list carries "охрана труда"/"охране труда" — the Russian name of the
 // occupational-safety profession — so before this category existed every Russian HSE
-// title was turned away by the ingest catalogue filter and hard-deleted by the prune
-// title rule, both of which funnel through ConfirmedNonTech. A facet no posting can
+// title was turned away by the (since removed, #4412) ingest catalogue filter. A facet no posting can
 // reach is not a facet, which is why this test guards the category rather than the
 // dictionary entry.
-func TestConfirmedNonTech_OccupationalSafetyIsVetoed(t *testing.T) {
+func TestNonTechOccupationalSafetyResolvesACategory(t *testing.T) {
 	for _, title := range []string{
 		"Инженер по охране труда",
 		"Специалист по охране труда",
@@ -119,8 +129,8 @@ func TestConfirmedNonTech_OccupationalSafetyIsVetoed(t *testing.T) {
 		if !IsNonTech(title) {
 			t.Fatalf("precondition: %q must match the non-tech dictionary for this test to mean anything", title)
 		}
-		if ConfirmedNonTech(title, false) {
-			t.Errorf("ConfirmedNonTech(%q, false) = true, want false (occupational_safety vetoes deletion)", title)
+		if Parse(title).Category == "" {
+			t.Errorf("Parse(%q) resolved no category, want one (occupational_safety vetoes deletion)", title)
 		}
 	}
 
@@ -128,8 +138,8 @@ func TestConfirmedNonTech_OccupationalSafetyIsVetoed(t *testing.T) {
 	// at risk from this path. Asserted anyway: the veto must hold for the whole category,
 	// not only for the spellings that happen to collide today.
 	for _, title := range []string{"EHS Specialist", "HSE Manager", "Safety Coordinator"} {
-		if ConfirmedNonTech(title, false) {
-			t.Errorf("ConfirmedNonTech(%q, false) = true, want false", title)
+		if Parse(title).Category == "" {
+			t.Errorf("Parse(%q) resolved no category, want one", title)
 		}
 	}
 }

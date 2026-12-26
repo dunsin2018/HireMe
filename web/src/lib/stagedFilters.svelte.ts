@@ -9,7 +9,6 @@
 import type { FacetStore } from './facets';
 import type { UserProfile } from './types';
 import {
-  type ClearanceFilter,
   activeFilterCount,
   emptyFacet,
   emptyFilters,
@@ -21,6 +20,7 @@ import {
   facetToggleSign,
   facetAdd,
   facetRemove,
+  facetSetSign,
   type FacetState,
   type FilterStore,
   type JobFilters,
@@ -51,6 +51,12 @@ export class StagedFilters implements FacetStore {
 
   cycle(param: string, v: string): void {
     this.#setFacet(param, facetCycle(this.facet(param), v));
+  }
+
+  setAlternatives(param: string, values: readonly string[], selected: boolean): void {
+    const sign = selected ? 'include' : 'off';
+    const selection = values.reduce((facet, value) => facetSetSign(facet, value, sign), this.facet(param));
+    this.#setFacet(param, selected ? { ...selection, matchAll: false } : selection);
   }
 
   pick(param: string, v: string): void {
@@ -93,12 +99,32 @@ export class StagedFilters implements FacetStore {
     this.#f = { ...this.#f, hideAIInterview: on };
   }
 
+  setFormerEmployers(on: boolean): void {
+    this.#f = { ...this.#f, formerEmployers: on };
+  }
+
+  setWatchlist(on: boolean): void {
+    this.#f = { ...this.#f, watchlist: on };
+  }
+
+  setNewHiring(on: boolean): void {
+    this.#f = { ...this.#f, newHiring: on };
+  }
+
+  setHideSeen(on: boolean): void {
+    this.#f = { ...this.#f, hideSeen: on };
+  }
+
   setAutoApplyAvailable(on: boolean): void {
     this.#f = { ...this.#f, autoApplyAvailable: on };
   }
 
-  setClearance(v: ClearanceFilter): void {
-    this.#f = { ...this.#f, clearance: v };
+  setApplyQuestionsMax(n: number | null): void {
+    this.#f = { ...this.#f, applyQuestionsMax: n };
+  }
+
+  setMinSkillMatch(n: number | null): void {
+    this.#f = { ...this.#f, minSkillMatch: n };
   }
 
   setPostedWithinDays(n: number | null): void {
@@ -113,6 +139,30 @@ export class StagedFilters implements FacetStore {
     this.#f = { ...this.#f, experienceYearsMax: n };
   }
 
+  setExperienceIncludeUnspecified(on: boolean): void {
+    this.#f = { ...this.#f, experienceIncludeUnspecified: on };
+  }
+
+  setExperienceOnlySeniorityUnspecified(on: boolean): void {
+    this.#f = { ...this.#f, experienceOnlySeniorityUnspecified: on };
+  }
+
+  setSeniorityIncludeUnspecified(on: boolean): void {
+    this.#f = { ...this.#f, seniorityIncludeUnspecified: on };
+  }
+
+  setWorkModeRemoteAnywhere(on: boolean): void {
+    this.#f = {
+      ...this.#f,
+      workModeRemoteAnywhere: on,
+      ...(on ? {} : { workModeRemoteRegions: [], workModeRemoteCountries: [] }),
+    };
+  }
+
+  setCountriesOnly(on: boolean): void {
+    this.#f = { ...this.#f, countriesOnly: on };
+  }
+
   /** Reset every staged filter. */
   clear(): void {
     this.#f = emptyFilters();
@@ -122,7 +172,14 @@ export class StagedFilters implements FacetStore {
    *  skills → `skills`, and the location block → the location facets (see filtersFromProfile).
    *  Backs the modal's "Apply my profile" action. */
   applyProfile(profile: UserProfile): void {
-    this.#f = filtersFromProfile(profile);
+    const filters = filtersFromProfile(profile);
+    const years = profile.cv?.total_years;
+    if (years != null && Number.isSafeInteger(years) && years >= 0) {
+      filters.experienceYearsMax = years;
+      filters.experienceOnlySeniorityUnspecified = false;
+      filters.experienceIncludeUnspecified = true;
+    }
+    this.#f = filters;
   }
 
   /** Replace the staged filters from a saved query string — the "My filters" tab
@@ -144,6 +201,8 @@ export class StagedFilters implements FacetStore {
   }
 
   #setFacet(param: string, st: FacetState): void {
-    this.#f = { ...this.#f, facets: { ...this.#f.facets, [param]: st } };
+    // The country-only modifier lives only beside an included country; drop it with the last one.
+    const countriesOnly = this.#f.countriesOnly && (param !== 'countries' || st.include.length > 0);
+    this.#f = { ...this.#f, countriesOnly, facets: { ...this.#f.facets, [param]: st } };
   }
 }

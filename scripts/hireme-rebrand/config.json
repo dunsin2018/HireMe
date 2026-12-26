@@ -1,0 +1,152 @@
+{
+  "asset_copies": [
+    {
+      "from": "scripts/hireme-rebrand/assets/hireme-logo.svg",
+      "to": "web/static/favicon.svg"
+    },
+    {
+      "from": "scripts/hireme-rebrand/assets/hireme-logo.svg",
+      "to": "web/static/hireme-logo.svg"
+    },
+    {
+      "from": "scripts/hireme-rebrand/assets/hireme-logo-1024.png",
+      "to": "web/static/hireme-logo-1024.png"
+    }
+  ],
+  "brand": {
+    "contact_email": "team@hiremetoday.ca",
+    "domain": "hiremetoday.ca",
+    "name": "HireMeToday",
+    "operator": "Kristo-Ray Inc.",
+    "operator_mailing_address": null,
+    "operator_mailing_address_note": "Pending. Do not publish legal pages with placeholder text.",
+    "origin": "https://hiremetoday.ca"
+  },
+  "delete_paths": [
+    "web/static/install.sh",
+    "web/static/ads.txt",
+    "web/static/BingSiteAuth.xml",
+    "web/static/8a8615ff3cf9871ccd952782081b6b5a.txt",
+    "web/static/ilya.jpg",
+    "web/static/email-icon-discord.png",
+    "web/static/email-icon-producthunt.png",
+    "web/static/blog/search-json-moego.svg"
+  ],
+  "exclude_prefixes": [
+    "scripts/hireme-rebrand/",
+    "web/src/lib/generated/",
+    "internal/api/apigen/",
+    "internal/platform/db/",
+    "web/static/fonts/",
+    "web/static/brands/",
+    "docs/superpowers/",
+    "docs/investigations/"
+  ],
+  "include_files": [
+    "README.md",
+    ".env.example",
+    "web/.env.example",
+    "docker-compose.yml",
+    "extension/wxt.config.ts",
+    "extension/package.json",
+    "web/package.json",
+    "package.json"
+  ],
+  "include_roots": [
+    "web/src",
+    "web/static",
+    "extension/entrypoints",
+    "extension/lib",
+    "extension/public",
+    "internal",
+    "cmd",
+    "docs",
+    "design-system/static",
+    "design-system/src/email"
+  ],
+  "protected": [
+    "github.com/strelov1/freehire",
+    "strelov1/freehire",
+    "fork of freehire",
+    "fork of [freehire]",
+    "upstream freehire",
+    "freehire project",
+    "freehire surfaces",
+    "freehire prices",
+    "freehire-ops",
+    "freehire.test",
+    "HireMe.org",
+    "HireMe Inc.",
+    "dunsin2018/HireMe",
+    "ApplyMode = \"HireMe\"",
+    "applyMode = 'HireMe'",
+    "applyMode === 'HireMe'",
+    "[['HireMe', s.applyModeFreehire",
+    "'external' | 'HireMe'",
+    "Only for `HireMe`",
+    "refused for `HireMe`",
+    "apply_mode is \"HireMe\"",
+    "\"apply_mode\":\"HireMe\"",
+    "provider \"HireMe\"",
+    "Provider: \"HireMe\"",
+    "provider `HireMe`",
+    "One provider is not captured: `HireMe`",
+    "A `HireMe` one (it takes applications",
+    "speedrunSourceTag = \"HireMe\"",
+    "\"source\": \"HireMe\"",
+    "Contains(got, \"HireMe\")",
+    "solidjobsCampaign = \"HireMe\"",
+    "INGEST_SCHEDULER_RUN_AS\", \"HireMe\"",
+    "RunAs:        \"HireMe\"",
+    "\"HireMe\": {}, \"official\"",
+    "\"noreply\", \"HireMe\", \"official\"",
+    "\"HireMe\" + strings.ReplaceAll",
+    "\"HireMe\"+strings.ReplaceAll",
+    "HasPrefix(claim.EventID, \"HireMe\")",
+    "len(\"HireMe\")",
+    "stubPDFTool(t, \"HireMe\"",
+    "\"HireMe\" dropped",
+    "\"name\": \"HireMe\"",
+    "&HireMe",
+    "HireMe :=",
+    "User-agent: HireMe",
+    "apply_mode` is \\\"HireMe\\\"",
+    "--uid\"); !ok || got != \"HireMe\"",
+    "\"HireMe:\"",
+    "'HireMe:'"
+  ],
+  "text_extensions": [
+    ".ts",
+    ".svelte",
+    ".js",
+    ".mjs",
+    ".go",
+    ".md",
+    ".txt",
+    ".html",
+    ".json",
+    ".yml",
+    ".yaml",
+    ".xml",
+    ".svg",
+    ".css",
+    ".example",
+    ".toml",
+    ".tsp"
+  ],
+  "upstream": {
+    "license": "MIT (see LICENSE, retained verbatim)",
+    "pinned_commit": "f07aaa96154541b91678f2947e6692b09854bd24",
+    "repo": "strelov1/freehire"
+  },
+  "delete_globs": [
+    "web/src/posts/*.svx"
+  ],
+  "rename_only_roots": [
+    "typespec",
+    "openapi",
+    "design-system/src",
+    "web/src/lib/generated",
+    "internal/api/apigen"
+  ]
+}

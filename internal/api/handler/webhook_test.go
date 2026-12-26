@@ -3,15 +3,15 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // webhookConfigApp mounts the webhook-management routes behind RequireAuth (cookie-only)
@@ -21,7 +21,7 @@ import (
 func webhookConfigApp(t *testing.T) *fiber.App {
 	t.Helper()
 	iss := auth.NewIssuer("test-secret", time.Hour)
-	h := newWebhookHandlers(nil)
+	h := newWebhookHandlers(nil, okWebhookTester{})
 	app := fiber.New()
 	app.Post("/api/v1/me/webhook", auth.RequireAuth(iss, testVersions), h.CreateOrUpdateWebhook)
 	app.Get("/api/v1/me/webhook", auth.RequireAuth(iss, testVersions), h.GetWebhook)
@@ -66,7 +66,7 @@ func TestWebhookManagement_IsCookieOnly(t *testing.T) {
 // if reached), so this needs no DB.
 func TestCreateOrUpdateWebhook_RejectsNonHTTPScheme(t *testing.T) {
 	iss := auth.NewIssuer("test-secret", time.Hour)
-	h := newWebhookHandlers(nil)
+	h := newWebhookHandlers(nil, okWebhookTester{})
 	app := fiber.New()
 	app.Post("/api/v1/me/webhook", auth.RequireAuth(iss, testVersions), h.CreateOrUpdateWebhook)
 
@@ -92,9 +92,19 @@ func TestCreateOrUpdateWebhook_RejectsNonHTTPScheme(t *testing.T) {
 // The metadata response carries the destination's fields.
 func TestWebhookResponse_Fields(t *testing.T) {
 	fields := marshalToFields(t, webhookResponse{URL: "https://example.com/hook", Enabled: true})
-	for _, want := range []string{"url", "enabled", "created_at", "last_success_at", "disabled_at"} {
+	for _, want := range []string{"url", "secret", "enabled", "created_at", "last_success_at", "disabled_at"} {
 		if _, ok := fields[want]; !ok {
 			t.Errorf("metadata response missing %q", want)
 		}
 	}
 }
+
+// okWebhookTester accepts every URL; failingWebhookTester rejects every URL with
+// the given error. Both stand in for webhooknotify's live probe.
+type okWebhookTester struct{}
+
+func (okWebhookTester) Test(context.Context, string, string) error { return nil }
+
+type failingWebhookTester struct{ err error }
+
+func (f failingWebhookTester) Test(context.Context, string, string) error { return f.err }

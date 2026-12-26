@@ -8,21 +8,21 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvmatch"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvmatch"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // The tailored CV's rendered text: a clean CV naming Go and Kafka but not Terraform, under
@@ -62,7 +62,7 @@ func newJobMatchFixture(t *testing.T, pool *pgxpool.Pool) jobMatchFixture {
 		paidAI: markPaidAI,
 		cookie: auth.RequireAuth(iss, testVersions),
 		key:    auth.RequireAuth(iss, testVersions),
-	})
+	}, cvContract(h))
 
 	userID := seedAccount(t, pool, "jobmatch@example.test", false)
 	token, _ := iss.Issue(userID, testTokenVersion)

@@ -17,4 +17,4 @@ Closes #
 - [ ] I regenerated committed artifacts when their source changed (`make sqlc` for SQL/migrations, `make gen-contracts` for contract types).
 - [ ] For `design-system/` changes: `pnpm run check` and `pnpm run build` pass.
 - [ ] For `web/` changes: `pnpm run check` and `pnpm run build` pass.
-- [ ] This stays within hireme's core/extension boundary (see CONTRIBUTING.md) — it does not bloat the core.
+- [ ] This stays within freehire's core/extension boundary (see CONTRIBUTING.md) — it does not bloat the core.

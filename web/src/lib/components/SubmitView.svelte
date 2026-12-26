@@ -11,23 +11,24 @@
     Banknote,
     FileText,
     CheckCircle2,
-    Sparkles,
+    ScanSearch,
   } from '@lucide/svelte';
   import { resolve } from '$app/paths';
-  import { tablist } from '$lib/actions/tablist';
-  import { api, ApiError } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { htmlToMarkdown } from '$lib/htmlToMarkdown';
-  import { renderMarkdown } from '$lib/markdown';
+  import { tablist } from '#lib/actions/tablist.js';
+  import { api, ApiError } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { htmlToMarkdown } from '#lib/htmlToMarkdown.js';
+  import { fillEmpty, prefillFound } from '#lib/prefill.js';
+  import { renderMarkdown } from '#lib/markdown.js';
   import {
     REGION_OPTIONS,
     WORK_MODE_OPTIONS,
     CURRENCY_OPTIONS,
     SENIORITY_OPTIONS,
     EMPLOYMENT_TYPE_OPTIONS,
-  } from '$lib/facets';
-  import type { Submission } from '$lib/types';
-  import { Button, Input, cn } from '$lib/ui';
+  } from '#lib/facets.js';
+  import type { Submission } from '#lib/types.js';
+  import { Button, Input, cn } from '#lib/ui/index.js';
   import JobPreview from './JobPreview.svelte';
   import NoteEditor from './NoteEditor.svelte';
   import TokenInput from './facets/TokenInput.svelte';
@@ -91,13 +92,35 @@
   // in their own preview before the submission is ever sanitized server-side.
   const previewDescriptionHtml = $derived(renderMarkdown(descriptionMarkdown.trim()));
 
+  // The catalogue's answer for a URL: the slug of the posting we already carry under it.
+  // Keyed by the URL it was asked for, so editing the field drops the notice at once
+  // instead of waiting for the next answer. Asked as the submitter types (the public
+  // /jobs/find read fetches no page, so it is cheap) rather than only on prefill, which
+  // is optional; the server refuses the same URL with a 409 either way.
+  let known = $state<{ url: string; slug: string } | null>(null);
+  const existingSlug = $derived(known !== null && known.url === url.trim() ? known.slug : null);
+
+  $effect(() => {
+    const target = url.trim();
+    if (!/^https?:\/\/\S+\.\S+/i.test(target)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const found = await api.findJobByUrl(target);
+        if (found) known = { url: target, slug: found.public_slug };
+      } catch {
+        // Best-effort: a failed lookup leaves the server's 409 as the backstop.
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  });
+
   const canSubmit = $derived(
-    url.trim() !== '' && title.trim() !== '' && company.trim() !== '' && !submitting,
+    url.trim() !== '' && title.trim() !== '' && company.trim() !== '' && existingSlug === null && !submitting,
   );
 
   // Shared surface for the native selects so they match the Input primitive.
   const selectClass =
-    'h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30';
+    'h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/30';
 
   function addToken(list: string[], value: string): string[] {
     const v = value.trim();
@@ -116,31 +139,28 @@
     prefillMissURL = null;
     try {
       const result = await api.prefillSubmission(target);
-      // Object.values(...).some((v) => v) would treat an empty array (skills: [])
-      // as a hit — an array is truthy regardless of length.
-      const found = Object.values(result).some((v) =>
-        Array.isArray(v) ? v.length > 0 : typeof v === 'string' && v.trim() !== '',
-      );
-      if (!found) {
+      if (result.existing_job_slug) {
+        known = { url: target, slug: result.existing_job_slug };
+        return;
+      }
+      if (!prefillFound(result)) {
         prefillMissURL = target;
         return;
       }
-      if (title.trim() === '' && result.title) title = result.title;
-      if (company.trim() === '' && result.company) company = result.company;
-      if (location.trim() === '' && result.location) location = result.location;
-      if (workMode === '' && result.work_mode) workMode = result.work_mode;
-      if (employmentType === '' && result.employment_type) employmentType = result.employment_type;
-      if (seniority === '' && result.seniority) seniority = result.seniority;
-      if (source.trim() === '' && result.source) source = result.source;
+      title = fillEmpty(title, result.title);
+      company = fillEmpty(company, result.company);
+      location = fillEmpty(location, result.location);
+      workMode = fillEmpty(workMode, result.work_mode);
+      employmentType = fillEmpty(employmentType, result.employment_type);
+      seniority = fillEmpty(seniority, result.seniority);
+      source = fillEmpty(source, result.source);
       // Skills is a list, not a scalar: merge in whatever the platform stated
       // structurally rather than an all-or-nothing overwrite, same dedup as typing
       // one in by hand.
       for (const skill of result.skills ?? []) skills = addToken(skills, skill);
       // The source page's description arrives as sanitized HTML, not the markdown this
       // editor wants, so it is converted before it lands.
-      if (descriptionMarkdown.trim() === '' && result.description) {
-        descriptionMarkdown = htmlToMarkdown(result.description);
-      }
+      descriptionMarkdown = fillEmpty(descriptionMarkdown, result.description, htmlToMarkdown);
     } catch {
       // Best-effort: leave the form exactly as it was.
     } finally {
@@ -188,9 +208,9 @@
       });
       resetForm();
     } catch (err) {
-      // 409 means the URL is already awaiting review; surface the backend message.
-      formError =
-        err instanceof ApiError ? err.message : 'Could not submit the job. Please try again.';
+      // 409 means the URL is already awaiting review or already in the catalogue;
+      // surface the backend message.
+      formError = err instanceof ApiError ? err.message : 'Could not submit the job. Please try again.';
     } finally {
       submitting = false;
     }
@@ -202,27 +222,24 @@
 {:else}
   <div class="flex flex-col gap-8">
     <header class="flex flex-col gap-2 border-b border-border pb-6">
-      <p class="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-strong">
+      <p class="flex items-center gap-1.5 text-xs font-semibold text-brand-strong">
         <Briefcase class="size-3.5" /> For employers
       </p>
       <h1 class="text-3xl font-semibold tracking-tight">Post your opening</h1>
       <p class="max-w-2xl text-sm text-muted-foreground">
-        Add the skills, location, work format and salary — the right candidates find it faster.
-        A moderator reviews every submission before it goes live in the catalogue.
+        Add the skills, location, work format and salary — the right candidates find it faster. A moderator reviews
+        every submission before it goes live in the catalogue.
       </p>
     </header>
 
     {#if submitted}
-      <div
-        class="flex items-start gap-3 rounded-lg border border-border bg-secondary/40 p-4 text-sm"
-        role="status"
-      >
+      <div class="flex items-start gap-3 rounded-lg border border-border bg-secondary/40 p-4 text-sm" role="status">
         <CheckCircle2 class="mt-0.5 size-5 shrink-0 text-brand-strong" />
         <div>
           Thanks — <span class="font-medium">{submitted.title}</span> at
-          <span class="font-medium">{submitted.company}</span> was submitted and is awaiting review.
-          You can track it under
-          <a href={resolve('/my/submissions')} class="underline">My submissions</a>.
+          <span class="font-medium">{submitted.company}</span> was submitted and is awaiting review. You can track it
+          under
+          <a href={resolve('/my/contributions/vacancies')} class="underline">My submissions</a>.
         </div>
       </div>
     {/if}
@@ -267,15 +284,10 @@
         />
       {/if}
 
-      <form
-        onsubmit={submit}
-        class={cn('flex flex-col divide-y divide-border', activeTab !== 'details' && 'hidden')}
-      >
+      <form onsubmit={submit} class={cn('flex flex-col divide-y divide-border', activeTab !== 'details' && 'hidden')}>
         <!-- Basics: the required identity of the posting. -->
         <fieldset class="flex flex-col gap-4 py-6">
-          <legend class="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Basics
-          </legend>
+          <legend class="px-1 text-xs font-semibold text-muted-foreground"> Basics </legend>
           <div class="flex flex-col gap-1">
             <span class="flex items-center gap-1.5 text-sm font-medium">
               <Link2 class="size-3.5 text-muted-foreground" />
@@ -285,7 +297,7 @@
               <!-- The label wraps only the Input, not the Button beside it — nesting
                    both inside one label would make the implicit label target ambiguous. -->
               <label class="w-full">
-                <Input bind:value={url} type="url" placeholder="https://…" class="w-full" />
+                <Input bind:value={url} type="url" placeholder="https://…" aria-label="Job URL" class="w-full" />
               </label>
               <Button
                 type="button"
@@ -295,14 +307,21 @@
                 disabled={url.trim() === '' || prefilling}
                 onclick={prefillFromURL}
               >
-                <Sparkles class="size-3.5" />
+                <ScanSearch class="size-3.5" aria-hidden="true" />
                 {prefilling ? 'Filling in…' : 'Fill in from this link'}
               </Button>
             </div>
-            {#if prefillMiss}
+            {#if existingSlug}
               <p class="text-xs text-muted-foreground">
-                Couldn't find anything to fill in from that link — no problem, just fill in the
-                rest below.
+                This job is already on HireMeToday —
+                <a
+                  href={resolve('/jobs/[slug]', { slug: existingSlug })}
+                  class="font-medium text-foreground underline underline-offset-4 hover:no-underline">open it</a
+                >. There is no need to submit it again.
+              </p>
+            {:else if prefillMiss}
+              <p class="text-xs text-muted-foreground">
+                Couldn't find anything to fill in from that link — no problem, just fill in the rest below.
               </p>
             {/if}
           </div>
@@ -326,9 +345,7 @@
 
         <!-- Details: the structured facets that make the vacancy searchable. -->
         <fieldset class="flex flex-col gap-4 py-6">
-          <legend class="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Details
-          </legend>
+          <legend class="px-1 text-xs font-semibold text-muted-foreground"> Details </legend>
           <div class="flex flex-col gap-4 sm:flex-row">
             <label class="flex flex-1 flex-col gap-1">
               <span class="flex items-center gap-1.5 text-sm font-medium">
@@ -351,7 +368,9 @@
             </label>
           </div>
 
-          <label class="flex flex-col gap-1">
+          <!-- A div, not a <label>: the chips' remove buttons come before the field, so a
+               wrapping label would forward a click on its text to the first chip's ×. -->
+          <div class="flex flex-col gap-1">
             <span class="flex items-center gap-1.5 text-sm font-medium">
               <Building class="size-3.5 text-muted-foreground" />
               City
@@ -361,8 +380,9 @@
               onAdd={(v) => (cities = addToken(cities, v))}
               onRemove={(v) => (cities = cities.filter((c) => c !== v))}
               placeholder="Add a city and press Enter"
+              label="City"
             />
-          </label>
+          </div>
 
           <div class="flex flex-col gap-1">
             <span class="text-sm font-medium">Work format</span>
@@ -405,7 +425,9 @@
             </label>
           </div>
 
-          <label class="flex flex-col gap-1">
+          <!-- A div, not a <label>: the chips' remove buttons come before the field, so a
+               wrapping label would forward a click on its text to the first chip's ×. -->
+          <div class="flex flex-col gap-1">
             <span class="flex items-center gap-1.5 text-sm font-medium">
               <Tags class="size-3.5 text-muted-foreground" />
               Skills
@@ -415,8 +437,9 @@
               onAdd={(v) => (skills = addToken(skills, v))}
               onRemove={(v) => (skills = skills.filter((s) => s !== v))}
               placeholder="e.g. Go, Kubernetes — Enter to add"
+              label="Skills"
             />
-          </label>
+          </div>
 
           <div class="flex flex-col gap-1">
             <span class="flex items-center gap-1.5 text-sm font-medium">
@@ -428,9 +451,9 @@
                 type="number"
                 min="0"
                 placeholder="Min"
+                aria-label="Minimum salary"
                 value={salaryMin != null ? String(salaryMin) : ''}
-                oninput={(e) =>
-                  (salaryMin = e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+                oninput={(e) => (salaryMin = e.currentTarget.value ? Number(e.currentTarget.value) : null)}
                 class="w-24"
               />
               <span class="text-muted-foreground">–</span>
@@ -438,9 +461,9 @@
                 type="number"
                 min="0"
                 placeholder="Max"
+                aria-label="Maximum salary"
                 value={salaryMax != null ? String(salaryMax) : ''}
-                oninput={(e) =>
-                  (salaryMax = e.currentTarget.value ? Number(e.currentTarget.value) : null)}
+                oninput={(e) => (salaryMax = e.currentTarget.value ? Number(e.currentTarget.value) : null)}
                 class="w-24"
               />
               <select bind:value={currency} class={selectClass} aria-label="Currency">
@@ -466,7 +489,7 @@
 
         <!-- Description: the tracker's markdown editor; converted to HTML on submit. -->
         <fieldset class="flex flex-col gap-2 py-6">
-          <legend class="px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <legend class="px-1 text-xs font-semibold text-muted-foreground">
             <span class="flex items-center gap-1.5">
               <FileText class="size-3.5" />
               Description
@@ -476,6 +499,7 @@
             value={descriptionMarkdown}
             onsave={(v) => (descriptionMarkdown = v)}
             placeholder="Paste or write the job description…"
+            label="Description"
           />
         </fieldset>
 

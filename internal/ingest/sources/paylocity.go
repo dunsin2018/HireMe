@@ -2,11 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -39,9 +39,15 @@ func (paylocity) Provider() string { return "paylocity" }
 // company's whole Jobs array (no pagination). Per-job detail fetches are best-effort (only
 // downgrade the description, never drop the posting). See the fullBoardListing interface for
 // the bar.
-func (paylocity) fullBoardListing() {}
+func (paylocity) FullBoardListing() {}
 
 func (s paylocity) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
+	return s.FetchNew(ctx, e, func(string) bool { return false })
+}
+
+// FetchNew reads the same complete listing as Fetch. Known postings need only a liveness
+// refresh; their stored descriptions are kept and missing ones can be retried by the caller.
+func (s paylocity) FetchNew(ctx context.Context, e CompanyEntry, seen func(string) bool) ([]Job, error) {
 	listURL := fmt.Sprintf("%s/Recruiting/Jobs/All/%s", paylocityBase, e.Board)
 	body, err := s.http.GetText(ctx, listURL)
 	if err != nil {
@@ -59,24 +65,26 @@ func (s paylocity) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 		return nil, fmt.Errorf("paylocity: board %q: decode Jobs: %w", e.Board, err)
 	}
 
-	// Each posting's description comes from its own detail fetch, fanned out under a
+	// A posting that needs its description gets its own detail fetch, fanned out under a
 	// bounded pool like the other JSON-LD detail adapters.
 	return fetchDetails(briefs, defaultDetailWorkers, func(b paylocityBrief) (Job, bool) {
-		return s.detail(ctx, e, b)
+		if b.JobID == 0 {
+			return Job{}, false
+		}
+		id := strconv.Itoa(b.JobID)
+		detailURL := paylocityBase + "/Recruiting/Jobs/Details/" + id
+		if seen(id) {
+			return Job{ExternalID: id, URL: detailURL, Title: b.JobTitle, Company: e.Company, SeenRefresh: true}, true
+		}
+		return s.detail(ctx, e, b, id, detailURL), true
 	}), nil
 }
 
 // detail builds a Job from a listing brief, enriching it with the description from the
 // posting's detail page. The listing brief is authoritative for the posting's existence and
 // structured fields (id/title/location/date), so a failed detail fetch only costs the
-// description, not the whole posting. ok=false only for a brief with no id (which would
-// collide on the dedup key).
-func (s paylocity) detail(ctx context.Context, e CompanyEntry, b paylocityBrief) (Job, bool) {
-	if b.JobID == 0 {
-		return Job{}, false
-	}
-	detailURL := fmt.Sprintf("%s/Recruiting/Jobs/Details/%d", paylocityBase, b.JobID)
-
+// description, not the whole posting.
+func (s paylocity) detail(ctx context.Context, e CompanyEntry, b paylocityBrief, id, detailURL string) Job {
 	description, company := "", e.Company
 	if root, err := s.http.GetHTML(ctx, detailURL); err == nil {
 		description = paylocityDescription(root)
@@ -91,16 +99,21 @@ func (s paylocity) detail(ctx context.Context, e CompanyEntry, b paylocityBrief)
 		description = sanitizeHTML(description)
 	}
 
+	mode := b.workMode()
 	return Job{
-		ExternalID:  strconv.Itoa(b.JobID),
+		ExternalID:  id,
 		URL:         detailURL,
 		Title:       b.JobTitle,
 		Company:     company,
 		Location:    b.LocationName,
 		Description: description,
-		Remote:      b.IsRemote || isRemote(b.LocationName),
-		PostedAt:    parseRFC3339(b.PublishedDate),
-	}, true
+		// A tenant label such as "Remote Worker" still reads as remote when the toggle is
+		// off, but never overrides a hybrid the toggle states.
+		Remote:    mode == "remote" || (mode == "" && isRemote(b.LocationName)),
+		WorkMode:  mode,
+		Countries: b.countries(),
+		PostedAt:  parseRFC3339(b.PublishedDate),
+	}
 }
 
 // paylocityDescription extracts the posting body from a detail page. Paylocity's current
@@ -134,7 +147,47 @@ type paylocityBrief struct {
 	JobTitle      string `json:"JobTitle"`
 	LocationName  string `json:"LocationName"`
 	PublishedDate string `json:"PublishedDate"`
-	IsRemote      bool   `json:"IsRemote"`
+	// IsRemote is the tenant's remote toggle and IndeedRemoteType says which kind it is;
+	// see workMode for how the pair maps to the page's own label.
+	IsRemote         bool `json:"IsRemote"`
+	IndeedRemoteType int  `json:"IndeedRemoteType"`
+	// JobLocation is the structured location record LocationName labels. LocationName is
+	// the tenant's own name for it ("Remote Worker", "Concord Office") and usually names no
+	// place, so Country here is the only statement of where the work is.
+	JobLocation *struct {
+		Country string `json:"Country"`
+	} `json:"JobLocation"`
+}
+
+// paylocityHybridRemoteType is the IndeedRemoteType value the posting page renders as
+// "Hybrid Remote" when IsRemote is set; 2 renders as "Fully Remote".
+const paylocityHybridRemoteType = 1
+
+// workMode maps the brief's structured remote pair to a work mode, matching the label the
+// posting page itself renders: IsRemote with IndeedRemoteType 1 is "Hybrid Remote", IsRemote
+// with any other type is "Fully Remote", and IsRemote false renders no arrangement label, so
+// it states nothing and stays "" for the location and description to decide. IndeedRemoteType
+// alone means nothing: 2 is the value nearly every non-remote brief carries.
+//
+// Reading IsRemote alone filed every hybrid posting as remote.
+func (b paylocityBrief) workMode() string {
+	switch {
+	case !b.IsRemote:
+		return ""
+	case b.IndeedRemoteType == paylocityHybridRemoteType:
+		return "hybrid"
+	default:
+		return "remote"
+	}
+}
+
+// countries is the brief's structured country, nil when the listing carries no location
+// record or a country the dictionary does not resolve.
+func (b paylocityBrief) countries() []string {
+	if b.JobLocation == nil {
+		return nil
+	}
+	return countryFromCode(b.JobLocation.Country)
 }
 
 // paylocityPosting is the schema.org JobPosting decoded from a detail page's ld+json.

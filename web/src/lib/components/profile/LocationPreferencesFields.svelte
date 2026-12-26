@@ -4,20 +4,14 @@
   // immediately, the same way the Skills view's chips do). This component owns no
   // persistence itself — every edit recomputes the whole block and hands it to `onChange`;
   // the caller decides whether that means "buffer until Save" or "write it now".
-  import {
-    COUNTRY_OPTIONS,
-    countryLabel,
-    REGION_OPTIONS,
-    searchCities,
-    WORK_MODE_OPTIONS,
-  } from '$lib/facets';
-  import { api } from '$lib/api';
-  import { buildLocationPreferences } from '$lib/profileLocation';
-  import type { DerivedLocation, LocationPreferences } from '$lib/types';
-  import { Input } from '$lib/ui';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { COUNTRY_OPTIONS, countryLabel, REGION_OPTIONS, WORK_MODE_OPTIONS } from '#lib/facets.js';
+  import { searchCities } from '#lib/facetOptions.js';
+  import { buildLocationPreferences } from '#lib/profileLocation.js';
+  import type { DerivedLocation, LocationPreferences } from '#lib/types.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
   import { messages } from './LocationPreferencesFields.messages';
+  import CityCombobox from '../CityCombobox.svelte';
   import RemoteSearchSelect from '../facets/RemoteSearchSelect.svelte';
   import SearchSelect from '../facets/SearchSelect.svelte';
 
@@ -70,12 +64,14 @@
   // maps-style autocomplete) instead of a country dropdown beside a separate city search
   // — picking a result sets both at once. Mirrors CompanyPicker.svelte's typeahead pattern.
   // svelte-ignore state_referenced_locally
-  let baseQuery = $state(baseCity && baseCountry ? `${baseCity}, ${countryLabel(baseCountry)}` : baseCity);
-  let baseResults = $state.raw<{ value: string; country: string; label: string }[]>([]);
-  let baseOpen = $state(false);
-  let baseLoading = $state(false);
-  let baseReqToken = 0;
-  let baseTimer: ReturnType<typeof setTimeout> | undefined;
+  let baseQuery = $state(
+    baseCity && baseCountry
+      ? `${baseCity}, ${countryLabel(baseCountry)}`
+      : baseCity || (baseCountry ? countryLabel(baseCountry) : ''),
+  );
+  // Per instance — ProfileForm and the Location view can both be mounted.
+  const baseId = $props.id();
+  const baseInputId = `${baseId}-base`;
 
   function onBaseInput() {
     // Typing invalidates whatever was picked before — half a city/country pair is
@@ -85,37 +81,11 @@
       baseCountry = '';
       emit();
     }
-    baseOpen = true;
-    clearTimeout(baseTimer);
-    const q = baseQuery.trim();
-    if (q.length < 2) {
-      baseReqToken++;
-      baseResults = [];
-      baseLoading = false;
-      return;
-    }
-    baseLoading = true;
-    const mine = ++baseReqToken;
-    baseTimer = setTimeout(async () => {
-      try {
-        const rows = await api.searchCities(q);
-        if (mine !== baseReqToken) return;
-        baseResults = rows.map((r) => ({ value: r.value, country: r.country, label: `${r.value}, ${countryLabel(r.country)}` }));
-      } catch {
-        if (mine !== baseReqToken) return;
-        baseResults = [];
-      } finally {
-        if (mine === baseReqToken) baseLoading = false;
-      }
-    }, 250);
   }
 
-  function pickBase(row: { value: string; country: string; label: string }) {
+  function pickBase(row: { value: string; country: string }) {
     baseCity = row.value;
     baseCountry = row.country;
-    baseQuery = row.label;
-    baseOpen = false;
-    baseResults = [];
     emit();
   }
 
@@ -210,48 +180,14 @@
        onsite-country checks compare a job against. One combined field — city and country
        in a single pick — instead of a country dropdown beside a separate city search. -->
   <div class="flex flex-col gap-1.5">
-    <span class="text-xs font-medium text-muted-foreground">{s.whereBased}</span>
-    <div class="relative">
-      <Input
-        bind:value={baseQuery}
-        oninput={onBaseInput}
-        onfocus={() => baseQuery.trim().length >= 2 && (baseOpen = true)}
-        onblur={() => setTimeout(() => (baseOpen = false), 120)}
-        placeholder={s.cityOrCountry}
-        autocomplete="off"
-        role="combobox"
-        aria-expanded={baseOpen}
-        aria-controls="base-location-list"
-        class="w-full"
-      />
-      {#if baseOpen && (baseResults.length > 0 || baseLoading)}
-        <ul
-          id="base-location-list"
-          role="listbox"
-          class="absolute inset-x-0 top-full z-10 mt-1 max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg"
-        >
-          {#if baseLoading && baseResults.length === 0}
-            <li class="px-2 py-1.5 text-sm text-muted-foreground">{s.searching}</li>
-          {/if}
-          {#each baseResults as row (row.value + row.country)}
-            <li>
-              <button
-                type="button"
-                role="option"
-                aria-selected="false"
-                onmousedown={(e) => {
-                  e.preventDefault();
-                  pickBase(row);
-                }}
-                class="flex w-full items-center rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-              >
-                {row.label}
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
+    <label for={baseInputId} class="text-xs font-medium text-muted-foreground">{s.whereBased}</label>
+    <CityCombobox
+      id={baseInputId}
+      bind:value={baseQuery}
+      placeholder={s.cityOrCountry}
+      onInput={onBaseInput}
+      onPick={pickBase}
+    />
   </div>
 
   {#if workModes.length === 0}

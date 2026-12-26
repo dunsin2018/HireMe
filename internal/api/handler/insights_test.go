@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 func TestParseInsightsSort(t *testing.T) {

@@ -1,22 +1,22 @@
 package handler
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestBuildAnalysisItems(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	ts := func(tm time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: tm, Valid: true} }
 	txt := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
-	blob := func(score int, verdict string) []byte {
+	blob := func(score int, verdict matchanalysis.FitVerdict) []byte {
 		b, _ := json.Marshal(&matchanalysis.Analysis{OverallScore: score, Verdict: verdict})
 		return b
 	}

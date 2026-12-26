@@ -10,24 +10,24 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/headshot"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/headshot"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // newCVAPIWithoutAssistant builds the CV handlers the way handler.Register does — through
@@ -50,8 +50,7 @@ func newCVAPIWithoutAssistant(t *testing.T) (*cvHandlers, *auth.Issuer, *fiber.A
 		assistant.NewStore(queries),
 		// No renderer: this fixture exercises the edit path, and the PDF endpoint's 501
 		// gate is what a nil one means.
-		nil, "test-salt", "https://hireme.test",
-		[]string{"hireme.test"},
+		nil, ownedCVPDF{}, "test-salt", "https://HireMe.test",
 		resume.New(nil, resume.NewQueriesRepository(queries)),
 		headshot.New(nil, headshot.NewQueriesRepository(queries)),
 		plans,
@@ -64,7 +63,7 @@ func newCVAPIWithoutAssistant(t *testing.T) (*cvHandlers, *auth.Issuer, *fiber.A
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrScopedKey(iss, testVersions, apiKeys{h.queries}, auth.ScopeCV)
-	app.Patch("/api/v1/me/cvs/:id", keyAuth, h.PatchCV)
+	app.Patch("/api/v1/me/cvs/:id", keyAuth, cvContract(h))
 
 	owner := seedAccount(t, pool, "owner@example.test", true)
 	return h, iss, app, owner

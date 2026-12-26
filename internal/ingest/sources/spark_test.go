@@ -5,12 +5,6 @@ import (
 	"testing"
 )
 
-func TestSparkProvider(t *testing.T) {
-	if got := NewSpark(nil).Provider(); got != "spark" {
-		t.Errorf("Provider() = %q, want %q", got, "spark")
-	}
-}
-
 // sparkListBody builds a one-page listing with the given items already serialized.
 func sparkListBody(items ...string) string {
 	body := `{"pageCount":1,"page":1,"pageSize":100,"items":[`
@@ -66,5 +60,21 @@ func TestSparkFetchMapsListing(t *testing.T) {
 	}
 	if j.PostedAt == nil {
 		t.Error("PostedAt = nil, want the openDate")
+	}
+}
+
+func TestSparkSkipsStandingApplication(t *testing.T) {
+	fake := (&routedHTTP{}).route("/api/jobOpenings", sparkListBody(
+		`{"id":39,"name":"Didn’t See the Right Role? Stay in Touch with Us!","vacancyStatusId":20,"fields":{"120":"<p>Submit your CV for future opportunities.</p>"}}`,
+		`{"id":61,"name":"Partner Growth Manager (MSP)","vacancyStatusId":20,"fields":{"120":"<p>Grow our partner program.</p>"}}`,
+	))
+	jobs, err := NewSpark(fake).Fetch(context.Background(), CompanyEntry{
+		Company: "EasyDMARC", Provider: "spark", Board: "easydmarc",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].ExternalID != "61" {
+		t.Fatalf("jobs = %+v, want only the actual vacancy", jobs)
 	}
 }

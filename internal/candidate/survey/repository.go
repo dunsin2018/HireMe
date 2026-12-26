@@ -6,16 +6,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // Compile-time proof that QueriesRepository satisfies Repository.
 var _ Repository = (*QueriesRepository)(nil)
 
-// QueriesRepository adapts *db.Queries to the Repository. It maps the no-row condition on
-// Get to ErrNotFound; Upsert needs no mapping (the PRIMARY KEY (user_id) makes it
-// conflict-free).
+// QueriesRepository adapts *db.Queries to the Repository, mapping no row on Get to ErrNotFound.
 type QueriesRepository struct {
 	q *db.Queries
 }
@@ -42,7 +40,7 @@ func (r *QueriesRepository) Upsert(ctx context.Context, userID int64, a Response
 	row, err := r.q.UpsertCandidateSurvey(ctx, db.UpsertCandidateSurveyParams{
 		UserID:                userID,
 		JobSearchStage:        pgconv.Text(derefString(a.JobSearchStage)),
-		BiggestChallenge:      pgconv.Text(derefString(a.BiggestChallenge)),
+		BiggestChallenges:     a.BiggestChallenges,
 		BiggestChallengeNote:  pgconv.Text(derefString(a.BiggestChallengeNote)),
 		CurrentIncomeAmount:   pgconv.Int4(a.CurrentIncomeAmount),
 		CurrentIncomeCurrency: pgconv.Text(derefString(a.CurrentIncomeCurrency)),
@@ -58,7 +56,7 @@ func (r *QueriesRepository) Upsert(ctx context.Context, userID int64, a Response
 func answersFromRow(row db.CandidateSurvey) Responses {
 	return Responses{
 		JobSearchStage:        pgconv.TextPtr(row.JobSearchStage),
-		BiggestChallenge:      pgconv.TextPtr(row.BiggestChallenge),
+		BiggestChallenges:     row.BiggestChallenges,
 		BiggestChallengeNote:  pgconv.TextPtr(row.BiggestChallengeNote),
 		CurrentIncomeAmount:   pgconv.IntPtr(row.CurrentIncomeAmount),
 		CurrentIncomeCurrency: pgconv.TextPtr(row.CurrentIncomeCurrency),
@@ -66,9 +64,7 @@ func answersFromRow(row db.CandidateSurvey) Responses {
 	}
 }
 
-// derefString returns the empty string for a nil pointer, its content otherwise —
-// pgconv.Text already treats "" as NULL, so this is the one-line bridge from Responses'
-// *string fields to that convention.
+// derefString returns "" for nil; pgconv.Text treats "" as NULL.
 func derefString(s *string) string {
 	if s == nil {
 		return ""

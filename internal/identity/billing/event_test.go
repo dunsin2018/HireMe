@@ -1,9 +1,10 @@
 package billing
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestParseEvent(t *testing.T) {
@@ -35,7 +36,7 @@ func TestParseEvent(t *testing.T) {
 		},
 		{
 			name:     "the account reference also travels in metadata",
-			body:     `{"id":"evt_3","type":"customer.subscription.updated","data":{"object":{"customer":"cus_9","metadata":{"hireme_user_id":"601"}}}}`,
+			body:     `{"id":"evt_3","type":"customer.subscription.updated","data":{"object":{"customer":"cus_9","metadata":{"freehire_user_id":"601"}}}}`,
 			wantID:   "evt_3",
 			wantCust: "cus_9",
 			wantRef:  "601",

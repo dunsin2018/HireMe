@@ -2,19 +2,19 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"html"
-	"regexp"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
-// tochka adapts Tochka Bank's own careers site (hr.tochka.com), a single-company source with
-// no per-tenant board id (boardless). The site is a Next.js App Router app with no public API:
-// the listing page server-renders only its first 20 vacancies and fetches the rest through a
-// server action, so the vacancies are enumerated from the public sitemap (every
-// /vacancies/catalog/<slug>/ page — 43 on 2026-10-14, matching the listing's own total), and
-// each one is read from its page:
+// tochka adapts Tochka Bank's own careers site (hr.tochka.com), a single-company source with no
+// per-tenant board id (boardless). The site is a Next.js App Router app with no public API: the
+// listing page server-renders only its first 20 vacancies and fetches the rest through a server
+// action, so the vacancies are enumerated from the public sitemap (every /vacancies/catalog/<slug>/
+// page) and each one is read from its page:
 //
 //   - the RSC flight carries the vacancy object — every body section, salary bounds, work
 //     format, city, experience band, category and specialization. Long sections arrive as
@@ -46,7 +46,7 @@ func NewTochka(c tochkaHTTP) Source { return tochka{http: c} }
 func (tochka) Provider() string { return "tochka" }
 
 // tochka is single-company, so its config entries carry no board.
-func (tochka) boardless() {}
+func (tochka) Boardless() {}
 
 func (t tochka) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	locs, err := t.vacancyLocs(ctx)
@@ -302,7 +302,7 @@ var tochkaExperienceBands = map[string]int{
 }
 
 // tochkaSpecializations and tochkaCategories map the site's own taxonomy where a value names
-// one hireme category outright; the specialization is the more precise of the two and wins.
+// one HireMeToday category outright; the specialization is the more precise of the two and wins.
 // "it" is deliberately absent — it spans analysts, product managers and engineers, so it sets
 // IsTechHint and leaves the subcategory to the title dictionary.
 var (

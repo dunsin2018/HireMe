@@ -1,14 +1,14 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { ArrowRight } from '@lucide/svelte';
-  import { api } from '$lib/api';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { verdictTone, type Tone } from '$lib/matchAnalysis';
-  import type { MyAnalysisItem } from '$lib/types';
-  import { companyLogoUrl } from '$lib/logo';
-  import { EntityLogo } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { verdictTone, type Tone } from '#lib/matchAnalysis.js';
+  import type { MyAnalysisItem } from '#lib/types.js';
+  import { companyLogoUrl } from '#lib/logo.js';
+  import { EntityLogo } from '#lib/ui/index.js';
   import { messages } from './activity.messages';
   import States from './States.svelte';
 
@@ -68,10 +68,16 @@
             <span class="flex items-center gap-2">
               <span class="truncate font-medium">{it.title}</span>
               {#if it.closed}
-                <span class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase text-muted-foreground">{s.closed}</span>
+                <span
+                  class="shrink-0 rounded-full border border-border px-1.5 py-0.5 text-xs font-semibold text-muted-foreground"
+                  >{s.closed}</span
+                >
               {/if}
               {#if it.stale}
-                <span class="shrink-0 rounded-full border border-warning/40 px-1.5 py-0.5 text-[0.65rem] font-semibold uppercase text-warning-strong">{s.stale}</span>
+                <span
+                  class="shrink-0 rounded-full border border-warning/40 px-1.5 py-0.5 text-xs font-semibold text-warning-strong"
+                  >{s.stale}</span
+                >
               {/if}
             </span>
             <span class="flex items-center gap-1.5 text-xs text-muted-foreground">

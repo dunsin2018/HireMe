@@ -5,7 +5,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // full builds what save holds after the full upsert ran. Built through fullWrite rather than
@@ -23,6 +23,32 @@ func cheap() written {
 	return cheapWrite(db.RefreshUnchangedJobRow{})
 }
 
+func TestExpiredPostingDoesNotReachSearchOrRecentFeed(t *testing.T) {
+	w := fullWrite(db.UpsertJobRow{
+		ClosedAt: pgtype.Timestamptz{Valid: true},
+		Inserted: pgtype.Bool{Bool: true, Valid: true},
+		Changed:  true,
+	})
+	if needsIndex(w) || needsRecentFeed(w, false, pgtype.Bool{Bool: true, Valid: true}) {
+		t.Fatal("expired posting queued for search or the recently added feed")
+	}
+}
+
+// closed gates enrichment and the apply-form capture as well as the index: a write that left
+// the row closed (a deadline already past) must not pay for an LLM call or a form request.
+func TestClosedReportsOnlyARowTheWriteLeftClosed(t *testing.T) {
+	expired := fullWrite(db.UpsertJobRow{ClosedAt: pgtype.Timestamptz{Valid: true}})
+	if !expired.closed() {
+		t.Error("closed() = false for a row the write left closed")
+	}
+	if full(true, true).closed() {
+		t.Error("closed() = true for an open row")
+	}
+	if cheap().closed() {
+		t.Error("closed() = true for the cheap write, which carries no row")
+	}
+}
+
 func TestNeedsIndex(t *testing.T) {
 	cases := []struct {
 		name string
@@ -32,8 +58,7 @@ func TestNeedsIndex(t *testing.T) {
 		{"new posting", full(true, true), true},
 		{"edited posting", full(false, true), true},
 		{"liveness-only refresh", cheap(), false},
-		// Still reachable through the FULL upsert: a closed posting reopening with identical
-		// content, or a cities-only drift, both miss the cheap write and then report neither.
+		// A cities-only drift misses the cheap write without changing indexed content.
 		{"full write that changed nothing", full(false, false), false},
 	}
 	for _, c := range cases {
@@ -45,15 +70,18 @@ func TestNeedsIndex(t *testing.T) {
 	}
 }
 
-// The cheap branch must never claim a row the index push would then dereference: needsIndex is
-// what gates the only read of written.row, so false there is what makes the nil safe.
-func TestCheapWriteCarriesNoRowAndNeedsNoIndex(t *testing.T) {
+// The cheap branch reports itself exactly: tookCheapWrite is how save tells the two writes
+// apart, and the cheap one never reports a close because it never changes closed_at.
+func TestCheapWriteIsReportedAsCheapAndNeedsNoIndex(t *testing.T) {
 	w := cheap()
-	if w.row != nil {
-		t.Error("cheap write carries a row, want nil — the narrow RETURNING has no row to carry")
+	if !w.tookCheapWrite() {
+		t.Error("tookCheapWrite() = false for the cheap write")
+	}
+	if full(true, true).tookCheapWrite() {
+		t.Error("tookCheapWrite() = true for the full write")
 	}
 	if needsIndex(w) {
-		t.Error("needsIndex(cheap) = true; the index push would dereference a nil row")
+		t.Error("needsIndex(cheap) = true; a liveness-only refresh must not reach search")
 	}
 }
 

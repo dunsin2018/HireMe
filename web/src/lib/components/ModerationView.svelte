@@ -1,25 +1,51 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
-  import { Briefcase, FileText, Flag, GraduationCap, Handshake, Star } from '@lucide/svelte';
+  import {
+    Briefcase,
+    Building2,
+    FileText,
+    Flag,
+    GraduationCap,
+    Megaphone,
+    Handshake,
+    Star,
+    UserX,
+    UsersRound,
+  } from '@lucide/svelte';
   import type { LucideIcon } from '@lucide/svelte';
-  import { api } from '$lib/api';
-  import { AsyncData } from '$lib/asyncData.svelte';
-  import { currentUser } from '$lib/auth.svelte';
-  import type { Submission } from '$lib/types';
-  import { Button, cn } from '$lib/ui';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { timeAgo } from '$lib/utils';
+  import { announce } from '#lib/announce.svelte.js';
+  import { api } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
+  import { currentUser } from '#lib/auth.svelte.js';
+  import type { Submission } from '#lib/types.js';
+  import { Button, Dialog, FormField, cn } from '#lib/ui/index.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { timeAgo } from '#lib/utils.js';
   import ReportQueue from './ReportQueue.svelte';
   import ReportedFeedbackQueue from './ReportedFeedbackQueue.svelte';
   import ReferralReviewView from './ReferralReviewView.svelte';
   import MentorReviewView from './MentorReviewView.svelte';
   import EmployerClaimsQueue from './EmployerClaimsQueue.svelte';
+  import ConversationReportsQueue from './ConversationReportsQueue.svelte';
+  import CompanyRelationsQueue from './CompanyRelationsQueue.svelte';
+  import UserBanPanel from './UserBanPanel.svelte';
+  import SponsoredReviewQueue from './SponsoredReviewQueue.svelte';
   import States from './States.svelte';
 
   const isModerator = $derived(currentUser()?.role === 'moderator');
 
-  type View = 'queue' | 'reports' | 'feedback' | 'referrals' | 'mentors' | 'employer';
+  type View =
+    | 'queue'
+    | 'reports'
+    | 'feedback'
+    | 'referrals'
+    | 'mentors'
+    | 'employer'
+    | 'conversations'
+    | 'companies'
+    | 'sponsored'
+    | 'users';
   const sections: { value: View; label: string; icon: LucideIcon }[] = [
     { value: 'queue', label: 'Moderation queue', icon: FileText },
     { value: 'reports', label: 'Reported jobs', icon: Flag },
@@ -32,6 +58,12 @@
     // internal/ingest/employer/AGENTS.md. Revocation is admin-only and has no UI here on
     // purpose (rare, one-off; done directly via the API) — this tab is approve/reject only.
     { value: 'employer', label: 'Employer claims', icon: Briefcase },
+    { value: 'conversations', label: 'Conversation reports', icon: UsersRound },
+    // Company merges and parent links people proposed from a company page (HireMe#3895).
+    { value: 'companies', label: 'Company corrections', icon: Building2 },
+    { value: 'sponsored', label: 'Sponsored campaigns', icon: Megaphone },
+    // Manual account ban: find an account, ban it with a reason, lift the ban.
+    { value: 'users', label: 'Ban an account', icon: UserX },
   ];
 
   // The active section is mirrored in `?tab=` so moderator deep-links (the
@@ -81,8 +113,10 @@
     try {
       await api.approveSubmission(s.id);
       drop(s.id);
+      announce(`Approved "${s.title}"`);
     } catch {
       actionError = `Could not approve "${s.title}". It may have already been decided.`;
+      announce(actionError, 'assertive');
     } finally {
       acting = null;
     }
@@ -99,18 +133,35 @@
     }
   }
 
-  async function reject(s: Submission) {
+  // Rejecting asks for an optional reason and, when the URL has a host, whether to block
+  // that host too — one dialog for both, so the moderator sees the whole decision at once.
+  let rejectTarget = $state<Submission | null>(null);
+  let rejectOpen = $state(false);
+  let rejectReason = $state('');
+  let rejectBlockDomain = $state(false);
+  const rejectHost = $derived(rejectTarget ? hostOf(rejectTarget.url) : null);
+
+  function openReject(s: Submission) {
     if (acting !== null) return;
-    const reason = window.prompt(`Reject "${s.title}"? Optional reason:`, '');
-    // A null return means the moderator cancelled the prompt; an empty string is a
-    // reasonless rejection, which is allowed.
-    if (reason === null) return;
-    const host = hostOf(s.url);
-    const blockDomain = host !== null && window.confirm(`Also block "${host}" and reject its other pending submissions?`);
+    rejectTarget = s;
+    rejectReason = '';
+    rejectBlockDomain = false;
+    actionError = null;
+    rejectOpen = true;
+  }
+
+  async function reject(e: SubmitEvent) {
+    e.preventDefault();
+    const s = rejectTarget;
+    if (!s || acting !== null) return;
+    // An empty reason is a reasonless rejection, which is allowed.
+    const reason = rejectReason.trim();
+    const blockDomain = rejectHost !== null && rejectBlockDomain;
     acting = s.id;
     actionError = null;
     try {
       await api.rejectSubmission(s.id, reason, blockDomain);
+      rejectOpen = false;
       if (blockDomain) {
         // block_domain may have rejected other pending rows too (on the same host); a
         // full re-fetch reflects that instead of only dropping the one id.
@@ -118,8 +169,10 @@
       } else {
         drop(s.id);
       }
+      announce(`Rejected "${s.title}"`);
     } catch {
       actionError = `Could not reject "${s.title}". It may have already been decided.`;
+      announce(actionError, 'assertive');
     } finally {
       acting = null;
     }
@@ -127,9 +180,7 @@
 </script>
 
 {#if !isModerator}
-  <p class="py-12 text-center text-sm text-muted-foreground">
-    This page is for moderators only.
-  </p>
+  <p class="py-12 text-center text-sm text-muted-foreground">This page is for moderators only.</p>
 {:else}
   <div class="flex flex-col gap-6">
     <h1 class="text-2xl font-semibold tracking-tight">Moderation</h1>
@@ -161,86 +212,136 @@
              pinned 24px from the VIEWPORT, so the opaque header (`sticky top-0`) covered
              its first entry for the whole scroll. No max-height: this list is short
              enough that it never reaches the fold. -->
-        <nav class="sticky top-20 flex flex-col gap-1">
+        <nav class="sticky top-header-air flex flex-col gap-1">
           {@render navButtons()}
         </nav>
       </aside>
 
       <div class="min-w-0 flex-1">
-    {#if view === 'queue'}
-      <div class="flex flex-col gap-6">
-        <p class="text-sm text-muted-foreground">
-          Submissions awaiting review. Approving mints a live vacancy; rejecting records a reason.
-        </p>
+        {#if view === 'queue'}
+          <div class="flex flex-col gap-6">
+            <p class="text-sm text-muted-foreground">
+              Submissions awaiting review. Approving mints a live vacancy; rejecting records a reason.
+            </p>
 
-        {#if actionError}
-          <p class="text-sm text-destructive">{actionError}</p>
-        {/if}
+            {#if actionError}
+              <p class="text-sm text-destructive">{actionError}</p>
+            {/if}
 
-        {#if status === 'loading'}
-          <States state="loading" />
-        {:else if status === 'error'}
-          <States state="error" message="Couldn't load the queue." />
-        {:else if queue.length === 0}
-          <States state="empty" message="Nothing to review — the queue is empty." />
+            {#if status === 'loading'}
+              <States state="loading" />
+            {:else if status === 'error'}
+              <States state="error" message="Couldn't load the queue." />
+            {:else if queue.length === 0}
+              <States state="empty" message="Nothing to review — the queue is empty." />
+            {:else}
+              <ul class="flex flex-col divide-y divide-border rounded-lg border border-border">
+                {#each queue as s (s.id)}
+                  <li class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div class="flex min-w-0 flex-col gap-0.5">
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- external job posting URL, not an internal route -->
+                      <a
+                        href={s.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="truncate text-sm font-medium hover:underline"
+                      >
+                        <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                        {s.title}
+                      </a>
+                      <span class="truncate text-xs text-muted-foreground">
+                        {s.company}{s.location ? ` · ${s.location}` : ''}{s.remote ? ' · remote' : ''}
+                      </span>
+                      <span class="truncate text-xs text-muted-foreground">
+                        by {s.submitter_email ?? 'unknown'} · {timeAgo(s.created_at, locale())}
+                      </span>
+                    </div>
+                    <div class="flex shrink-0 gap-2">
+                      <Button variant="primary" size="sm" disabled={acting !== null} onclick={() => approve(s)}>
+                        Approve
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={acting !== null} onclick={() => openReject(s)}>
+                        Reject
+                      </Button>
+                    </div>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {:else if view === 'reports'}
+          <ReportQueue />
+        {:else if view === 'feedback'}
+          <ReportedFeedbackQueue />
+        {:else if view === 'mentors'}
+          <MentorReviewView />
+        {:else if view === 'employer'}
+          <div class="flex flex-col gap-6">
+            <p class="text-sm text-muted-foreground">
+              Company claims a work-email domain check couldn't auto-verify. Approving activates the account and, if the
+              company's website was unknown, records the confirmed domain.
+            </p>
+            <EmployerClaimsQueue />
+          </div>
+        {:else if view === 'conversations'}
+          <ConversationReportsQueue />
+        {:else if view === 'companies'}
+          <CompanyRelationsQueue />
+        {:else if view === 'sponsored'}
+          <SponsoredReviewQueue />
+        {:else if view === 'users'}
+          <UserBanPanel />
         {:else}
-          <ul class="flex flex-col divide-y divide-border rounded-lg border border-border">
-            {#each queue as s (s.id)}
-              <li class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-start sm:justify-between">
-                <div class="flex min-w-0 flex-col gap-0.5">
-                  <!-- eslint-disable svelte/no-navigation-without-resolve -- external job posting URL, not an internal route -->
-                  <a
-                    href={s.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="truncate text-sm font-medium hover:underline"
-                  >
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                    {s.title}
-                  </a>
-                  <span class="truncate text-xs text-muted-foreground">
-                    {s.company}{s.location ? ` · ${s.location}` : ''}{s.remote ? ' · remote' : ''}
-                  </span>
-                  <span class="truncate text-xs text-muted-foreground">
-                    by {s.submitter_email ?? 'unknown'} · {timeAgo(s.created_at, locale())}
-                  </span>
-                </div>
-                <div class="flex shrink-0 gap-2">
-                  <Button variant="primary" size="sm" disabled={acting !== null} onclick={() => approve(s)}>
-                    Approve
-                  </Button>
-                  <Button variant="ghost" size="sm" disabled={acting !== null} onclick={() => reject(s)}>
-                    Reject
-                  </Button>
-                </div>
-              </li>
-            {/each}
-          </ul>
+          <div class="flex flex-col gap-6">
+            <p class="text-sm text-muted-foreground">
+              Applications to become a referrer. Approving lets seekers request referrals into that company.
+            </p>
+            <ReferralReviewView />
+          </div>
         {/if}
-      </div>
-    {:else if view === 'reports'}
-      <ReportQueue />
-    {:else if view === 'feedback'}
-      <ReportedFeedbackQueue />
-    {:else if view === 'mentors'}
-      <MentorReviewView />
-    {:else if view === 'employer'}
-      <div class="flex flex-col gap-6">
-        <p class="text-sm text-muted-foreground">
-          Company claims a work-email domain check couldn't auto-verify. Approving activates the
-          account and, if the company's website was unknown, records the confirmed domain.
-        </p>
-        <EmployerClaimsQueue />
-      </div>
-    {:else}
-      <div class="flex flex-col gap-6">
-        <p class="text-sm text-muted-foreground">
-          Applications to become a referrer. Approving lets seekers request referrals into that company.
-        </p>
-        <ReferralReviewView />
-      </div>
-    {/if}
       </div>
     </div>
   </div>
+
+  <Dialog
+    bind:open={rejectOpen}
+    title={rejectTarget ? `Reject "${rejectTarget.title}"?` : 'Reject submission?'}
+    dismissible={acting === null}
+  >
+    <!-- `{#if}` because Dialog renders its children unconditionally. -->
+    {#if rejectOpen && rejectTarget}
+      <form class="flex flex-col gap-4" onsubmit={reject}>
+        <FormField label="Reason (optional)">
+          {#snippet children({ id, describedBy })}
+            <textarea
+              {id}
+              name="reason"
+              aria-describedby={describedBy}
+              rows="3"
+              maxlength={1000}
+              bind:value={rejectReason}
+              class="w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            ></textarea>
+          {/snippet}
+        </FormField>
+        {#if rejectHost}
+          <label class="flex items-start gap-2 text-sm">
+            <input type="checkbox" class="mt-0.5" bind:checked={rejectBlockDomain} />
+            <span>Also block “{rejectHost}” and reject its other pending submissions</span>
+          </label>
+        {/if}
+        {#if actionError}
+          <p class="text-sm text-destructive">{actionError}</p>
+        {/if}
+        <div class="flex items-center justify-end gap-2">
+          <Button variant="ghost" size="sm" disabled={acting !== null} onclick={() => (rejectOpen = false)}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" size="sm" disabled={acting !== null}>
+            {acting !== null ? 'Rejecting…' : 'Reject'}
+          </Button>
+        </div>
+      </form>
+    {/if}
+  </Dialog>
 {/if}

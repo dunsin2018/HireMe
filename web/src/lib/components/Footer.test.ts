@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { APP_STORE_URL } from '#lib/appLinks.js';
 import { describe, expect, it } from 'vitest';
 
 // A SOURCE-TEXT AUDIT, not a mounted-component test — web/ has no component-test
@@ -7,31 +8,31 @@ import { describe, expect, it } from 'vitest';
 // plugin, no DOM in vitest.config.ts).
 //
 // The account shell (/my/*) needed a footer, but not the marketing one: the four
-// link columns, the popular-collections strip and the extension source button are
-// noise next to an app surface with its own sidebar nav. `compact` keeps everything
-// below the bottom bar (copyright, cookie settings, social links, open-source note)
-// and drops the rest, reusing the bottom bar's own markup rather than forking a
-// second component.
+// link columns, the popular-collections strip and the Product Hunt badge are noise
+// next to an app surface with its own sidebar nav. `compact` keeps everything below
+// the bottom bar (copyright, cookie settings, social links, open-source note) and
+// drops the rest, reusing the bottom bar's own markup rather than forking a second
+// component.
 const SOURCE = readFileSync(join(import.meta.dirname, 'Footer.svelte'), 'utf8');
 
 // The offset of the `{/if}` that closes the `{#if !compact}` block: before it is the
 // marketing chrome the compact footer drops, after it the bottom bar every footer keeps.
 // Three of the tests below need that same boundary, and spelling the nested indexOf out
 // each time is how the second and third copies came to differ from the first.
-const GUARD_END = SOURCE.indexOf('{/if}', SOURCE.indexOf('{#each stores as store'));
+const GUARD_END = SOURCE.indexOf('{/if}', SOURCE.indexOf('Popular collections'));
 
 describe('Footer compact mode', () => {
   it('declares a compact prop defaulting to false', () => {
     expect(SOURCE).toMatch(/let\s*\{\s*compact\s*=\s*false\s*\}/);
   });
 
-  it('skips the link groups, popular collections, and store button when compact', () => {
+  it('skips the link groups and popular collections when compact, and carries no upstream badge', () => {
     const groupsAt = SOURCE.indexOf('{#each groups as group');
     const guardAt = SOURCE.lastIndexOf('{#if !compact}', groupsAt);
     expect(guardAt, 'expected an {#if !compact} guard before the link groups').toBeGreaterThan(-1);
 
-    const storesAt = SOURCE.indexOf('{#each stores as store');
-    expect(GUARD_END, 'expected the {#if !compact} guard to still be open at the store button').toBeGreaterThan(storesAt);
+    expect(SOURCE).not.toContain('productHunt');
+    expect(SOURCE).not.toContain('producthunt.com');
   });
 
   it('still renders the bottom bar (copyright, cookie settings, social, open-source note) unconditionally', () => {
@@ -60,14 +61,34 @@ describe('Footer compact mode', () => {
 });
 
 describe('Footer store buttons', () => {
-  it('takes the extension source URL from $lib/extensionLinks rather than spelling it again', () => {
-    expect(SOURCE).toContain("import { EXTENSION_STORE_URL } from '$lib/extensionLinks'");
-    expect(SOURCE).toContain('href: EXTENSION_STORE_URL');
-    expect(SOURCE).not.toContain('chromewebstore.google.com');
-    expect(SOURCE).not.toContain('apps.apple.com');
+  it('links the App Store listing with NO country segment', () => {
+    // The listing's own share link is `/br/app/...`, which pins every visitor to the
+    // Brazilian storefront — a wrong-country page still loads, so nothing downstream
+    // could catch it. Without a country Apple redirects each visitor to their own.
+    expect(SOURCE).toContain('APP_STORE_URL');
+    expect(APP_STORE_URL).toBe('');
+    expect(APP_STORE_URL).not.toMatch(/apps\.apple\.com\/[a-z]{2}\//);
   });
 
-  it('opens it in a new tab with a safe rel', () => {
+  it('takes both extension store URLs from #lib/extensionLinks rather than spelling them again', () => {
+    expect(SOURCE).toContain("import { EXTENSION_FIREFOX_URL, EXTENSION_STORE_URL } from '#lib/extensionLinks.js'");
+    expect(SOURCE).toContain('href: EXTENSION_STORE_URL');
+    expect(SOURCE).toContain('href: EXTENSION_FIREFOX_URL');
+    expect(SOURCE).not.toContain('chromewebstore.google.com');
+    expect(SOURCE).not.toContain('addons.mozilla.org');
+  });
+
+  it('links Dictionary immediately after Skills glossary', () => {
+    const skills = SOURCE.indexOf("label: 'Skills glossary'");
+    const dictionary = SOURCE.indexOf("label: 'Dictionary'");
+    const recruiters = SOURCE.indexOf("label: 'Recruiters'");
+    expect(skills).toBeGreaterThan(-1);
+    expect(dictionary).toBeGreaterThan(skills);
+    expect(recruiters).toBeGreaterThan(dictionary);
+    expect(SOURCE.slice(dictionary, recruiters)).toContain("resolve('/dictionary')");
+  });
+
+  it('opens both in a new tab with a safe rel', () => {
     const eachAt = SOURCE.indexOf('{#each stores as store');
     const block = SOURCE.slice(eachAt, SOURCE.indexOf('{/each}', eachAt));
     expect(block).toContain('target="_blank"');

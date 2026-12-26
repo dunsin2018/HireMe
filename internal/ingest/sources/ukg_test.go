@@ -7,25 +7,8 @@ import (
 	"testing"
 )
 
-// UKG earns fullBoardListing because list() proves completeness: totalCount is authoritative
-// (the loop pages until skip >= totalCount or an empty page), no artificial page cap exists,
-// and any listing error aborts the whole Fetch rather than returning what was collected so
-// far as a success.
-func TestUKGMarkers(t *testing.T) {
-	s := NewUKG(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("ukg should implement the fullBoardListing marker")
-	}
-}
-
-func TestUKGRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["ukg"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include ukg")
-	}
-}
-
 // A listing fetch failure must abort the whole Fetch, never return a partial result as
-// success — the property TestUKGMarkers' fullBoardListing claim rests on.
+// success — the property the fullBoardListing marker rests on.
 func TestUKGFetchPropagatesAListingError(t *testing.T) {
 	fake := &fakeHTTP{err: errors.New("boom")}
 	if _, err := NewUKG(fake).Fetch(context.Background(), CompanyEntry{Board: "recruiting.ultipro.com/acme/guid"}); err == nil {
@@ -172,5 +155,78 @@ func TestUKGFetchBriefFallback(t *testing.T) {
 func TestUKGFetchBadBoard(t *testing.T) {
 	if _, err := (ukg{http: &routedHTTP{}}).Fetch(context.Background(), CompanyEntry{Board: "bad"}); err == nil {
 		t.Errorf("want error for malformed board")
+	}
+}
+
+// JobLocationType is UKG Pro's structured workplace enum, carried on every listing record. Its
+// meaning is the platform's own: the job board's bundle labels it through
+// "Common.JobLocationType_<n>" and maps the same keys to LinkedIn's workplace types — 0 Hybrid,
+// 1 On-site, 2 Remote. null (the tenant left it unset) states nothing. The records are trimmed
+// from live boards (cap1009capge, ald1001aldii; 2026-10-30).
+func TestUKGFetchReadsJobLocationType(t *testing.T) {
+	listing := `{"totalCount":4,"opportunities":[
+		{"Id":"h","Title":"Engineering and Solution Architecture Support","Locations":[{"LocalizedName":"San Antonio, TX, 78201"}],"JobLocationType":0,"OpportunityType":0},
+		{"Id":"o","Title":"Part-Time Store Cashier/Stocker","Locations":[{"LocalizedName":"12351 S Orange Blossom Trl"}],"JobLocationType":1,"OpportunityType":0},
+		{"Id":"r","Title":"Identity Governance and Administration (IGA) Engineer","Locations":[{"LocalizedName":"San Antonio, TX, 78201"}],"JobLocationType":2,"OpportunityType":0},
+		{"Id":"n","Title":"Part-Time Store Associate/Cashier/Stocker","Locations":[{"LocalizedName":"Friendswood, 3100 FM-528"}],"JobLocationType":null,"OpportunityType":0}
+	]}`
+	http := (&routedHTTP{}).route("/JobBoardView/LoadSearchResults", listing)
+
+	jobs, err := ukg{http: http}.Fetch(context.Background(), CompanyEntry{Board: "recruiting.ultipro.com/t/g"})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	want := map[string]string{"h": "hybrid", "o": "onsite", "r": "remote", "n": ""}
+	if len(jobs) != len(want) {
+		t.Fatalf("got %d jobs, want %d", len(jobs), len(want))
+	}
+	for _, j := range jobs {
+		if j.WorkMode != want[j.ExternalID] {
+			t.Errorf("%s: WorkMode = %q, want %q", j.ExternalID, j.WorkMode, want[j.ExternalID])
+		}
+		// The remote flag follows the structured value, not only a "Remote" location label.
+		if j.Remote != (want[j.ExternalID] == "remote") {
+			t.Errorf("%s: Remote = %v", j.ExternalID, j.Remote)
+		}
+	}
+}
+
+func TestUKGFetchNewHydratesOnlyDueIDs(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("LoadSearchResults", `{"totalCount":2,"opportunities":[{"Id":"known","Title":"Stored title"},{"Id":"due","Title":"Edited role"}]}`).
+		route("OpportunityDetail", ukgDetailHTML("<p>Edited full body</p>"))
+	src, ok := NewUKG(fake).(HydratingSource)
+	if !ok {
+		t.Fatal("UKG must implement HydratingSource")
+	}
+	jobs, err := src.FetchNew(context.Background(), CompanyEntry{Board: "host/tenant/guid"}, func(id string) bool { return id == "known" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("requests = %d, want listing + due detail", fake.calls)
+	}
+	if len(jobs) != 2 || !jobs[0].SeenRefresh || jobs[0].Title != "Stored title" || jobs[0].Description != "" || !strings.Contains(jobs[1].Description, "Edited full body") {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	// A body-refresh-due ID is absent from the pipeline's seen set on the next call.
+	jobs, err = src.FetchNew(context.Background(), CompanyEntry{Board: "host/tenant/guid"}, func(string) bool { return false })
+	if err != nil || jobs[0].SeenRefresh || !strings.Contains(jobs[0].Description, "Edited full body") {
+		t.Fatalf("body refresh = %+v, %v", jobs, err)
+	}
+}
+
+func TestUKGFetchNewUnreadableProtection(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("LoadSearchResults", `{"totalCount":3,"opportunities":[{"Id":"known"},{"Id":"good"},{"Id":"bad","BriefDescription":"A brief must not replace a stored full body"}]}`).
+		route("opportunityId=good", ukgDetailHTML("full body"))
+	src := NewUKG(fake).(HydratingSource)
+	jobs, err := src.FetchNew(context.Background(), CompanyEntry{Board: "host/t/g"}, func(id string) bool { return id == "known" })
+	if err != nil || len(jobs) != 3 || !jobs[2].Unreadable || jobs[2].SeenRefresh {
+		t.Fatalf("partial = %+v, %v", jobs, err)
+	}
+	_, err = src.FetchNew(context.Background(), CompanyEntry{Board: "host/t/g"}, func(id string) bool { return id != "bad" })
+	if err == nil {
+		t.Fatal("all requested details unreadable must fail even with known refreshes")
 	}
 }

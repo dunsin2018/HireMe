@@ -169,9 +169,12 @@ The bound on `skills`/`excluded_skills` exists because that set is expanded per
 element into the coverage verdict's search filter (one `skills != "<skill>"` AND
 group each), so a stored list is a multiplier on every later read of the profile
 against the index that also serves public search. `excluded_sources` and
-`excluded_companies` carry the same 200-entry cap for consistency, though neither
-feeds a per-element search filter today. A set past the bound SHALL be rejected with
-`400` and nothing stored, exactly as a specialization set past its own cap is.
+`excluded_companies` carry the same 200-entry cap for consistency. Both also reach a
+per-element search filter, as the `source_exclude` and `company_slug_exclude` values
+"Apply my profile" and the profile alert seed, but that path bounds each list by
+characters before it enters a query, so the cap is not what limits it there. A set
+past the bound SHALL be rejected with `400` and nothing stored, exactly as a
+specialization set past its own cap is.
 
 A single skill longer than 64 characters SHALL be dropped from the set rather than
 rejecting the save, the same treatment blanks and duplicates receive: a per-value
@@ -289,45 +292,11 @@ shown as "missing" chips. The gap computation SHALL be a pure function
 - **WHEN** the profile already contains all top-20 expected skills
 - **THEN** the view shows coverage `20/20` and lists no missing skills
 
-### Requirement: Location & work-mode preferences
-
-A profile SHALL be able to carry an optional `location_preferences` block recording both where the user **is** and where and how they **want** to work. The block is composed of the parts below — freely combinable and stored whole (as one value); every part and every field within it is optional, and a profile with no location preferences SHALL be represented by the block being absent (`null`). The block SHALL be:
-
-- `work_modes`: a set of accepted work arrangements, each drawn from the controlled work-mode vocabulary (`enrich.WorkModeValues`: `remote`/`hybrid`/`onsite`), deduplicated.
-- `remote`: the remote reach — `{ regions, countries }` — where `regions` is drawn from the controlled region vocabulary (`enrich.RegionValues`) and `countries` is a set of ISO 3166-1 alpha-2 codes; an empty reach means "worldwide".
-- `base`: the user's current single location — `{ country, city }` — where `country` is an ISO 3166-1 alpha-2 code and `city` is free text. `base` is a **fact about the user**, not a preference: it states where they are, and is meaningful for every work arrangement. It MUST NOT be conditioned on which work modes the user accepts, and MUST NOT be dropped on save for a user who accepts only remote work — a remote worker's country still governs their right to work, their taxation, and their overlap with a team.
-- `relocation`: willingness to move — `{ open, regions, countries, cities }` — where `open` is a boolean and the target `regions`/`countries`/`cities` are the acceptable destinations; `open` with empty targets means "anywhere".
-
-On save the system SHALL validate and normalize the block: work modes and regions matched case-insensitively and rejected if outside their controlled vocabularies; countries lowercased and rejected if not a well-formed ISO 3166-1 alpha-2 shape (exactly two ASCII letters — shape, not assignment, so the full range of codes a user may pick is accepted); every code/token trimmed and deduplicated; cities trimmed, empty entries dropped, deduplicated, and capped. An invalid value SHALL reject the whole save (the profile is unchanged); nothing out-of-vocabulary is ever stored.
-
-#### Scenario: Save a profile with combined location preferences
-- **WHEN** an authenticated user saves a profile with `location_preferences` of `work_modes` `[remote, onsite]`, `remote.regions` `[latam]`, `base` `{country: br, city: "Florianópolis"}`, and `relocation` `{open: true, cities: ["Berlin"]}`
-- **THEN** the system stores the block whole and a subsequent fetch returns exactly those preferences
-
-#### Scenario: Location preferences are optional
-- **WHEN** an authenticated user saves a profile with valid `specializations` and `skills` and no `location_preferences`
-- **THEN** the system stores the profile with an absent (`null`) location block and the save succeeds
-
-#### Scenario: Out-of-vocabulary work mode or region is rejected
-- **WHEN** an authenticated user saves `location_preferences` whose `work_modes` or any `regions` entry is not in the controlled vocabulary
-- **THEN** the system responds `400`, stores nothing, and leaves any existing profile unchanged
-
-#### Scenario: Malformed country code is rejected
-- **WHEN** an authenticated user saves `location_preferences` with a `countries` or `base.country` value that is not a two-letter code (e.g. an alpha-3 code like `usa`)
-- **THEN** the system responds `400` and stores nothing
-
-#### Scenario: Countries and cities are normalized
-- **WHEN** an authenticated user saves `location_preferences` with country codes in mixed case and cities with surrounding whitespace or duplicates
-- **THEN** the system stores country codes lowercased and deduplicated, and cities trimmed, non-empty, and deduplicated
-
-#### Scenario: A remote-only user keeps their base location
-- **WHEN** an authenticated user whose `work_modes` are `[remote]` alone saves `location_preferences` with `base` `{country: co, city: "Manizales"}`
-- **THEN** the system stores that base and a subsequent fetch returns it — it is not dropped for want of an on-site or hybrid work mode
-
 ### Requirement: Edit excluded skills, sources and companies in the profile UI
 
-The profile UI SHALL present a dedicated "Avoid" tab (`/my/profile/avoid`), separate
-from the "Skills" tab that holds the wanted-skills control, that lets a signed-in
+The profile UI SHALL present an "Avoid" part on the "Skills" tab
+(`/my/profile/skills#account-avoid`; the old `/my/profile/avoid` route redirects there),
+below and separate from the wanted-skills control, that lets a signed-in
 user manage three independent exclusion lists: skills to avoid, sources to avoid,
 and companies to avoid. Each control SHALL let the user add and remove entries and
 SHALL be pre-seeded with the user's currently saved excluded values when the tab is
@@ -342,87 +311,65 @@ general job-search source filter uses). The "companies to avoid" control SHALL b
 constrained to known company identities, resolved the same way the general job-search
 company filter resolves a company (by `company_slug`).
 
-The "Skills" tab SHALL NOT present a "skills to avoid" control — that control lives
-only on the Avoid tab.
+The wanted-skills control SHALL NOT include a "skills to avoid" control — that control
+lives only in the Avoid part.
 
 #### Scenario: Add an excluded skill and save
-- **WHEN** a signed-in user opens the Avoid tab, adds `php` to the "skills to avoid" control, and saves
+- **WHEN** a signed-in user opens the Avoid part of the Skills tab, adds `php` to the "skills to avoid" control, and saves
 - **THEN** the app calls `PUT /api/v1/me/profile` with `php` in `excluded_skills` and the saved profile reflects it
 
 #### Scenario: Add an excluded source and save
-- **WHEN** a signed-in user opens the Avoid tab, adds a source to the "sources to avoid" control, and saves
+- **WHEN** a signed-in user opens the Avoid part of the Skills tab, adds a source to the "sources to avoid" control, and saves
 - **THEN** the app calls `PUT /api/v1/me/profile` with that source in `excluded_sources` and the saved profile reflects it
 
 #### Scenario: Add an excluded company and save
-- **WHEN** a signed-in user opens the Avoid tab, adds a company to the "companies to avoid" control, and saves
+- **WHEN** a signed-in user opens the Avoid part of the Skills tab, adds a company to the "companies to avoid" control, and saves
 - **THEN** the app calls `PUT /api/v1/me/profile` with that company's slug in `excluded_companies` and the saved profile reflects it
 
 #### Scenario: Excluded values are pre-seeded when reopening the tab
-- **WHEN** a signed-in user who has saved `excluded_skills` `[php]`, `excluded_sources` `[greenhouse]`, and `excluded_companies` `[acme]` reopens the Avoid tab
+- **WHEN** a signed-in user who has saved `excluded_skills` `[php]`, `excluded_sources` `[greenhouse]`, and `excluded_companies` `[acme]` reopens the Avoid part of the Skills tab
 - **THEN** the three controls are pre-seeded with `php`, `greenhouse`, and `acme` respectively
 
 #### Scenario: Excluded values do not gate saving
 - **WHEN** a signed-in user has at least one specialization and one skill but no excluded skills, sources, or companies
 - **THEN** the Save control is enabled
 
-#### Scenario: The Skills tab no longer shows an avoid control
+#### Scenario: The wanted-skills control carries no avoid control
 - **WHEN** a signed-in user opens the "Skills" tab of their profile
-- **THEN** it shows only the wanted-skills control, with no "skills to avoid" control on that tab
+- **THEN** the wanted-skills control has no "skills to avoid" control inside it; that control appears only in the Avoid part below it
 
-### Requirement: The profile asks where the user is, independently of how they work
+### Requirement: Profile sections have dedicated routes
+Each section of the `/my/profile` view (Profile, Contacts, Location, Skills,
+Experience, Education, Screening answers, Settings) SHALL be reachable at its
+own URL under `/my/profile/*` (Profile at the bare `/my/profile`), rather than
+through in-page state alone. Navigating directly to a section's URL, reloading
+on it, or following a link to it SHALL show that section, not the default. A
+section's URL SHALL NOT change what that section does or how it saves — this
+requirement governs only how each section is reached. While a profile does not
+yet exist, every one of these URLs SHALL show the same one-time set-up view
+(per the "Profile management UI" requirement) rather than a section's normal
+content, matching today's behavior of hiding the section navigation until a
+profile exists.
 
-The profile edit UI SHALL present the "where you're based" control to every signed-in
-user, unconditionally — it MUST NOT be revealed or hidden by which work modes the user
-has accepted, and a base entered by a user who accepts only remote work MUST reach the
-save request rather than being discarded with the hidden sub-form.
+#### Scenario: Deep link opens the right section
+- **WHEN** a signed-in user with an existing profile navigates directly to
+  `/my/profile/experience` (fresh navigation, not a client-side tab click)
+- **THEN** the Experience section renders, with the Experience tab shown as
+  selected
 
-Where the system has derived a location from the user's CV and the user has not yet
-stated a base, the control SHALL be pre-filled with the derived value so the user
-confirms a fact already on their CV rather than retyping it. The pre-fill is a default
-for an unstated field only: it MUST NOT overwrite a base the user has already saved, and
-the saved value is whatever the user submits.
+#### Scenario: Reload preserves the section
+- **WHEN** a signed-in user on `/my/profile/skills` reloads the page
+- **THEN** the Skills section renders again, not the default Profile section
 
-#### Scenario: A remote-only user is asked where they are based
+#### Scenario: Old query-param links still resolve
+- **WHEN** a signed-in user follows a previously shared link to
+  `/my/profile?tab=contacts`
+- **THEN** the app redirects to `/my/profile/contacts` and the Contacts section
+  renders
 
-- **WHEN** a signed-in user opens the profile editor and accepts only remote work
-- **THEN** the "where you're based" control is visible and editable, and saving stores the
-  country and city entered
+#### Scenario: Section routes are inert before a profile exists
+- **WHEN** a signed-in user with no profile yet navigates directly to
+  `/my/profile/education`
+- **THEN** the one-time set-up view renders instead of the Education section,
+  the same as navigating to bare `/my/profile` would show
 
-#### Scenario: The base control is pre-filled from the derived geography
-
-- **WHEN** a signed-in user with no saved base country, whose CV derives exactly one
-  country, opens the profile editor
-- **THEN** the base country control is pre-filled with the derived country, and saving
-  without further edits stores it as their stated base
-
-#### Scenario: A stated base is not overwritten by the derivation
-
-- **WHEN** a signed-in user who has already saved a base country opens the profile editor
-  and their CV derives a different country
-- **THEN** the control shows their saved country, not the derived one
-
-### Requirement: The profile read exposes the derived geography read-only
-
-`GET /api/v1/me/profile` SHALL include a read-only block carrying the geography derived
-from the caller's CV, alongside the stated `location_preferences`. The block MUST be
-distinguishable from the stated preferences rather than merged into them — one is what
-the candidate asserted and the other is what was derived for them, and a consumer needs
-to know which it is holding. The block SHALL be null when nothing is derived, and MUST
-never be writable through this or any other profile endpoint.
-
-#### Scenario: A caller with derived geography receives it
-
-- **WHEN** an authenticated user whose CV derives a country requests their profile
-- **THEN** the response carries the derived countries, regions, and cities in their own
-  block, separate from `location_preferences`
-
-#### Scenario: A caller with no derived geography receives null
-
-- **WHEN** an authenticated user with no current structured résumé requests their profile
-- **THEN** the derived-geography block is `null`
-
-#### Scenario: The derived block is not writable
-
-- **WHEN** an authenticated user sends a profile save containing a derived-geography block
-- **THEN** the stored derived geography is unchanged — it is produced only by the CV
-  derivation, never by a profile write

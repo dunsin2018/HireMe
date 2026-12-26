@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // Every published filter, asserted one by one against the query parameter it must become.

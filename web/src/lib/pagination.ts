@@ -32,7 +32,7 @@ export const API_WINDOW = 10000;
  *  costing three times as much purely for being deep. That is survivable in isolation
  *  and is not what it competes with — the host runs the crawl fleet and Meilisearch on
  *  one disk, and under an ordinary load spike every latency there multiplies by about
- *  five. The SSR read gives up at ten seconds (`$lib/api`'s call()), so the most
+ *  five. The SSR read gives up at ten seconds (`#lib/api`'s call()), so the most
  *  expensive pages are the first to cross it, and they cross it as a 500: on 2026-09-20
  *  every one of the day's 40 server errors on /jobs carried a `page=`, clustered at
  *  486-500 — the deepest pages that existed. Nothing was broken; they were merely the
@@ -74,6 +74,20 @@ export function parsePage(params: URLSearchParams): number {
   const page = Number(raw);
   if (page < 1) return 1;
   return page;
+}
+
+/** The page a freshly mounted feed should show, given the page its route loaded
+ *  (`routePage`, parsed from `routeSearch`) and what the address bar holds.
+ *
+ *  The two disagree after a back/forward onto an entry whose filters were written by
+ *  shallow routing: SvelteKit re-runs the route's `load` for the URL that entry was
+ *  ORIGINALLY navigated to — page 3 of a broad search, say — while the address bar
+ *  carries the filters applied since, and those writes never carry a page. Resuming
+ *  page 3 of the narrowed search asks for rows past its end and draws an empty feed.
+ *  The address bar is the truth, so when it differs the page comes from there. */
+export function resumePage(routeSearch: string, addressSearch: string, routePage: number): number {
+  if (routeSearch === addressSearch) return routePage;
+  return parsePage(new URLSearchParams(addressSearch));
 }
 
 /** Whether `page` is one the feed window reaches at all — the check a listing `load`

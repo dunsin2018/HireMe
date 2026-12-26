@@ -1,55 +1,39 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
-  import { page } from '$app/state';
-  import { replaceState } from '$app/navigation';
   import { FileText } from '@lucide/svelte';
-  import { api, ApiError } from '$lib/api';
-  import { tablist } from '$lib/actions/tablist';
-  import { AsyncData } from '$lib/asyncData.svelte';
+  import { api, ApiError } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
   import type {
     IncomingReferralRequest,
     ReferralOffer,
     ReferralRequestStatus,
     SeekerReferralRequest,
-  } from '$lib/types';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t, tokenLabel } from '$lib/i18n/t';
-  import { companyLogoUrl } from '$lib/logo';
-  import { Button, ConfirmDialog, EntityLogo, FormField, Table } from '$lib/ui';
-  import { isLinkedInUrl, timeAgo } from '$lib/utils';
+  } from '#lib/types.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t, tokenLabel } from '#lib/i18n/t.js';
+  import { companyLogoUrl } from '#lib/logo.js';
+  import { Button, ConfirmDialog, EntityLogo, FormField, Table } from '#lib/ui/index.js';
+  import { isLinkedInUrl, timeAgo } from '#lib/utils.js';
   import CompanyPicker from './CompanyPicker.svelte';
   import { messages } from './ReferralsView.messages';
   import States from './States.svelte';
 
   const s = $derived(t(messages, locale()));
 
-  type Tab = 'requests' | 'offers' | 'incoming';
-  const tabs: Tab[] = ['requests', 'offers', 'incoming'];
-
-  // Open on the tab named in `?tab=` so deep-links land right — notably the
-  // "new referral request" ping, which links approved referrers to `?tab=incoming`.
-  function readTab(): Tab {
-    // Not `t` — that name is the catalog resolver imported above.
-    const requested = page.url.searchParams.get('tab');
-    return tabs.includes(requested as Tab) ? (requested as Tab) : 'requests';
-  }
-  let tab = $state<Tab>(readTab());
-  function selectTab(next: Tab) {
-    if (next === tab) return;
-    tab = next;
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- in-place query write to the current pathname; there is no route to resolve
-    replaceState(`${page.url.pathname}?tab=${next}`, {});
-  }
+  // One pane per route: asking for a referral is Job search (/my/referrals), offering one
+  // and answering requests is the Referrer workspace (/offers, /incoming). They were three
+  // tabs of one page, which put two roles side by side.
+  let { tab }: { tab: 'requests' | 'offers' | 'incoming' } = $props();
 
   const requests = new AsyncData<SeekerReferralRequest[]>([]);
   const offers = new AsyncData<ReferralOffer[]>([]);
   const incoming = new AsyncData<IncomingReferralRequest[]>([]);
 
   onMount(() => {
-    void requests.run(() => api.listMyReferralRequests());
-    void offers.run(() => api.listMyReferralOffers());
-    void incoming.run(() => api.listIncomingReferrals());
+    if (tab === 'requests') void requests.run(() => api.listMyReferralRequests());
+    else if (tab === 'offers') void offers.run(() => api.listMyReferralOffers());
+    else void incoming.run(() => api.listIncomingReferrals());
   });
 
   // Status pill treatment shared by request rows and inbox cards.
@@ -67,15 +51,16 @@
   // ── Offer to refer ──────────────────────────────────────────────────────
   let offerOpen = $state(false);
   let offerSlug = $state('');
+  const uid = $props.id();
+  const offerCompanyId = `${uid}-offer-company`;
+  const offerFormId = `${uid}-offer-form`;
   let offerLinkedin = $state('');
   let offerFile = $state<FileList | null>(null);
   let offerBusy = $state(false);
   let offerError = $state<string | null>(null);
 
   const offerLinkedinValid = $derived(isLinkedInUrl(offerLinkedin));
-  const canSubmitOffer = $derived(
-    offerSlug.trim() !== '' && offerLinkedinValid && !!offerFile?.[0],
-  );
+  const canSubmitOffer = $derived(offerSlug.trim() !== '' && offerLinkedinValid && !!offerFile?.[0]);
 
   function offerErrorMessage(err: unknown): string {
     if (err instanceof ApiError) {
@@ -146,33 +131,6 @@
   }
 </script>
 
-<div class="flex items-center justify-between gap-4">
-  <!-- use:tablist is what makes role="tablist" true. Without it the group announces
-       itself as one widget and then cannot be stepped through: every tab stays in the
-       Tab sequence and the arrow keys do nothing — the promise without the behaviour. -->
-  <div class="flex gap-1 border-b border-border" role="tablist" use:tablist={tab}>
-    {#each tabs as id (id)}
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === id}
-        onclick={() => selectTab(id)}
-        class={[
-          '-mb-px border-b-2 px-3 py-2.5 text-sm font-semibold',
-          tab === id ? 'border-brand text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-        ]}
-      >
-        {s.tabs[id]}
-        {#if id === 'incoming' && incoming.value.length > 0}
-          <span class="ml-1.5 rounded-full bg-brand px-1.5 py-0.5 text-xs font-bold text-brand-foreground">
-            {incoming.value.length}
-          </span>
-        {/if}
-      </button>
-    {/each}
-  </div>
-</div>
-
 <!-- ── My requests ── -->
 {#if tab === 'requests'}
   {#if requests.status === 'loading'}
@@ -184,7 +142,7 @@
   {:else}
     <Table class="mt-4">
       {#snippet header()}
-        <tr class="text-xs uppercase tracking-wide text-muted-foreground">
+        <tr class="text-xs text-muted-foreground">
           <th class="pb-2 pr-4 text-left font-semibold">{s.requests.columns.company}</th>
           <th class="pb-2 pr-4 text-left font-semibold">{s.requests.columns.cvShared}</th>
           <th class="pb-2 pr-4 text-left font-semibold">{s.requests.columns.status}</th>
@@ -194,7 +152,10 @@
       {#each requests.value as r (r.id)}
         <tr class="border-t border-border">
           <td class="py-3 pr-4 font-medium">
-            <a href={resolve('/companies/[slug]', { slug: r.company_slug })} class="flex items-center gap-2 hover:underline">
+            <a
+              href={resolve('/companies/[slug]', { slug: r.company_slug })}
+              class="flex items-center gap-2 hover:underline"
+            >
               <EntityLogo
                 name={r.company_name || r.company_slug}
                 src={companyLogoUrl(r.company_name || r.company_slug) ?? undefined}
@@ -219,27 +180,35 @@
     <p class="mt-4 text-xs text-muted-foreground">{s.requests.footnote}</p>
   {/if}
 
-<!-- ── Offers to refer ── -->
+  <!-- ── Offers to refer ── -->
 {:else if tab === 'offers'}
   <div class="mt-4 flex items-center justify-between">
     <p class="text-sm text-muted-foreground">{s.offers.lead}</p>
-    <Button variant="primary" size="sm" onclick={() => (offerOpen = !offerOpen)}>
+    <Button
+      variant="primary"
+      size="sm"
+      aria-expanded={offerOpen}
+      aria-controls={offerFormId}
+      onclick={() => (offerOpen = !offerOpen)}
+    >
       {s.offers.openForm}
     </Button>
   </div>
 
   {#if offerOpen}
-    <form onsubmit={submitOffer} class="mt-3 flex flex-col gap-3 rounded-lg border border-border p-4">
+    <form id={offerFormId} onsubmit={submitOffer} class="mt-3 flex flex-col gap-3 rounded-lg border border-border p-4">
       <div class="flex flex-col gap-1.5 text-sm">
-        <span class="font-medium">{s.offers.companyLabel}</span>
-        <CompanyPicker onSelect={(c) => (offerSlug = c?.slug ?? '')} />
-        <span class="text-xs text-muted-foreground">{s.offers.companyHint}</span>
+        <label for={offerCompanyId} class="font-medium">{s.offers.companyLabel}</label>
+        <CompanyPicker
+          id={offerCompanyId}
+          aria-describedby="{offerCompanyId}-hint"
+          onSelect={(c) => (offerSlug = c?.slug ?? '')}
+        />
+        <span id="{offerCompanyId}-hint" class="text-xs text-muted-foreground">{s.offers.companyHint}</span>
       </div>
       <FormField
         label={s.offers.linkedinLabel}
-        error={offerLinkedin.trim() !== '' && !offerLinkedinValid
-          ? s.offers.linkedinInvalid
-          : undefined}
+        error={offerLinkedin.trim() !== '' && !offerLinkedinValid ? s.offers.linkedinInvalid : undefined}
         hint={s.offers.linkedinHint}
       >
         {#snippet children({ id, describedBy, invalid })}
@@ -285,7 +254,10 @@
             size="xs"
           />
           <span class="min-w-0 truncate font-medium">{o.company_name || o.company_slug}</span>
-          <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold {offerPill[o.status] ?? 'bg-muted text-muted-foreground'}">
+          <span
+            class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold {offerPill[o.status] ??
+              'bg-muted text-muted-foreground'}"
+          >
             {tokenLabel(s.offers.status, o.status)}
           </span>
           <Button
@@ -302,7 +274,7 @@
     </ul>
   {/if}
 
-<!-- ── Incoming ── -->
+  <!-- ── Incoming ── -->
 {:else}
   {#if incoming.status === 'loading'}
     <States state="loading" />
@@ -327,15 +299,20 @@
                 {req.company_name || req.company_slug}
               </span>
             </b>
-            <span class="shrink-0 text-xs text-muted-foreground">{req.created_at ? timeAgo(req.created_at, locale()) : ''}</span>
+            <span class="shrink-0 text-xs text-muted-foreground"
+              >{req.created_at ? timeAgo(req.created_at, locale()) : ''}</span
+            >
           </div>
           <div class="mt-1.5 flex flex-wrap items-center gap-2 text-sm">
             <span>{s.incoming.contactLabel}</span>
-            {#if req.contact_telegram}<code class="rounded bg-muted px-1.5 py-0.5 text-xs">{req.contact_telegram}</code>{/if}
+            {#if req.contact_telegram}<code class="rounded bg-muted px-1.5 py-0.5 text-xs">{req.contact_telegram}</code
+              >{/if}
             {#if req.contact_email}<code class="rounded bg-muted px-1.5 py-0.5 text-xs">{req.contact_email}</code>{/if}
             {#if req.linkedin_url}
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external LinkedIn URL, not an internal route -->
-              <a href={req.linkedin_url} target="_blank" rel="noopener" class="text-brand-strong hover:underline">{s.incoming.linkedin}</a>
+              <a href={req.linkedin_url} target="_blank" rel="noopener" class="text-brand-strong hover:underline"
+                >{s.incoming.linkedin}</a
+              >
             {/if}
           </div>
           {#if req.note}<p class="mt-1 text-sm italic text-muted-foreground">“{req.note}”</p>{/if}

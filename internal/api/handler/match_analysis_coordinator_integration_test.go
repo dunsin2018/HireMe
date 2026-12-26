@@ -10,7 +10,6 @@ package handler
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,17 +22,18 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // blockingFitModel blocks the FIRST GenerateContent call (Stage 1) until release is closed, so
@@ -160,6 +160,8 @@ type asyncCall struct {
 
 // startStream issues a GET to path with the caller's auth cookie in a goroutine, returning
 // immediately so the test can interleave a second concurrent call before this one completes.
+// The request carries the SPA's same-origin Fetch Metadata stamp: a cookie request without
+// it is refused by the route before any coordinator behaviour is exercised.
 func startStream(t *testing.T, app *fiber.App, path, token string) *asyncCall {
 	t.Helper()
 	call := &asyncCall{done: make(chan struct{})}
@@ -167,6 +169,7 @@ func startStream(t *testing.T, app *fiber.App, path, token string) *asyncCall {
 		defer close(call.done)
 		req := httptest.NewRequest(fiber.MethodGet, path, nil)
 		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		req.Header.Set(headerSecFetchSite, secFetchSiteSameOrigin)
 		resp, err := app.Test(req, 5000)
 		if err != nil {
 			t.Errorf("stream request %s: %v", path, err)
@@ -236,7 +239,7 @@ func TestMatchAnalysisCoordinatorEnsureCachedAnalysisLeadsStreamFollows(t *testi
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	registerEnsureRoute(app, h, userID, job)
-	app.Get("/api/v1/jobs/:slug/fit/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
+	app.Get("/api/v1/jobs/:slug/match-analysis/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
 
 	ensure := startEnsure(t, app)
 	select {
@@ -245,7 +248,7 @@ func TestMatchAnalysisCoordinatorEnsureCachedAnalysisLeadsStreamFollows(t *testi
 		t.Fatal("autopilotAnalysis.ensure never started its compute")
 	}
 
-	stream := startStream(t, app, "/api/v1/jobs/"+coordinatorJobSlug("a", 0)+"/fit/stream", token)
+	stream := startStream(t, app, "/api/v1/jobs/"+coordinatorJobSlug("a", 0)+"/match-analysis/stream", token)
 	waitStillRunning(t, stream, 200*time.Millisecond, "the follower stream returned before the leader was released")
 
 	close(model.release)
@@ -328,9 +331,9 @@ func TestMatchAnalysisCoordinatorStreamLeadsEnsureCachedAnalysisFollowsAndLeader
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	registerEnsureRoute(app, h, userID, job)
-	app.Get("/api/v1/jobs/:slug/fit/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
+	app.Get("/api/v1/jobs/:slug/match-analysis/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
 
-	stream := startStream(t, app, "/api/v1/jobs/"+coordinatorJobSlug("b", 0)+"/fit/stream", token)
+	stream := startStream(t, app, "/api/v1/jobs/"+coordinatorJobSlug("b", 0)+"/match-analysis/stream", token)
 
 	select {
 	case <-model.started:
@@ -399,12 +402,12 @@ func TestMatchAnalysisCoordinatorSecondStreamNeverSeesAnalysisUnavailable(t *tes
 	const iterations = 15
 	for i := 0; i < iterations; i++ {
 		jobID := seedCoordinatorJob(t, pool, "cc", i)
-		path := "/api/v1/jobs/" + coordinatorJobSlug("cc", i) + "/fit/stream"
+		path := "/api/v1/jobs/" + coordinatorJobSlug("cc", i) + "/match-analysis/stream"
 
 		model := newBlockingFitModel()
 		h := newCoordinatorHandlers(pool, queries, store, model)
 		app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-		app.Get("/api/v1/jobs/:slug/fit/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
+		app.Get("/api/v1/jobs/:slug/match-analysis/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
 
 		leader := startStream(t, app, path, token)
 		select {
@@ -501,8 +504,8 @@ func TestMatchAnalysisCoordinatorFollowerNeverServesStaleAnalysisAfterFailedReco
 	token, _ := iss.Issue(userID, testTokenVersion)
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/jobs/:slug/fit/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
-	path := "/api/v1/jobs/" + coordinatorJobSlug("d", 0) + "/fit/stream"
+	app.Get("/api/v1/jobs/:slug/match-analysis/stream", auth.RequireAuth(iss, testVersions), markPaidAI(plan.FeatureFit), h.StreamMatchAnalysis)
+	path := "/api/v1/jobs/" + coordinatorJobSlug("d", 0) + "/match-analysis/stream"
 
 	leader := startStream(t, app, path, token)
 	select {

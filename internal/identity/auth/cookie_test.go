@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -98,5 +99,70 @@ func TestClearTokenCookieEmptyDomainSingle(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(scs[0]), "domain=") {
 		t.Fatalf("expected host-only clear, got %q", scs[0])
+	}
+}
+
+func TestBrowserOriginsIncludesExactServedHosts(t *testing.T) {
+	got := BrowserOrigins("http://localhost:5173/", []string{".hiremetoday.ca"}, " Apply.HireMeToday.Ca ", "", "*.hiremetoday.ca", "https://invalid.example")
+	want := []string{"http://localhost:5173", "https://hiremetoday.ca", "https://apply.hiremetoday.ca"}
+	if len(got) != len(want) {
+		t.Fatalf("origins = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("origin %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+// checkAttrs parses a Set-Cookie header and fails unless it is the session cookie with
+// HttpOnly, SameSite=Lax, Path "/" exactly, and Secure equal to secure.
+func checkAttrs(t *testing.T, what, header string, secure bool) {
+	t.Helper()
+	c, err := http.ParseSetCookie(header)
+	if err != nil {
+		t.Errorf("%s %q: %v", what, header, err)
+		return
+	}
+	if c.Name != CookieName || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Secure != secure {
+		t.Errorf("%s %q: want %s HttpOnly SameSite=Lax Path=/ Secure=%v", what, header, CookieName, secure)
+	}
+}
+
+// The session JWT cookie's only XSS/CSRF defence is HttpOnly + SameSite=Lax (+ Secure
+// in prod); pin them on the set and on both logout clears, with and without secure.
+func TestSessionCookieAttributes(t *testing.T) {
+	checkAttrs(t, "session cookie", setCookieHeader(t, ".hiremetoday.ca"), true)
+	clears := clearCookieHeaders(t, ".hiremetoday.ca")
+	if len(clears) != 2 {
+		t.Fatalf("expected 2 clears, got %q", clears)
+	}
+	for _, sc := range clears {
+		checkAttrs(t, "clear cookie", sc, true)
+	}
+
+	// Dev http path: no Secure on the set or the clear.
+	app := fiber.New()
+	app.Get("/set", func(c *fiber.Ctx) error {
+		SetTokenCookie(c, "tok", time.Hour, false, "")
+		return nil
+	})
+	app.Get("/clear", func(c *fiber.Ctx) error {
+		ClearTokenCookie(c, false, ".hiremetoday.ca")
+		return nil
+	})
+	for path, n := range map[string]int{"/set": 1, "/clear": 2} {
+		resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), "GET", path, nil))
+		if err != nil {
+			t.Fatalf("test request failed: %v", err)
+		}
+		_ = resp.Body.Close()
+		scs := resp.Header.Values("Set-Cookie")
+		if len(scs) != n {
+			t.Fatalf("insecure %s: expected %d Set-Cookie headers, got %q", path, n, scs)
+		}
+		for _, sc := range scs {
+			checkAttrs(t, "insecure "+path, sc, false)
+		}
 	}
 }

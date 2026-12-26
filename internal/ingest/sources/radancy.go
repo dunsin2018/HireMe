@@ -3,16 +3,15 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
-// radancy adapts Radancy (TalentBrew) career sites. The board is the career-site host
-// (e.g. "careers.ing.com"). The site's sitemap.xml enumerates the pages; each job page is
-// server-rendered HTML carrying a schema.org JobPosting ld+json block, so the description
-// comes from a per-job detail fetch (bounded-concurrency), like the other detail adapters
-// (successfactors, icims).
+// radancy adapts Radancy (TalentBrew) career sites. The board is the career-site host (e.g.
+// "careers.ing.com"). The site's sitemap.xml enumerates the pages; each job page is server-rendered
+// HTML carrying a schema.org JobPosting ld+json block, so the description comes from a per-job
+// detail fetch (bounded concurrency).
 
 // radancyHTTP is the transport radancy needs: an XML sitemap plus HTML detail pages.
 type radancyHTTP interface {
@@ -64,7 +63,7 @@ func (s radancy) detail(ctx context.Context, e CompanyEntry, loc string) (Job, b
 
 	// jobLocationType is the authoritative remote signal when present; isRemote is only a
 	// fallback. WorkMode carries the structured signal alone, set only from TELECOMMUTE.
-	remote := p.JobLocationType == "TELECOMMUTE"
+	remote := IsTelecommute(p.JobLocationType)
 
 	return Job{
 		ExternalID:  radancyJobID(loc),

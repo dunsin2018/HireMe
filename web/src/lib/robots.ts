@@ -43,11 +43,25 @@
 // asked for. The page carries `noindex, nofollow` for the same reason — see
 // routes/signin/+page.svelte, which is the half of this that reaches a crawler
 // that does not read robots.txt at all.
+//
+// /companies/*/closed is the discussion shape again: a tab linked from every
+// company page, one SSR render (and a Postgres page of closed rows) per company
+// per page number, of postings nobody can apply to. The page is noindex already;
+// this keeps the crawl budget off it too. The postings' own pages stay crawlable.
 export const DISALLOWED = [
   '/my/',
+  // Interview buddies: signed-in and private like /my, outside it for the width.
+  '/buddies',
   '/signin',
   '/jobs/*/discussion',
   '/companies/*/discussion',
+  '/companies/*/closed',
+  // A redirect to LinkedIn linked from every job page: nothing to index, and each
+  // fetch costs two API reads (the job and its company).
+  '/jobs/*/people',
+  // The outbound click redirect: it answers 302 to an employer, and a crawler that follows it
+  // would record itself as a click on every job.
+  '/api/v1/go/',
 ];
 
 // Search crawlers additionally lose /api/, and only they. The invitation in the
@@ -74,10 +88,7 @@ const group = (agent: string, disallowed: readonly string[]) =>
 // form to Google — which is why the two lists are composed here rather than written
 // out twice.
 export function robotsBody(origin: string): string {
-  const groups = [
-    group('*', DISALLOWED),
-    ...SEARCH_CRAWLERS.map((agent) => group(agent, SEARCH_CRAWLER_DISALLOWED)),
-  ];
+  const groups = [group('*', DISALLOWED), ...SEARCH_CRAWLERS.map((agent) => group(agent, SEARCH_CRAWLER_DISALLOWED))];
 
   return `${groups.join('\n\n')}
 

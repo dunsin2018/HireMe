@@ -3,8 +3,8 @@ package ojcp
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/job/ghost"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/job/ghost"
 )
 
 // These tests walk the REAL vocabularies rather than a list written here. A test that

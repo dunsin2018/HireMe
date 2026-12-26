@@ -26,11 +26,10 @@ describe('dropdownRows', () => {
   // The free-text row is last because it is the fallback, and absent on an empty box
   // because there is no text to offer searching for.
   it('offers the free-text row last, and only with text to search', () => {
-    expect(dropdownRows({ suggestions: [], jobs: [], companies: [], text: 'x' }).at(-1)?.kind).toBe(
-      'text',
-    );
-    expect(dropdownRows({ suggestions: [suggestion('a')], jobs: [], companies: [], text: '  ' })
-      .map((r) => r.kind)).toEqual(['suggestion']);
+    expect(dropdownRows({ suggestions: [], jobs: [], companies: [], text: 'x' }).at(-1)?.kind).toBe('text');
+    expect(
+      dropdownRows({ suggestions: [suggestion('a')], jobs: [], companies: [], text: '  ' }).map((r) => r.kind),
+    ).toEqual(['suggestion']);
   });
 
   // A pasted URL is not text anybody wrote to be searched for: the sections behind it
@@ -113,8 +112,7 @@ describe('dropdownRows', () => {
 // none of them anything to do with the query, and enough to make the whole dropdown
 // look broken.
 describe('namedCompanies', () => {
-  const named = (...names: string[]) =>
-    names.map((name) => ({ name, slug: name })) as unknown as CompanyListItem[];
+  const named = (...names: string[]) => names.map((name) => ({ name, slug: name })) as unknown as CompanyListItem[];
 
   it('drops a company the query does not name', () => {
     const got = namedCompanies(named('Energise.pro', 'CLOVERDALE FOODS CO'), 'product own');
@@ -150,9 +148,7 @@ describe('namedCompanies', () => {
   // exception keeps the test describing what the system does.
   it('judges by the whole name, article and all', () => {
     expect(namedCompanies(named('The Reject Shop'), 'reject')).toEqual([]);
-    expect(namedCompanies(named('The Reject Shop'), 'the reject').map((c) => c.name)).toEqual([
-      'The Reject Shop',
-    ]);
+    expect(namedCompanies(named('The Reject Shop'), 'the reject').map((c) => c.name)).toEqual(['The Reject Shop']);
   });
 
   it('keeps the longer spellings of a company the query starts', () => {
@@ -167,5 +163,30 @@ describe('namedCompanies', () => {
   it('caps how many survive', () => {
     const got = namedCompanies(named('Googol A', 'Googol B', 'Googol C', 'Googol D'), 'googol', 3);
     expect(got).toHaveLength(3);
+  });
+});
+
+describe('dropdownRows in operator mode', () => {
+  const option = (value: string) => ({ key: 'company' as const, value, label: value, id: value });
+
+  // Inside `company:` the visitor is choosing a company, so the other sections — and
+  // the free-text row, which would search the half-typed operator as words — are noise.
+  it('shows only the operator options', () => {
+    const rows = dropdownRows({
+      suggestions: [suggestion('a')],
+      jobs: [job('j')],
+      companies: [company('c')],
+      text: 'company:goo',
+      operator: [option('Google'), option('Goodyear')],
+    });
+    expect(rows.map((r) => r.kind)).toEqual(['operator', 'operator']);
+    expect(rows.map((r) => r.key)).toEqual(['o:company:Google', 'o:company:Goodyear']);
+    expect(rows[0]?.first).toBe(true);
+  });
+
+  it('shows nothing rather than the ordinary panel when no option matches', () => {
+    expect(dropdownRows({ suggestions: [suggestion('a')], jobs: [], companies: [], text: 'x', operator: [] })).toEqual(
+      [],
+    );
   });
 });

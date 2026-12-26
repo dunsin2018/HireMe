@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { Check, Loader2, Mic, X } from '@lucide/svelte';
-  import { canRecord, pickContainer, MAX_RECORDING_MS } from '$lib/assistant/dictation';
-  import { transcribe, TranscriptionUnavailable } from '$lib/assistant/speech';
+  import { canRecord, pickContainer, MAX_RECORDING_MS } from '#lib/assistant/dictation.js';
+  import { transcribe, TranscriptionUnavailable } from '#lib/assistant/speech.js';
 
   // Dictation for the composer: record, transcribe, hand the words back. It never
   // sends anything — a transcription is a guess about what was said, and a wrong guess
@@ -13,11 +13,13 @@
   // and making sure every one of them is released on every way out.
   let {
     disabled = false,
+    transcribeAudio = transcribe,
     onTranscript,
     onError,
     onUnavailable,
   }: {
     disabled?: boolean;
+    transcribeAudio?: typeof transcribe;
     /** The words. Appended to the draft by the host; never sent. */
     onTranscript: (text: string) => void;
     /** Something the caller can act on: a denied permission, a failed upload. */
@@ -32,6 +34,8 @@
 
   let phase = $state<Phase>('idle');
   let elapsedMs = $state(0);
+  let requesting = $state(false);
+  let disposed = false;
 
   // Device handles and timers. Deliberately NOT $state: nothing renders from them, and
   // making a MediaStream deeply reactive would proxy an object the browser owns.
@@ -91,45 +95,52 @@
   }
 
   async function start() {
-    if (disabled || phase !== 'idle') return;
+    if (disabled || requesting || phase !== 'idle') return;
     const container = pickContainer((type) => MediaRecorder.isTypeSupported(type));
     if (!container) {
       onError('This browser cannot record audio in a format we can transcribe.');
       return;
     }
+    requesting = true;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
     } catch {
-      onError('The microphone is unavailable — check this site’s permission for it.');
+      if (!disposed) onError('The microphone is unavailable — check this site’s permission for it.');
+      return;
+    } finally {
+      requesting = false;
+    }
+    if (disposed) {
+      release();
       return;
     }
 
     chunks = [];
     keeping = false;
     recorder = new MediaRecorder(stream, { mimeType: container.mimeType });
-    recorder.ondataavailable = (event) => {
+    recorder.addEventListener('dataavailable', (event) => {
       if (event.data.size > 0) chunks.push(event.data);
-    };
+    });
     // Without this a recorder that fails mid-capture leaves the component stuck in
     // `recording` with the microphone still open and no control that ends it.
-    recorder.onerror = () => {
+    recorder.addEventListener('error', () => {
       keeping = false;
       release();
       recorder = null;
       chunks = [];
       phase = 'idle';
       onError('The recording stopped unexpectedly.');
-    };
-    recorder.onstop = () => {
+    });
+    recorder.addEventListener('stop', () => {
       release();
       const captured = chunks;
       chunks = [];
       recorder = null;
       if (keeping) void send(captured, container);
       else phase = 'idle';
-    };
+    });
     recorder.start();
     phase = 'recording';
 
@@ -147,7 +158,7 @@
   function stop(keep: boolean) {
     if (phase !== 'recording') return;
     keeping = keep;
-    // Ask the recorder to stop rather than tearing down here: `onstop` is where the
+    // Ask the recorder to stop rather than tearing down here: the `stop` event is where the
     // captured chunks arrive, and releasing the stream first would lose the tail.
     recorder?.stop();
   }
@@ -155,11 +166,12 @@
   async function send(captured: Blob[], container: { mimeType: string; filename: string }) {
     phase = 'transcribing';
     try {
-      const text = await transcribe(new Blob(captured, { type: container.mimeType }), container.filename);
+      const text = await transcribeAudio(new Blob(captured, { type: container.mimeType }), container.filename);
       // Silence transcribes to an empty string. Handing it on is harmless — the host
       // appends nothing — and reporting it as a failure would be a lie.
-      onTranscript(text);
+      if (!disposed) onTranscript(text);
     } catch (err) {
+      if (disposed) return;
       if (err instanceof TranscriptionUnavailable) onUnavailable();
       else onError(err instanceof Error ? err.message : 'Could not transcribe the recording.');
     } finally {
@@ -168,6 +180,7 @@
   }
 
   onDestroy(() => {
+    disposed = true;
     // Cancel rather than confirm: a component going away is not a decision to send.
     keeping = false;
     recorder?.stop();
@@ -224,7 +237,7 @@
     <button
       type="button"
       onclick={start}
-      disabled={disabled || phase === 'transcribing'}
+      disabled={disabled || requesting || phase === 'transcribing'}
       aria-label={phase === 'transcribing' ? 'Transcribing' : 'Dictate a message'}
       aria-busy={phase === 'transcribing'}
       title="Dictate a message"

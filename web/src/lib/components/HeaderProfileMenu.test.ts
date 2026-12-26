@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 // plugin, no DOM in vitest.config.ts).
 //
 // This is the desktop-only profile menu split off HeaderMenu's consolidated
-// dropdown (openspec/changes/split-header-profile-menu). What is worth pinning:
+// dropdown (openspec/changes/archive/2026-09-16-split-header-profile-menu). What is worth pinning:
 // the panel's item order (Log out must land where it is reachable without
 // scrolling — the whole reason for the split), that it reuses the same
 // overlay-coordination and close behaviors HeaderMenu already has, and that a
@@ -20,10 +20,9 @@ describe('HeaderProfileMenu', () => {
     expect(SOURCE).toContain('aria-expanded={open}');
   });
 
-  it('lists the panel items in order: Profile, account links, Submit a job, Moderation, Log out', () => {
+  it('lists the panel items in order: the workspace switcher, Submit a job, Moderation, Log out', () => {
     const order = [
-      "resolve('/my/profile')",
-      '{#each accountLinks as link',
+      '<WorkspaceSwitcher',
       "resolve('/submit')",
       'Submit a job',
       "resolve('/moderation')",
@@ -42,8 +41,11 @@ describe('HeaderProfileMenu', () => {
     expect(SOURCE).toContain('{#if isModerator}');
   });
 
-  it('imports the shared account-links data instead of redeclaring it', () => {
-    expect(SOURCE).toContain("import { accountLinks } from '$lib/headerAccountLinks'");
+  // The panel used to repeat every account section, which is why it needed to scroll. It
+  // lists workspaces now; the sections live in the sidebar of each.
+  it('renders the shared workspace switcher instead of listing the sections', () => {
+    expect(SOURCE).toContain("import WorkspaceSwitcher from './WorkspaceSwitcher.svelte'");
+    expect(SOURCE).not.toContain('visibleAccountNav');
   });
 
   it('closes on outside click, Escape, and navigation', () => {
@@ -53,16 +55,26 @@ describe('HeaderProfileMenu', () => {
   });
 
   it('coordinates with the other header overlays', () => {
-    expect(SOURCE).toContain("import { openedOverlay, closedOverlay } from '$lib/headerOverlay'");
+    expect(SOURCE).toContain("import { openedOverlay, closedOverlay } from '#lib/headerOverlay.js'");
     expect(SOURCE).toContain('openedOverlay(closeSelf)');
     expect(SOURCE).toContain('closedOverlay(closeSelf)');
   });
 
-  it('shows a direct Sign-in action with no dropdown when signed out', () => {
+  // Labelled from sm (the visitor's main action, not a utility glyph); the word is
+  // screen-reader-only on a phone, so the button keeps its accessible name at every width.
+  it('shows a labelled Sign-in action with no dropdown when signed out', () => {
     const signedOutBranch = SOURCE.slice(SOURCE.indexOf('{:else}'));
-    expect(signedOutBranch).toContain('aria-label="Sign in"');
+    expect(signedOutBranch).toContain('title="Sign in"');
+    expect(signedOutBranch).toMatch(/<LogIn[^>]*aria-hidden="true"[^>]*\/>/);
+    expect(signedOutBranch).toContain('<span class="max-sm:sr-only">Sign in</span>');
     expect(signedOutBranch).toContain('onclick={signIn}');
     expect(signedOutBranch).not.toContain('aria-haspopup="menu"');
+  });
+
+  // A first-time visitor on a phone had no sign-in control outside the menu: the whole
+  // component was hidden below sm. Only the signed-in profile trigger stays desktop-only.
+  it('hides itself on a phone only when signed in', () => {
+    expect(SOURCE).toContain("isAuthenticated() ? 'hidden sm:inline-flex' : 'inline-flex'");
   });
 });
 

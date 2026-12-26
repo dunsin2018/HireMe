@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { resolve } from '$app/paths';
-  import { currentUser } from '$lib/auth.svelte';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { format, t } from '$lib/i18n/t';
-  import { api } from '$lib/api';
-  import { formatMinorUnits } from '$lib/money';
-  import { Button, type ButtonVariant } from '$lib/ui';
+  import { currentUser } from '#lib/auth.svelte.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { format, t } from '#lib/i18n/t.js';
+  import { api } from '#lib/api.js';
+  import { formatMinorUnits } from '#lib/money.js';
+  import { Button, type ButtonVariant } from '#lib/ui/index.js';
   import { messages } from './PlanLimitLink.messages';
 
   // The one link every spent-daily-allowance message points to. `/my/plan` shows the
@@ -22,7 +22,12 @@
   // `variant` lets a caller whose surrounding chrome is already colored (AssistantChat's
   // destructive-styled plan-limit alert) ask for something that doesn't fight it, without
   // dulling the CTA everywhere else it sits on a neutral card.
-  let { variant = 'primary' }: { variant?: ButtonVariant } = $props();
+  //
+  // A new tab, because every surface showing this is mid-task — a tailoring dialog, an
+  // assistant conversation, an analysis — and Stripe returns a finished checkout to
+  // /my/plan, not to where the candidate started. The task stays open in its own tab
+  // for them to come back to once they've paid.
+  let { variant = 'cta' }: { variant?: ButtonVariant } = $props();
 
   const isFree = $derived((currentUser()?.tier ?? 'free') === 'free');
   const planHref = resolve('/my/plan');
@@ -47,9 +52,11 @@
 </script>
 
 {#if isFree}
-  <Button href={planHref} {variant} size="sm">
+  <Button href={planHref} target="_blank" {variant} size="sm">
     {proMonthlyLabel ? format(s.upgradeWithPrice, { price: `${proMonthlyLabel}/mo` }) : s.upgrade}
   </Button>
 {:else}
-  <a href={planHref} class="text-xs font-medium underline underline-offset-4">{s.seeYourPlan}</a>
+  <a href={planHref} target="_blank" rel="noopener noreferrer" class="text-xs font-medium underline underline-offset-4"
+    >{s.seeYourPlan}</a
+  >
 {/if}

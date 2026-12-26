@@ -70,3 +70,12 @@ func TestSearchRequestWithQFieldsSetsAttributesToSearchOn(t *testing.T) {
 		t.Errorf("AttributesToSearchOn = %v, want [title]", req.AttributesToSearchOn)
 	}
 }
+
+// No vector means no hybrid and no threshold: a plain keyword request.
+func TestBuildSearchRequestWithoutVectorsIsPlainKeyword(t *testing.T) {
+	req := buildSearchRequest(SearchParams{Query: "golang", Limit: 20})
+	if req.Hybrid != nil || req.Vector != nil || req.RankingScoreThreshold != 0 {
+		t.Errorf("request = hybrid %+v vector %v threshold %v, want a plain keyword request",
+			req.Hybrid, req.Vector, req.RankingScoreThreshold)
+	}
+}

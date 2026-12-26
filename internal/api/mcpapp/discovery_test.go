@@ -1,12 +1,13 @@
 package mcpapp
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The transport is STATELESS, and this file is why.
@@ -42,12 +43,13 @@ func post(t *testing.T, body string, headers map[string]string) *httptest.Respon
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/mcp", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set(AccountUserIDHeader, "42")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 
 	rec := httptest.NewRecorder()
-	Handler(readerThatFinds(t)).ServeHTTP(rec, req)
+	Handler(nil, "", readerThatFinds(t)).ServeHTTP(rec, req)
 	return rec
 }
 
@@ -115,8 +117,8 @@ func TestAStatelessCallerListsToolsWithoutAHandshake(t *testing.T) {
 		t.Fatalf("status = %d, want 200 — %s", rec.Code, rec.Body.String())
 	}
 	tools, ok := rpcResult(t, rec)["tools"].([]any)
-	if !ok || len(tools) != 10 {
-		t.Fatalf("got %d tools without a handshake, want 10", len(tools))
+	if !ok || len(tools) != 11 {
+		t.Fatalf("got %d tools without a handshake, want 11", len(tools))
 	}
 }
 
@@ -129,7 +131,7 @@ func TestTheHandshakeLifecycleStillWorks(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 — %s", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), `"name":"hireme"`) {
+	if !strings.Contains(rec.Body.String(), `"name":"HireMeToday"`) {
 		t.Errorf("initialize did not reach the server: %s", rec.Body.String())
 	}
 }
@@ -145,7 +147,7 @@ func TestAHandshakeClientCanStillListToolsInOneGo(t *testing.T) {
 		t.Fatalf("status = %d, want 200 — %s", rec.Code, rec.Body.String())
 	}
 	tools, ok := rpcResult(t, rec)["tools"].([]any)
-	if !ok || len(tools) != 10 {
-		t.Fatalf("got %d tools, want 10 — %s", len(tools), rec.Body.String())
+	if !ok || len(tools) != 11 {
+		t.Fatalf("got %d tools, want 11 — %s", len(tools), rec.Body.String())
 	}
 }

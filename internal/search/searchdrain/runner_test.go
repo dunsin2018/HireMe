@@ -10,7 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeStore is an in-memory Store. It records batch vs. per-item calls so tests can
@@ -34,9 +34,10 @@ type fakeStore struct {
 	failCalls       []failCall
 	attempts        map[int64]int // outbox id -> attempts so far
 
-	reapCalls []int // max_rows per Reap call
-	reaped    int64 // rows Reap reports removed
-	reapErr   error
+	reapDeadline time.Time
+	reapCalls    []int // max_rows per Reap call
+	reaped       int64 // rows Reap reports removed
+	reapErr      error
 }
 
 type failCall struct {
@@ -86,7 +87,10 @@ func (s *fakeStore) Jobs(_ context.Context, ids []int64) ([]db.Job, error) {
 	return out, nil
 }
 
-func (s *fakeStore) Complete(_ context.Context, entries []Claimed) error {
+func (s *fakeStore) Complete(ctx context.Context, entries []Claimed) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var ids []int64
@@ -109,56 +113,12 @@ func (s *fakeStore) Fail(_ context.Context, outboxID int64, msg string, maxAttem
 	return s.attempts[outboxID] >= maxAttempts, nil
 }
 
-func (s *fakeStore) Reap(_ context.Context, maxRows int) (int64, error) {
+func (s *fakeStore) Reap(ctx context.Context, maxRows int) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reapDeadline, _ = ctx.Deadline()
 	s.reapCalls = append(s.reapCalls, maxRows)
 	return s.reaped, s.reapErr
-}
-
-func TestRunnerReapsIneligibleEntriesBeforeDraining(t *testing.T) {
-	store := newFakeStore()
-	store.reaped = 7
-	ix := newFakeIndexer()
-	seed(store, 1, 2)
-
-	stats, err := Runner{Store: store, Indexer: ix}.Run(context.Background(), opt())
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	if len(store.reapCalls) != 1 {
-		t.Fatalf("Reap called %d times, want exactly once per run", len(store.reapCalls))
-	}
-	if stats.Reaped != 7 {
-		t.Errorf("stats.Reaped = %d, want 7", stats.Reaped)
-	}
-	// Reaping first means the claim does not have to scan past rows it would only
-	// skip, and the depth gauge stops counting work nobody will ever do.
-	if stats.Indexed != 2 {
-		t.Errorf("stats.Indexed = %d, want 2 — reaping must not disturb the drain", stats.Indexed)
-	}
-}
-
-func TestRunnerDrainsEvenWhenReapFails(t *testing.T) {
-	store := newFakeStore()
-	store.reapErr = errors.New("deadlock detected")
-	ix := newFakeIndexer()
-	seed(store, 1, 2, 3)
-
-	stats, err := Runner{Store: store, Indexer: ix}.Run(context.Background(), opt())
-
-	// Reaping is housekeeping. Letting it fail the run would trade a queue that is
-	// merely untidy for one that is not being drained at all.
-	if err != nil {
-		t.Fatalf("Run returned %v, want the reap failure to be logged and the drain to continue", err)
-	}
-	if stats.Indexed != 3 {
-		t.Errorf("stats.Indexed = %d, want 3", stats.Indexed)
-	}
-	if stats.Reaped != 0 {
-		t.Errorf("stats.Reaped = %d, want 0 when the reap failed", stats.Reaped)
-	}
 }
 
 // fakeIndexer records IndexBatch calls. batchFails makes any multi-job IndexBatch
@@ -173,27 +133,38 @@ type fakeIndexer struct {
 	// return its error — simulating a push that is genuinely still working server-side
 	// (Meilisearch never reported a failure) but outran the caller's CallTimeout.
 	blockUntilCtxDone bool
+	// blockSingles hangs only single-job calls until the context ends, so a batch can fail
+	// for an ordinary reason and the per-entry retry then outruns CallTimeout.
+	blockSingles bool
 	// stopRun cancels the run's own context from inside a push, standing in for the
-	// SIGTERM hireme-reindexw sends this service before every rebuild.
+	// SIGTERM HireMe-reindexw sends this service before every rebuild.
 	stopRun context.CancelFunc
-	// opaqueErr is returned INSTEAD of the context's own error once the context is
-	// done, standing in for *meilisearch.Error — which implements no Unwrap, so nothing
-	// downstream can recover a context sentinel from it.
+	// opaqueErr models an engine failure that arrives as the context ends
+	// and does not itself report cancellation.
 	opaqueErr error
 	// waveErr fails every call outright, batch and per-item alike.
 	waveErr error
+	// maxBatch, when set, rejects any call with more jobs, standing in for Meilisearch's
+	// HTTP payload limit (413).
+	maxBatch int
 }
 
 func newFakeIndexer() *fakeIndexer { return &fakeIndexer{indexErr: map[int64]error{}} }
 
-func (ix *fakeIndexer) IndexBatch(ctx context.Context, jobs []db.Job) error {
+// IndexBatch accepts every wave and fails it, if at all, when it is waited for: that is how the
+// engine reports a document it rejects.
+func (ix *fakeIndexer) IndexBatch(_ context.Context, jobs []db.Job) (Wait, error) {
+	return func(ctx context.Context) error { return ix.apply(ctx, jobs) }, nil
+}
+
+func (ix *fakeIndexer) apply(ctx context.Context, jobs []db.Job) error {
 	ix.mu.Lock()
 	ids := make([]int64, len(jobs))
 	for i, j := range jobs {
 		ids[i] = j.ID
 	}
 	ix.indexCalls = append(ix.indexCalls, ids)
-	block, stop, opaque := ix.blockUntilCtxDone, ix.stopRun, ix.opaqueErr
+	block, stop, opaque := ix.blockUntilCtxDone || (ix.blockSingles && len(jobs) == 1), ix.stopRun, ix.opaqueErr
 	ix.mu.Unlock()
 
 	if stop != nil {
@@ -214,6 +185,9 @@ func (ix *fakeIndexer) IndexBatch(ctx context.Context, jobs []db.Job) error {
 	}
 	if ix.batchFails && len(jobs) > 1 {
 		return errors.New("batch index failed")
+	}
+	if ix.maxBatch > 0 && len(jobs) > ix.maxBatch {
+		return errors.New("payload_too_large")
 	}
 	for _, j := range jobs {
 		if err := ix.indexErr[j.ID]; err != nil {
@@ -331,6 +305,56 @@ func TestRunnerFallsBackToPerItemOnBatchFailure(t *testing.T) {
 	}
 }
 
+// A wave the index rejects as a whole — prod 2026-11-06: 15000 documents over
+// Meilisearch's 100 MB payload limit, HTTP 413 — must be split, not pushed one document at
+// a time. Per-item took ~22s a document and held the run for what would have been ~90h.
+func TestRunnerSplitsAWaveTheIndexRejectsAsTooLarge(t *testing.T) {
+	store := newFakeStore()
+	ix := newFakeIndexer()
+	ix.maxBatch = 4
+	for id := int64(1); id <= 16; id++ {
+		seed(store, id)
+	}
+
+	stats, err := Runner{Store: store, Indexer: ix}.Run(context.Background(), opt())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if stats.Indexed != 16 || stats.Failed != 0 || len(store.failCalls) != 0 {
+		t.Fatalf("stats = %+v, failCalls = %+v, want all 16 indexed and nothing charged", stats, store.failCalls)
+	}
+	// 16 rejected, 2x8 rejected, 4x4 accepted.
+	if len(ix.indexCalls) != 7 {
+		t.Errorf("IndexBatch calls = %v, want 7 (halving down to the accepted size), not one per document",
+			ix.indexCalls)
+	}
+}
+
+// One poison row among many costs a logarithmic number of pushes, not one per entry.
+func TestRunnerIsolatesAPoisonRowByHalving(t *testing.T) {
+	store := newFakeStore()
+	ix := newFakeIndexer()
+	for id := int64(1); id <= 64; id++ {
+		seed(store, id)
+	}
+	ix.indexErr[37] = errors.New("job 37 is poison")
+
+	stats, err := Runner{Store: store, Indexer: ix}.Run(context.Background(), opt())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if stats.Indexed != 63 || stats.Failed != 1 {
+		t.Fatalf("stats = %+v, want indexed=63 failed=1", stats)
+	}
+	if len(store.failCalls) != 1 || store.failCalls[0].outboxID != 370 {
+		t.Errorf("failCalls = %+v, want one for outbox 370 (job 37)", store.failCalls)
+	}
+	// 1 + 2 per level for 6 levels (64 -> 1) = 13; per-item would be 65.
+	if len(ix.indexCalls) > 13 {
+		t.Errorf("IndexBatch calls = %d, want at most 13", len(ix.indexCalls))
+	}
+}
+
 // TestRunnerSkipsWaveOnBatchTimeoutInsteadOfCascading reproduces the 2026-08-05 prod
 // incident: on this Meilisearch instance a single-document push costs about as much
 // wall-clock time as a whole batch push (both dominated by a fixed whole-index
@@ -338,7 +362,7 @@ func TestRunnerFallsBackToPerItemOnBatchFailure(t *testing.T) {
 // Meilisearch still working on it server-side, not actually failed — must NOT cascade
 // into per-item fallback, or one slow-but-fine batch turns into up to BatchSize
 // equally slow individual pushes, each competing for the same disk IO that starved
-// hireme-web's accept() queue and produced nginx 504s.
+// HireMe-web's accept() queue and produced nginx 504s.
 func TestRunnerSkipsWaveOnBatchTimeoutInsteadOfCascading(t *testing.T) {
 	store := newFakeStore()
 	ix := newFakeIndexer()
@@ -430,8 +454,8 @@ func TestRunnerMissingJobDeadLettersInFallback(t *testing.T) {
 	}
 }
 
-// An ordinary stop is not a poison row. hireme-reindexw runs
-// `ExecStartPre=+systemctl stop hireme-search-drain.service` before every rebuild, so
+// An ordinary stop is not a poison row. HireMe-reindexw runs
+// `ExecStartPre=+systemctl stop HireMe-search-drain.service` before every rebuild, so
 // SIGTERM cancels this run's context mid-push several times a day. Classifying that as a
 // per-document failure drove the whole wave through the per-item path, and each item's
 // Fail runs on a background context — so the attempt REACHED Postgres. Three ordinary

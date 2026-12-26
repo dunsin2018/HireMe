@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -11,9 +10,10 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth"
+	"github.com/strelov1/freehire/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestListProvidersV2StructuredAndOmitsWebApple(t *testing.T) {
@@ -162,8 +162,9 @@ func TestPasswordReauthPreservesInfrastructureFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusServiceUnavailable {
-		t.Fatalf("status=%d, want 503", resp.StatusCode)
+	// A reported 500, never a 401 that would read as a wrong password.
+	if resp.StatusCode != fiber.StatusInternalServerError {
+		t.Fatalf("status=%d, want 500", resp.StatusCode)
 	}
 }
 

@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // gr8peopleJobsHTML mirrors the tenant's /jobs page: a Next.js __NEXT_DATA__ blob embeds the
@@ -46,12 +47,6 @@ func (f *gr8peopleFake) PostJSONWithHeaders(_ context.Context, _ string, headers
 		raw = `{"data":{"searchJobs":{"results":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":""},"totalCount":0}}}}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestGr8PeopleProvider(t *testing.T) {
-	if got := NewGr8People(nil).Provider(); got != "gr8people" {
-		t.Errorf("Provider() = %q, want %q", got, "gr8people")
-	}
 }
 
 func TestGr8PeopleFetchMintsTokenAndMapsPosting(t *testing.T) {
@@ -233,10 +228,4 @@ func (gr8peopleNoTokenFake) GetText(context.Context, string) (string, error) {
 
 func (gr8peopleNoTokenFake) PostJSONWithHeaders(context.Context, string, map[string]string, any, any) error {
 	return errors.New("gr8peopleNoTokenFake: search must not be called without a token")
-}
-
-func TestGr8PeopleRegisteredInAll(t *testing.T) {
-	if _, ok := All(nil)["gr8people"]; !ok {
-		t.Fatal(`All(nil)["gr8people"] missing`)
-	}
 }

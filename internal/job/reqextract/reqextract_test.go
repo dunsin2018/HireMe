@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ai/enrich"
+	"github.com/strelov1/freehire/internal/ai/enrich"
 )
 
 // req is the shorthand the table below reads in: "required" and "preferred" are the

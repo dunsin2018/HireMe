@@ -1,8 +1,8 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import { breadcrumbJsonLd, jsonLdScript } from '$lib/seo';
+  import Seo from '#lib/components/Seo.svelte';
+  import { breadcrumbJsonLd, jsonLdScript } from '#lib/seo.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -11,20 +11,20 @@
   const canonical = $derived(`${origin}/skills`);
   const count = (n: number) => n.toLocaleString('en-US');
   const description = $derived(
-    `Plain-language definitions for the ${count(data.total)} ${data.total === 1 ? 'skill' : 'skills'} hireme tags jobs with — what each one is, and who is hiring for it.`,
+    `Plain-language definitions for the ${count(data.total)} ${data.total === 1 ? 'skill' : 'skills'} HireMeToday tags jobs with — what each one is, and who is hiring for it.`,
   );
 
   const jsonLd = $derived(
     jsonLdScript([
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Skills', url: canonical },
       ]),
     ]),
   );
 </script>
 
-<Seo title="IT Skills Glossary · hireme" {description} {canonical} />
+<Seo title="IT Skills Glossary · HireMeToday" {description} {canonical} />
 <svelte:head>
   <!-- eslint-disable-next-line svelte/no-at-html-tags -- non-executable JSON-LD from jsonLdScript, which escapes `<` -->
   {@html jsonLd}
@@ -32,7 +32,7 @@
 
 <div class="mx-auto w-full max-w-4xl px-4 py-6">
   <nav class="mb-4 flex items-center gap-2 text-sm text-muted-foreground" aria-label="Breadcrumb">
-    <a href={resolve('/')} class="hover:underline">HireMe</a>
+    <a href={resolve('/')} class="hover:underline">HireMeToday</a>
   </nav>
 
   <header class="mb-8">
@@ -48,9 +48,7 @@
       <ul class="flex flex-wrap gap-x-4 gap-y-1">
         {#each group.skills as skill (skill.slug)}
           <li>
-            <a href={resolve('/skills/[slug]', { slug: skill.slug })} class="text-sm hover:underline"
-              >{skill.label}</a
-            >
+            <a href={resolve('/skills/[slug]', { slug: skill.slug })} class="text-sm hover:underline">{skill.label}</a>
           </li>
         {/each}
       </ul>

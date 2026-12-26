@@ -1,13 +1,13 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import JobsView from '$lib/components/JobsView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { formatSalary } from '$lib/insights';
-  import { categoryLabel, SENIORITY_LABELS, titleCase } from '$lib/labels';
-  import { breadcrumbJsonLd, collectionPageJsonLd, jobListItems, jsonLdScript } from '$lib/seo';
-  import { MIN_ENGLISH_COVERAGE } from '$lib/roleLandings';
-  import { Card, CountryFlag, Table } from '$lib/ui';
+  import JobsView from '#lib/components/JobsView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { formatSalary } from '#lib/insights.js';
+  import { categoryLabel, SENIORITY_LABELS, titleCase } from '#lib/labels.js';
+  import { breadcrumbJsonLd, collectionPageJsonLd, jobListItems, jsonLdScript } from '#lib/seo.js';
+  import { MIN_ENGLISH_COVERAGE } from '#lib/roleLandings.js';
+  import { Card, CountryFlag, Table } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -23,9 +23,7 @@
   const where = $derived(data.countryLabel);
   const heading = $derived(`${what} Jobs in ${where}`);
   const pageTitle = $derived(
-    data.pageNumber > 1
-      ? `${heading} — page ${data.pageNumber} · hireme`
-      : `${heading} · hireme`,
+    data.pageNumber > 1 ? `${heading} — page ${data.pageNumber} · HireMeToday` : `${heading} · HireMeToday`,
   );
 
   /** Facet distribution → the rows a strip renders, biggest first. */
@@ -48,7 +46,7 @@
     jsonLdScript([
       collectionPageJsonLd(heading, data.intro, canonical, jobListItems(data.initial.items, origin)),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Roles', url: `${origin}/roles` },
         { name: what, url: `${origin}/roles/${data.categorySlug}` },
         { name: heading, url: base },
@@ -65,7 +63,7 @@
 
 <div class="mx-auto w-full max-w-6xl px-4 py-6">
   <nav class="mb-4 flex items-center gap-2 text-sm text-muted-foreground" aria-label="Breadcrumb">
-    <a href={resolve('/')} class="hover:underline">HireMe</a>
+    <a href={resolve('/')} class="hover:underline">HireMeToday</a>
     <span>/</span>
     <a href={resolve('/roles')} class="hover:underline">Roles</a>
     <span>/</span>

@@ -7,16 +7,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 const testOrigin = "https://hiremetoday.ca"
 
 // sourceJobURL is the posting's URL as the SOURCE published it. What reaches a projection
-// is never this string: jobview.FromDomain runs outboundurl.Tag over it, so the served
-// value always carries utm_source. Tests that hand-built a jobview.Job skipped that and
-// asserted against a value production cannot produce — which is why every fixture here now
+// is never a hand-built literal: tests that built a jobview.Job skipped the read path's
+// derivations and asserted against a value production cannot produce — which is why every fixture here now
 // goes through jobview.FromRow, the same path a handler's data takes.
 const sourceJobURL = "https://boards.greenhouse.io/acme/jobs/4012"
 
@@ -89,7 +88,7 @@ func TestJobPostingFromSeparatesOurPageFromTheSourcesOwnLink(t *testing.T) {
 	// reader on our site, `official_job_url` is the employer's own posting.
 	posting := projector().JobPosting(openPosting(), nil)
 
-	wantOurs := testOrigin + "/jobs/senior-go-engineer-at-acme"
+	wantOurs := testOrigin + "/jobs/senior-go-engineer-at-acme?utm_source=ojcp&utm_medium=agent"
 	if posting.URL != wantOurs {
 		t.Errorf("url = %q, want %q", posting.URL, wantOurs)
 	}
@@ -107,7 +106,7 @@ func TestOfficialJobURLCarriesNoTrackingParameter(t *testing.T) {
 	if strings.Contains(posting.OfficialJobURL, "utm_source") {
 		t.Errorf("official_job_url carries our tracking parameter: %s", posting.OfficialJobURL)
 	}
-	// Our own page is where a tagged link belongs, and it is a hireme URL, so no tag is
+	// Our own page is where a tagged link belongs, and it is a HireMeToday URL, so no tag is
 	// added there either — but the distinction must not be lost.
 	if posting.URL == posting.OfficialJobURL {
 		t.Error("url and official_job_url collapsed into one value")
@@ -134,6 +133,23 @@ func TestOfficialJobURLIsAbsentForAnAggregatorSource(t *testing.T) {
 				t.Error("url is empty; the posting is still reachable through our page")
 			}
 		})
+	}
+}
+
+func TestCeruleanPostingLinksAndCreditsTheOriginal(t *testing.T) {
+	const listing = "https://ceruleanjobs.com/jobs/example-software-engineer/"
+	for _, employerURL := range []string{"", "https://employer.example/jobs/8"} {
+		row := openPostingRow()
+		row.Source, row.ExternalID, row.URL, row.ApplicationUrl = "cerulean", "example-software-engineer", listing, employerURL
+		posting := projector().JobPosting(viewOf(row), nil)
+		wantPage := testOrigin + "/jobs/" + row.PublicSlug + "?utm_source=ojcp&utm_medium=agent"
+		wantApply := testOrigin + "/api/v1/go/" + row.PublicSlug + "?src=ojcp"
+		if posting.URL != wantPage || !strings.Contains(posting.AgentNotes, "Listed on Cerulean: "+listing) || posting.OfficialJobURL != "" {
+			t.Fatalf("url=%q notes=%q official_job_url=%q", posting.URL, posting.AgentNotes, posting.OfficialJobURL)
+		}
+		if len(posting.ApplyPaths) != 1 || posting.ApplyPaths[0].URL != wantApply {
+			t.Fatalf("apply_paths=%+v, want counted HireMeToday redirect %q", posting.ApplyPaths, wantApply)
+		}
 	}
 }
 

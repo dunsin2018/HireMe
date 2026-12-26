@@ -13,10 +13,10 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/atscheck"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/candidate/atscheck"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/resume"
 )
 
 // fakeCVRenderer stands in for the Typst renderer: it records what it was asked to
@@ -222,7 +222,7 @@ func TestCVRegister_ATSDeltaIsCookieOnly(t *testing.T) {
 		key:    namedGate("key"),
 		cvKey:  namedGate("cvKey"),
 		cookie: namedGate("cookie"),
-	})
+	}, cvContract(&cvHandlers{}))
 
 	resp, err := app.Test(httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/cvs/"+uuid.New().String()+"/ats-delta", nil))
 	if err != nil {

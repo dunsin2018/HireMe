@@ -202,28 +202,6 @@ SELECT
     COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::float8 AS oldest_age_seconds
 FROM push_ticket_outbox;
 
--- name: BoardHealthMetrics :one
--- The ingest board fleet split into three mutually exclusive states, so the published
--- gauges sum to the fleet size and a stacked graph reads correctly.
---
--- Cooled takes precedence over failing. A board in cooldown always has failures behind it
--- (see internal/ingest/pipeline's CooldownFor), so counting it in both states would double-count
--- every cooled board and make the total exceed the fleet. Cooled is the more actionable
--- of the two: it means the board is currently NOT being crawled.
-SELECT
-    count(*) FILTER (
-        WHERE cooldown_until > now()
-    ) AS cooled,
-    count(*) FILTER (
-        WHERE (cooldown_until IS NULL OR cooldown_until <= now())
-          AND consecutive_failures > 0
-    ) AS failing,
-    count(*) FILTER (
-        WHERE (cooldown_until IS NULL OR cooldown_until <= now())
-          AND consecutive_failures = 0
-    ) AS healthy
-FROM board_health;
-
 -- name: NewestOpenJobCreatedAt :one
 -- When the catalogue last gained a posting, for the "ingest has stopped producing" signal.
 --
@@ -247,120 +225,111 @@ WHERE closed_at IS NULL AND NOT is_private
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
--- name: ProviderIngestHealth :many
--- Per-provider ingest health: when the provider's most recent board crawl succeeded, and
--- how its boards split across the same three states BoardHealthMetrics publishes fleet-wide.
+-- name: CatalogueFiguresMeasuredAt :one
+-- When cmd/rollup-stats last published the figures every public page quotes. A day's size is
+-- recorded only after the snapshot is stored, so the newest measured day dates the snapshot, and
+-- unlike the snapshot itself (Redis, 7 days) it does not expire.
 --
--- The two halves answer different questions and neither substitutes for the other.
+-- The run stays green when only that stage fails, so its exit code cannot report this: on
+-- 2026-12-22..24 the figures stood still for three days until a person looked.
 --
--- The timestamp says when data last ARRIVED. max() over a nullable column yields NULL for a
--- provider whose every board has never succeeded, and that NULL is rendered as an ABSENT
--- sample rather than a zero, because a Unix zero reads downstream as overdue since 1970.
--- So on the timestamp alone a provider is invisible in precisely the case where it is most
--- broken — gulftalent held 19,828 postings unrefreshed since 2026-07-07 with its systemd
--- timer disabled, and published no sample at all.
---
--- The state counts say whether anything is TRYING. Every provider board_health knows has a
--- row, so these always have a value, and "no healthy boards" is a predicate that fires for
--- the never-succeeded case as well as the stopped-succeeding one. It is also selective:
--- measured on prod 2026-09-01 it named 20 providers out of ~180, while a fleet whose
--- background is ~5% failing boards leaves a mostly-healthy provider like personio out.
---
--- The three states are mutually exclusive and carry BoardHealthMetrics' precedence rule
--- (cooled over failing), so they sum to the provider's board count and the fleet-wide
--- family stays the sum of these.
---
--- Reads board_health rather than the jobs table on purpose. The catalogue-side form of
--- the same question — max(last_seen_at) grouped by source over open jobs — measured 41s
--- and 2.1M buffer reads on prod (2026-09-01), a parallel sequential scan of 8M rows. This
--- file's header commits every query in it to never being why ingest waits, and the host
--- is disk-bound, so a once-a-minute scan of that size is exactly the thing it forbids.
--- The same measurement here reads 97k rows in 54ms.
-SELECT
-    provider,
-    max(last_success_at)::timestamptz AS last_success_at,
-    count(*) FILTER (
-        WHERE cooldown_until > now()
-    ) AS cooled,
-    count(*) FILTER (
-        WHERE (cooldown_until IS NULL OR cooldown_until <= now())
-          AND consecutive_failures > 0
-    ) AS failing,
-    count(*) FILTER (
-        WHERE (cooldown_until IS NULL OR cooldown_until <= now())
-          AND consecutive_failures = 0
-    ) AS healthy
-FROM board_health
-GROUP BY provider
-ORDER BY provider;
+-- NULL before the first measurement. Reconstructed days carry the time they were filled in.
+SELECT max(computed_at)::timestamptz AS measured_at
+FROM catalog_size_daily
+WHERE NOT reconstructed;
 
--- name: NotifyBacklogMetrics :one
--- The subscription-digest backlog: how many active subscriptions have something
--- undelivered, and how old the oldest undelivered match is.
+-- name: NotifyBacklogMetrics :many
+-- The subscription-digest backlog, split by whether the subscription can be delivered at
+-- all: how many active subscriptions have something undelivered, and how old the oldest
+-- undelivered match is, per value of `deliverable`.
 --
 -- The age is the signal that matters. A pass runs every five minutes, so in steady state
--- the oldest pending match is minutes old. An age that climbs without bound means some
--- subscription is never being served — which is not visible in the worker's own log,
--- because a starved subscription produces no failure: `notify` reported
--- `delivered=1 failed=0` for weeks while 1.14M matches sat undelivered and one
--- subscription's had never been claimed at all (2026-09-04, see docs/agents/notifications.md).
+-- the oldest pending match of a deliverable instant subscription is minutes old (an
+-- interval digest's, up to its interval; a daily digest's, up to a day). An age that climbs without bound means some subscription is never
+-- being served — which is not visible in the worker's own log, because a starved
+-- subscription produces no failure: `notify` reported `delivered=1 failed=0` for weeks while
+-- 1.14M matches sat undelivered and one subscription's had never been claimed at all
+-- (2026-09-04, see docs/agents/notifications.md).
 --
--- Both COALESCE to 0 rather than staying NULL: a drained backlog is a real measurement
--- that must publish an explicit zero, because an absent series is how the consuming alert
--- rules recognize a dead exporter.
+-- Stale matches (expired_at, migration 0193) are not pending, so the age is bounded by the
+-- notify worker's freshness window (3 days). A subscription that cannot be delivered at all
+-- — push with no device, an unlinked Telegram chat, a disabled webhook — holds matches up to
+-- that age and then lets them go, so before the split the one age sat at the window for
+-- good and said nothing. `deliverable = false` is that population; the alertable age is
+-- the `true` one.
+--
+-- The CASE is the SQL twin of recipient() in internal/engage/notify/notify.go, over the
+-- same live columns GetSubscriptionForDelivery reads (queries/subscription_delivery.sql), plus the
+-- account's "job alerts by email" switch, which ClaimSubscriptionMatches applies itself. Change
+-- one and change the other: a metric that disagrees with the sender about who is reachable
+-- would page on a subscription the sender correctly skips, or hide one it fails. Without the
+-- switch, whoever turned the emails off held the deliverable age at the freshness window.
+--
+-- A deliverability state with no pending subscription yields no row; cmd/queue-metrics
+-- publishes it as an explicit zero, because an absent series is how the consuming alert
+-- rules recognize a dead exporter. Aggregating matches per subscription first keeps the
+-- per-match work on subscription_matches_pending_matched_idx; measured on prod 2026-10-22
+-- (~40k pending matches, 64 pending subscriptions): 34ms.
+WITH pending AS (
+    SELECT m.subscription_id, min(m.matched_at) AS oldest_matched_at
+    FROM subscription_matches m
+    JOIN subscriptions ps ON ps.id = m.subscription_id
+    JOIN saved_searches pss ON pss.id = ps.saved_search_id
+    WHERE m.notified_at IS NULL AND m.failed_at IS NULL AND m.expired_at IS NULL
+      AND m.query_revision = pss.query_revision
+    GROUP BY m.subscription_id
+)
 SELECT
-    COALESCE(count(DISTINCT m.subscription_id), 0)::bigint AS pending_subscriptions,
-    COALESCE(EXTRACT(EPOCH FROM now() - min(m.matched_at)), 0)::float8 AS oldest_age_seconds
-FROM subscription_matches m
-JOIN subscriptions s ON s.id = m.subscription_id
-WHERE m.notified_at IS NULL AND m.failed_at IS NULL AND s.active;
+    (CASE s.channel
+        WHEN 'telegram' THEN u.banned_at IS NULL AND tl.chat_id IS NOT NULL
+        WHEN 'email'    THEN COALESCE(ns.alerts_email_enabled, true)
+                         AND mail_recipient(u.email, u.email_verified, u.last_active_at, u.banned_at) <> ''
+        WHEN 'push'     THEN u.banned_at IS NULL AND EXISTS (SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = s.user_id)
+        WHEN 'webhook'  THEN u.banned_at IS NULL AND COALESCE(wc.enabled, false) AND COALESCE(wc.url, '') <> ''
+        ELSE COALESCE(s.destination, '') <> ''
+    END)::boolean AS deliverable,
+    count(*)::bigint AS pending_subscriptions,
+    EXTRACT(EPOCH FROM now() - min(p.oldest_matched_at))::float8 AS oldest_age_seconds
+FROM pending p
+JOIN subscriptions s ON s.id = p.subscription_id
+JOIN users u ON u.id = s.user_id
+LEFT JOIN telegram_links tl ON tl.user_id = s.user_id
+LEFT JOIN webhook_configs wc ON wc.user_id = s.user_id
+LEFT JOIN notification_settings ns ON ns.user_id = s.user_id
+WHERE s.active
+GROUP BY 1
+ORDER BY 1 DESC;
 
--- name: IngestDuplicationMetrics :many
--- How many rows each source has just written, and how many DISTINCT postings those rows
--- stand for. The gap between the two is the signal: one posting stored under many boards.
+-- name: NotifyDigestVolumeMetrics :one
+-- How many subscription digests reached people in the last 24 hours, and how hard the
+-- busiest recipients were hit. The backlog above says whether digests go OUT; this says
+-- whether too MANY do, which nothing measured until a user complained (2026-11-05): a
+-- server-side rewrite of 578 profile alerts widened them, and one person got 43 digests in
+-- a day. The 24 in users_over_daily_cap is the per-subscription ceiling of the hourly
+-- default; a user above it is getting more than one subscription's worth.
 --
--- It exists because nothing could see the apploi failure of 2026-09-02. api.apploi.com
--- stopped honouring its `employer` parameter, so all 5,833 of that provider's boards began
--- fetching the same global catalogue, and 1,565,701 rows accumulated standing for 3,024
--- real jobs -- 518 copies each, under 518 different and mostly wrong employers, 12.5% of
--- everything live search could find. Every crawl SUCCEEDED throughout. board_health stayed
--- green, the per-run family stayed green, and the queue depths stayed normal, because
--- nothing was failing: the platform answered 200 with valid postings. It ran for two weeks
--- and was found by a person reading the catalogue, not by a gauge.
+-- profile_alerts_rewritten_1h counts profile-derived saved searches UPDATED in the last
+-- hour that existed before it — a creation is not a rewrite, so onboarding does not
+-- read as one. updated_at also moves on a rename, which this cannot tell apart; a
+-- profile alert is named "My profile" and almost never renamed, so the count is the
+-- query rewrites in practice. A user edits one at a time; hundreds in an hour is a mass
+-- rewrite, the step that started the 2026-11-04 flood.
 --
--- The window is ten minutes, and that is a measured choice rather than a round number.
--- Measured on prod 2026-09-16: 24h costs 20,818ms, 60m costs 837ms, 15m costs 328ms, and
--- 10m costs 22ms -- the same order as ProviderIngestHealth's 54ms, which is the bar this
--- file's header sets. Ten minutes is also sufficient: the duplication appears BETWEEN
--- boards, never within one crawl (a board that fetches the global catalogue writes each of
--- its postings once), so the gap opens as soon as two boards of the same source land in one
--- window. apploi would have had roughly forty per window. A source whose boards crawl more
--- slowly than that reads 1:1 and is simply not accused.
---
--- Rides jobs_open_created_idx (created_at DESC, id DESC) WHERE closed_at IS NULL, which is
--- why it is scoped to open rows -- and that scope is honest for this question anyway: a row
--- closed within the window was withdrawn, not ingested.
---
--- Publishes the two RAW counts, never a ratio. Which ratio deserves a page belongs in the
--- alert rule, the same argument hireme_provider_boards already makes for board states --
--- and a ratio computed here would also have to invent an answer for a source that wrote
--- nothing, where the honest count is a pair of zeros.
---
--- Sources that write no url are excluded rather than counted as one big duplicate: a row
--- with no url cannot be told apart from another one, so including them would accuse a
--- source of duplication for a field it simply does not carry.
---
--- NOT is_private for the catalogue-wide reason (internal/job/privatejob), and because it is
--- right for this question on its own: a pasted JD was not INGESTED, and counting one would
--- put 'pasted' and 'weblink' in the exposition as providers that no crawl can explain.
+-- Per user, not per subscription or channel: the complaint is about one inbox. Measured on
+-- prod 2026-11-05 (16k digests, 1.5k recipients): 25ms warm, on
+-- user_notifications_user_id_created_at_idx.
+WITH per_user AS (
+    SELECT user_id, count(*) AS n
+    FROM user_notifications
+    WHERE kind = 'subscription_digest' AND created_at > now() - interval '24 hours'
+    GROUP BY user_id
+)
 SELECT
-    j.source                        AS provider,
-    count(*)::bigint                AS rows_written,
-    count(DISTINCT j.url)::bigint   AS distinct_postings
-FROM jobs j
-WHERE j.closed_at IS NULL
-  AND NOT j.is_private
-  AND j.created_at > now() - interval '10 minutes'
-  AND j.url <> ''
-GROUP BY j.source
-ORDER BY j.source;
+    COALESCE(sum(n), 0)::bigint AS digests,
+    count(*)::bigint AS recipients,
+    COALESCE(max(n), 0)::bigint AS max_per_user,
+    (count(*) FILTER (WHERE n > 24))::bigint AS users_over_daily_cap,
+    (SELECT count(*) FROM saved_searches
+     WHERE derived_from_profile AND updated_at > now() - interval '1 hour'
+       AND created_at <= now() - interval '1 hour')::bigint AS profile_alerts_rewritten_1h
+FROM per_user;

@@ -7,21 +7,21 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestListMyAnalysesEndpoint(t *testing.T) {
@@ -48,7 +48,7 @@ func TestListMyAnalysesEndpoint(t *testing.T) {
 		}
 		return id
 	}
-	seedAnalysis := func(jobID int64, score int, verdict string, age time.Duration) {
+	seedAnalysis := func(jobID int64, score int, verdict matchanalysis.FitVerdict, age time.Duration) {
 		blob, _ := json.Marshal(&matchanalysis.Analysis{OverallScore: score, Verdict: verdict})
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO user_job_analysis (user_id, job_id, analysis, model, created_at)
@@ -80,7 +80,7 @@ func TestListMyAnalysesEndpoint(t *testing.T) {
 			plan.NewStore(queries, pool, plan.DefaultConfig().Enforcing()), an),
 	}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/tracking/analyses", auth.RequireAuth(iss, testVersions), h.ListMyAnalyses)
+	app.Get("/api/v1/me/tracking/analyses", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{matchHandlers: h}))
 
 	req := httptest.NewRequest(fiber.MethodGet, "/api/v1/me/tracking/analyses", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})

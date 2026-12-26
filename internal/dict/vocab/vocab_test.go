@@ -69,9 +69,7 @@ func TestEngineeringDesignIsNonTech(t *testing.T) {
 }
 
 // TestCreativeIsTech pins the placement of the media-production category. It is
-// technical, so its postings are enriched and embedded like design and product,
-// and — because cmd/prune's business rule deletes from NonTechCategories — a
-// posting can never become removable by resolving to it.
+// technical, so its postings are enriched and embedded like design and product.
 func TestCreativeIsTech(t *testing.T) {
 	if !slices.Contains(CategoryValues, "creative") {
 		t.Fatal("CategoryValues must contain creative")
@@ -80,46 +78,25 @@ func TestCreativeIsTech(t *testing.T) {
 		t.Error("creative must be a TechCategories member")
 	}
 	if slices.Contains(NonTechCategories, "creative") {
-		t.Error("creative must not be a NonTechCategories member — that set is what prune deletes from")
+		t.Error("creative must not be a NonTechCategories member")
 	}
 }
 
-// TestCraftCategoriesAreNonTech pins the set cmd/prune's business rule subtracts.
-// Those categories are non-technical because the CRAFT sits outside IT, not because
-// the posting is back-office work at a software employer — deleting them would take
-// out an engineering employer's whole catalogue the moment its board is retired.
-// A member that is not non-technical would mean the subtraction is pointless; a craft
-// category left out of the set becomes deletable in silence.
-func TestCraftCategoriesAreNonTech(t *testing.T) {
-	if len(NonTechCraftCategories) == 0 {
-		t.Fatal("NonTechCraftCategories must not be empty")
+// TestITSupportIsTechAndSupportIsNot pins the split of the help desk out of
+// `support`: the desk runs an IT estate, so it is enriched like any technical role,
+// while customer service stays off the LLM and embedding budgets.
+func TestITSupportIsTechAndSupportIsNot(t *testing.T) {
+	if !slices.Contains(CategoryValues, "it_support") {
+		t.Fatal("CategoryValues must contain it_support")
 	}
-	for _, c := range NonTechCraftCategories {
-		if !slices.Contains(NonTechCategories, c) {
-			t.Errorf("craft category %q is not a NonTechCategories member, so subtracting it is meaningless", c)
-		}
-		if !slices.Contains(CategoryValues, c) {
-			t.Errorf("craft category %q is not a member of CategoryValues", c)
-		}
+	if !slices.Contains(TechCategories, "it_support") {
+		t.Error("it_support must be a TechCategories member")
 	}
-	for _, want := range []string{"engineering_design", "industrial_engineering"} {
-		if !slices.Contains(NonTechCraftCategories, want) {
-			t.Errorf("NonTechCraftCategories must contain %q", want)
-		}
+	if slices.Contains(NonTechCategories, "it_support") {
+		t.Error("it_support must not be a NonTechCategories member")
 	}
-	// The consumer industries are deliberately NOT craft-protected. They are exactly
-	// the non-technical business prune's rule exists to remove at a company with no
-	// technical history, and leaving them out is also what keeps this vocabulary
-	// growth behaviour-neutral: the same postings match ruleUnknown before and
-	// ruleBusiness after. Adding one here would make a quarter of a million postings
-	// newly undeletable — a policy change wearing a vocabulary change's clothes.
-	for _, notCraft := range []string{
-		"healthcare", "skilled_trades", "retail", "hospitality",
-		"logistics", "education", "personal_services", "administration",
-	} {
-		if slices.Contains(NonTechCraftCategories, notCraft) {
-			t.Errorf("%q must NOT be craft-protected: it is the business prune exists to remove", notCraft)
-		}
+	if !slices.Contains(NonTechCategories, "support") {
+		t.Error("support (customer service) must stay a NonTechCategories member")
 	}
 }
 
@@ -127,6 +104,7 @@ func TestConsumerCategoriesAreNonTech(t *testing.T) {
 	for _, c := range []string{
 		"healthcare", "skilled_trades", "retail", "hospitality",
 		"logistics", "education", "personal_services", "administration",
+		"social_services", "science", "manufacturing", "public_safety",
 	} {
 		if !slices.Contains(CategoryValues, c) {
 			t.Errorf("CategoryValues must contain %q", c)
@@ -153,21 +131,14 @@ func TestIndustrialEngineeringIsNonTech(t *testing.T) {
 	}
 }
 
-// Occupational safety is craft-protected for the reason engineering_design is, and the
-// test says so separately because the two arguments are not the same one. Craft
-// membership here is what keeps prune's business rule off an oil & gas or construction
-// employer: that rule deletes non-technical categories at a company with no technical
-// history, and an HSE department is the whole non-technical staff such an employer
-// posts. Without the subtraction, retiring one board removes that employer's catalogue.
-func TestOccupationalSafetyIsNonTechCraft(t *testing.T) {
+// Occupational safety is a real craft, but not the IT work enrichment and embeddings
+// are spent on, so it is non-technical like engineering_design.
+func TestOccupationalSafetyIsNonTech(t *testing.T) {
 	if !slices.Contains(CategoryValues, "occupational_safety") {
 		t.Fatal("CategoryValues must contain occupational_safety")
 	}
 	if !slices.Contains(NonTechCategories, "occupational_safety") {
 		t.Error("occupational_safety must be a NonTechCategories member: it is a real craft, but not the IT work this catalogue serves")
-	}
-	if !slices.Contains(NonTechCraftCategories, "occupational_safety") {
-		t.Error("occupational_safety must be craft-protected, or prune's business rule deletes an HSE employer's whole catalogue")
 	}
 	if slices.Contains(TechCategories, "occupational_safety") {
 		t.Error("occupational_safety must not be a TechCategories member")
@@ -248,6 +219,18 @@ func TestSurveyVocabulariesAreCanonical(t *testing.T) {
 		}
 		if len(values) == 0 {
 			t.Errorf("%s is empty", name)
+		}
+	}
+}
+
+// The retired category must not come back by accident: a value in CategoryValues is
+// offered to the LLM, the web picker and the search-intent schema.
+func TestManagementIsRetired(t *testing.T) {
+	for name, set := range map[string][]string{
+		"CategoryValues": CategoryValues, "NonTechCategories": NonTechCategories, "TechCategories": TechCategories,
+	} {
+		if slices.Contains(set, RetiredCategoryManagement) {
+			t.Errorf("%s still holds the retired %q", name, RetiredCategoryManagement)
 		}
 	}
 }

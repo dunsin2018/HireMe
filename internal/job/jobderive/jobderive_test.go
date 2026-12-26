@@ -5,8 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 func TestDerive_SlugsAndFacets(t *testing.T) {
@@ -104,6 +104,30 @@ func TestDerive_StructuredEmploymentTypeWins(t *testing.T) {
 	}
 }
 
+func TestRetainEmploymentType(t *testing.T) {
+	const disclaimer = "Salaries for part-time roles will be pro-rated based on number of hours regularly worked."
+	cases := []struct {
+		name, stored, title, desc, want string
+	}{
+		{"ats full time survives the pay policy", "full_time", "Manager", disclaimer, "full_time"},
+		{"ats part time with no phrase is kept", "part_time", "Analyst", "Build the risk platform.", "part_time"},
+		{"real part-time sentence is kept", "part_time", "Barista", "This is a part-time role, 20h/week. " + disclaimer, "part_time"},
+		{"disclaimer-only part time is dropped", "part_time", "Manager", disclaimer, ""},
+		{"german adverb-only internship is dropped", "internship", "Business Analyst (m/w/d)", "Bei uns kannst du intern aufzusteigen.", ""},
+		{"german experience-only internship is dropped", "internship", "Business Analyst (m/w/d)", "Erfahrungen durch Praktika oder Werkstudentenjobs sind von Vorteil.", ""},
+		{"real german internship is kept", "internship", "Praktikant (m/w/d)", "Wir bieten ein Praktikum an.", "internship"},
+		{"ats internship with no phrase is kept", "internship", "Analyst", "Build the risk platform.", "internship"},
+		{"empty stays empty", "", "Manager", disclaimer, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := RetainEmploymentType(c.stored, c.title, c.desc); got != c.want {
+				t.Errorf("RetainEmploymentType(%q) = %q, want %q", c.stored, got, c.want)
+			}
+		})
+	}
+}
+
 // Education and English level were the last two facets with no structured tier: both
 // were always read out of the description by English-language matchers, so a platform
 // that STATES them — Profession.hu publishes each as a closed picklist — had nowhere to
@@ -114,16 +138,44 @@ func TestDerive_StructuredEducationAndEnglishLevelWin(t *testing.T) {
 		Company:    "Acme",
 		Source:     "profession",
 		ExternalID: "4",
-		// The description would parse to bachelor and c1 on its own.
-		Description:    "Bachelor's degree required. Fluent English.",
-		EducationLevel: "master",
+		// The description would parse to master and c1 on its own.
+		Description:    "Master's degree required. Fluent English.",
+		EducationLevel: "bachelor",
 		EnglishLevel:   "b2",
 	})
-	if got.EducationLevel != "master" {
-		t.Errorf("EducationLevel = %q, want master (structured wins over the bachelor in the text)", got.EducationLevel)
+	if got.EducationLevel != "bachelor" {
+		t.Errorf("EducationLevel = %q, want bachelor (structured wins over the master in the text)", got.EducationLevel)
 	}
 	if got.EnglishLevel != "b2" {
 		t.Errorf("EnglishLevel = %q, want b2 (structured wins over the fluent in the text)", got.EnglishLevel)
+	}
+}
+
+// A posting requires the lowest degree it names, and a picklist is one more naming: the
+// description lowers a stated education level, never raises it.
+func TestDerive_DescriptionLowersStatedEducation(t *testing.T) {
+	cases := []struct{ name, stated, description, want string }{
+		{"a lower alternative in the text", "master", "A Bachelor's or Master's degree in Business.", "bachelor"},
+		{"a negated lower degree in the text", "master", "Master's degree required. We do not require a Bachelor's degree.", "master"},
+		{"a degree-first negation in the text", "master", "Master's degree required. A bachelor's degree is not a requirement.", "master"},
+		{"a higher degree in the text", "bachelor", "Master's degree required.", "bachelor"},
+		{"no degree stated beside a degree in the text", "none", "Bachelor's degree required.", "none"},
+		{"a text the matcher cannot read", "master", "Egyetemi végzettség szükséges.", "master"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := Derive(Input{
+				Title:          "Fejlesztő",
+				Company:        "Acme",
+				Source:         "profession",
+				ExternalID:     "6",
+				Description:    c.description,
+				EducationLevel: c.stated,
+			})
+			if got.EducationLevel != c.want {
+				t.Errorf("EducationLevel = %q, want %q", got.EducationLevel, c.want)
+			}
+		})
 	}
 }
 
@@ -142,193 +194,6 @@ func TestDerive_EducationAndEnglishLevelFallBackToDescription(t *testing.T) {
 	}
 	if got.EnglishLevel != "b2" {
 		t.Errorf("EnglishLevel = %q, want b2 from the description", got.EnglishLevel)
-	}
-}
-
-func TestDerive_StructuredWorkModeWins(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Dev",
-		Company:    "Acme",
-		Source:     "greenhouse",
-		ExternalID: "board:1",
-		Location:   "Remote - Germany",
-		WorkMode:   "hybrid",
-	})
-	if got.WorkMode != "hybrid" {
-		t.Errorf("WorkMode = %q, want hybrid (structured wins over parsed remote)", got.WorkMode)
-	}
-}
-
-// Work-mode source precedence: structured → location → description. The
-// description is the lowest-priority source and only fills a value the structured
-// signal and the location marker both left empty.
-func TestDerive_DescriptionFillsWorkModeWhenLocationSilent(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Berlin", // no work-mode marker
-		Description: "This is a fully remote position open to the EU.",
-	})
-	if got.WorkMode != "remote" {
-		t.Errorf("WorkMode = %q, want remote (description fills when location silent)", got.WorkMode)
-	}
-	// The beacon city is forwarded from location.Parse to the cities facet.
-	if len(got.Cities) != 1 || got.Cities[0] != "Berlin" {
-		t.Errorf("Cities = %v, want [Berlin]", got.Cities)
-	}
-}
-
-func TestDerive_LocationWorkModeBeatsDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Remote - Germany",       // location marker → remote
-		Description: "This is a hybrid role.", // description → hybrid, but loses
-	})
-	if got.WorkMode != "remote" {
-		t.Errorf("WorkMode = %q, want remote (location beats description)", got.WorkMode)
-	}
-}
-
-func TestDerive_StructuredBeatsDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Berlin", // silent
-		WorkMode:    "onsite", // structured
-		Description: "This is a fully remote position.",
-	})
-	if got.WorkMode != "onsite" {
-		t.Errorf("WorkMode = %q, want onsite (structured beats description)", got.WorkMode)
-	}
-}
-
-// The contradiction tier sits ABOVE the precedence chain: a description that explicitly
-// denies remote work overrules a remote work mode whichever source produced it. See
-// location.RemoteContradicted.
-func TestDerive_DescriptionContradictsLocationRemote(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Senior Structural Test Engineer",
-		Company:    "NVIDIA",
-		Source:     "workday",
-		ExternalID: "board:1",
-		// The employer's own Workday location bucket, with remoteType unset (hireme#2555).
-		Location: "US, TX, Remote",
-		Description: "This position is 100% on-site based at either our Dallas or Houston " +
-			"Contract Manufacturing (CM) facility.",
-	})
-	if got.WorkMode != "onsite" {
-		t.Errorf("WorkMode = %q, want onsite (description contradicts the location's remote)", got.WorkMode)
-	}
-}
-
-func TestDerive_DescriptionContradictsStructuredRemote(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Executive Assistant",
-		Company:     "Acme",
-		Source:      "paycor",
-		ExternalID:  "board:1",
-		Location:    "Mentor, OH",
-		WorkMode:    "remote", // the ATS's own field, and wrong
-		Description: "Onsite - not a remote position. Join our team supporting leadership.",
-	})
-	if got.WorkMode != "onsite" {
-		t.Errorf("WorkMode = %q, want onsite (description contradicts the ATS remote flag)", got.WorkMode)
-	}
-}
-
-// Only a remote result is ever overruled. "Not a remote position" is a true statement about a
-// hybrid job, so reading it as onsite would replace a right answer with a wrong one.
-func TestDerive_DenialLeavesHybridAlone(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Berlin",
-		WorkMode:    "hybrid",
-		Description: "This is not a remote position; you will be in the office three days a week.",
-	})
-	if got.WorkMode != "hybrid" {
-		t.Errorf("WorkMode = %q, want hybrid (a denial of remote says nothing against hybrid)", got.WorkMode)
-	}
-}
-
-func TestDerive_GenuineRemoteSurvives(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Remote - Germany",
-		Description: "Collaborate with a remote team; we are fully remote across the EU.",
-	})
-	if got.WorkMode != "remote" {
-		t.Errorf("WorkMode = %q, want remote (no denial in the description)", got.WorkMode)
-	}
-}
-
-func TestDerive_NoisyDescriptionYieldsNoWorkMode(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Dev",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Berlin", // silent
-		Description: "Experience with distributed systems and hybrid cloud.",
-	})
-	if got.WorkMode != "" {
-		t.Errorf("WorkMode = %q, want empty (noisy description, no real phrase)", got.WorkMode)
-	}
-}
-
-// Seniority source precedence: title dictionary → description. The description
-// only fills a grade the title left empty; category is unaffected.
-func TestDerive_DescriptionFillsSeniorityWhenTitleSilent(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Backend Developer", // no grade word
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "We are looking for a senior engineer to own the platform.",
-	})
-	if got.Seniority != "senior" {
-		t.Errorf("Seniority = %q, want senior (description fills when title silent)", got.Seniority)
-	}
-	if got.Category != "backend" {
-		t.Errorf("Category = %q, want backend (unaffected)", got.Category)
-	}
-}
-
-func TestDerive_TitleSeniorityBeatsDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Lead Backend Engineer", // title → lead
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "You will work with a senior team.", // description → senior, but loses
-	})
-	if got.Seniority != "lead" {
-		t.Errorf("Seniority = %q, want lead (title beats description)", got.Seniority)
-	}
-}
-
-func TestDerive_NoisyDescriptionYieldsNoSeniority(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Backend Developer", // no grade
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "Collaborate with senior management and lead the team to success.",
-	})
-	if got.Seniority != "" {
-		t.Errorf("Seniority = %q, want empty (noisy description, no anchored grade)", got.Seniority)
 	}
 }
 
@@ -386,66 +251,6 @@ func TestDerive_StructuredCategoryWinsAndDictionaryFills(t *testing.T) {
 	}
 }
 
-// The description fills a non-technical category when the source and title are both
-// silent — the lowest tier of the category precedence, feeding the enrichment gate.
-func TestDerive_DescriptionFillsNonTechCategoryWhenTitleSilent(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Join Our Team", // no category word
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "We are hiring a sales representative for our growing team.",
-	})
-	if got.Category != "sales" {
-		t.Errorf("Category = %q, want sales (description fills when title silent)", got.Category)
-	}
-}
-
-// The title dictionary beats the description tier: a resolvable title is never
-// overwritten by a non-tech phrase in the prose.
-func TestDerive_TitleCategoryBeatsDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Backend Developer", // title → backend
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "You will support our sales representative onboarding.",
-	})
-	if got.Category != "backend" {
-		t.Errorf("Category = %q, want backend (title beats description)", got.Category)
-	}
-}
-
-// The description tier resolves only non-technical categories: a title-silent job
-// whose prose describes a technical role stays empty (never enriched-then-gated).
-func TestDerive_TechDescriptionYieldsNoCategory(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Join Our Team", // no category word
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Description: "Build resilient backend systems in Go and mentor the team.",
-	})
-	if got.Category != "" {
-		t.Errorf("Category = %q, want empty (description resolves no technical category)", got.Category)
-	}
-}
-
-// A structured category from the source wins over the description tier too.
-func TestDerive_StructuredCategoryBeatsDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Join Our Team", // no category word
-		Company:     "Acme",
-		Source:      "getmatch",
-		ExternalID:  "1",
-		Category:    "frontend", // structured source signal
-		Description: "We are hiring a sales representative.",
-	})
-	if got.Category != "frontend" {
-		t.Errorf("Category = %q, want frontend (structured source wins over description)", got.Category)
-	}
-}
-
 // A structured minimum-experience from the source wins over the jobfacts text
 // parse; when the source is nil the text parse fills it.
 func TestDerive_StructuredExperienceWinsAndTextFills(t *testing.T) {
@@ -490,6 +295,21 @@ func TestDerive_SourceSkillsUnionWithDictionary(t *testing.T) {
 	}
 }
 
+func TestDeriveLearningDevelopmentSkills(t *testing.T) {
+	got := Derive(Input{
+		Title:       "LMS Administrator",
+		Company:     "Acme",
+		Source:      "greenhouse",
+		ExternalID:  "1",
+		Description: "You will own LMS administration and publish SCORM courses.",
+	})
+	for _, skill := range []string{"lms-administration", "scorm"} {
+		if !slices.Contains(got.Skills, skill) {
+			t.Errorf("Skills = %v, want %q", got.Skills, skill)
+		}
+	}
+}
+
 // The job's resolved category is passed into skilltag.Parse's category-scoped
 // acronym tier (refine-ai-role-classification), so a bare "RAG" mention resolves
 // to the "rag" skill on an AI-category job — closing the under-tagging gap the
@@ -529,218 +349,6 @@ func TestDerive_CategoryScopedAcronymDoesNotFireOutsideAllowList(t *testing.T) {
 	})
 	if slices.Contains(got.Skills, "rag") {
 		t.Errorf("Skills = %v, must not contain \"rag\" for category backend", got.Skills)
-	}
-}
-
-// A bare-"Remote" location resolves to the global bucket, but a hard US-only
-// eligibility statement in the description pins the job to the US instead of leaving
-// it Global/Worldwide (the reported bug: a US-citizen/clearance role labeled global).
-func TestDerive_USOnlyDescriptionPinsBareRemoteToUS(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Senior Full-Stack Engineer",
-		Company:     "Redhorse",
-		Source:      "lever",
-		ExternalID:  "1",
-		Location:    "Remote", // → global bucket, no country
-		Description: "Must be a U.S. Citizen and eligible for a U.S. SECRET clearance.",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"us"}) {
-		t.Errorf("Countries = %v, want [us]", got.Countries)
-	}
-	if !reflect.DeepEqual(got.Regions, []string{"north_america"}) {
-		t.Errorf("Regions = %v, want [north_america] (not global)", got.Regions)
-	}
-	// The override touches only geography — remoteness stays on the work-mode facet.
-	if got.WorkMode != "remote" {
-		t.Errorf("WorkMode = %q, want remote (unchanged)", got.WorkMode)
-	}
-}
-
-// The US-only override fires ONLY when the location left the geography unpinned. A
-// location that resolved a specific place ("Remote - Germany" → de/eu) is never
-// overridden, even if the description mentions a US eligibility phrase.
-func TestDerive_USOnlyDoesNotOverrideResolvedPlace(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Engineer",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Remote - Germany", // resolves de/eu
-		Description: "US citizenship preferred but we hire across the EU.",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"de"}) {
-		t.Errorf("Countries = %v, want [de] (resolved place not overridden)", got.Countries)
-	}
-}
-
-// A title-embedded restriction suffix resolves a bare-remote posting — the quanata
-// report (hireme job_reports #29): the location string alone ("remote") carries no
-// country, and the ATS-convention restriction lives only in the title.
-func TestDerive_TitleRestrictionPinsBareRemote(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Senior Back End Engineer [Remote-US]",
-		Company:    "Quanata",
-		Source:     "greenhouse",
-		ExternalID: "1",
-		Location:   "remote",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"us"}) {
-		t.Errorf("Countries = %v, want [us]", got.Countries)
-	}
-	if !reflect.DeepEqual(got.Regions, []string{"north_america"}) {
-		t.Errorf("Regions = %v, want [north_america]", got.Regions)
-	}
-}
-
-// The creative-fabrica report (hireme job_reports #31/#33): a parenthetical title
-// suffix names two countries.
-func TestDerive_TitleRestrictionResolvesMultipleCountries(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Senior Backend Engineer (Go) (Location - Australia or New Zealand)",
-		Company:    "Creative Fabrica",
-		Source:     "greenhouse",
-		ExternalID: "2",
-		Location:   "Remote",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"au", "nz"}) {
-		t.Errorf("Countries = %v, want [au nz]", got.Countries)
-	}
-	if !reflect.DeepEqual(got.Regions, []string{"apac"}) {
-		t.Errorf("Regions = %v, want [apac]", got.Regions)
-	}
-}
-
-// A location that already resolved a place is never overridden by the title, even
-// when the title carries what looks like a restriction marker.
-func TestDerive_TitleRestrictionNeverOverridesResolvedLocation(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Engineer [Remote-US]",
-		Company:    "Acme",
-		Source:     "greenhouse",
-		ExternalID: "3",
-		Location:   "Remote - Germany",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"de"}) {
-		t.Errorf("Countries = %v, want [de] (title never consulted)", got.Countries)
-	}
-}
-
-// The title check runs before the description checks: when both carry a signal, the
-// title's (the more literal, ATS-authored one) wins.
-func TestDerive_TitleRestrictionTakesPrecedenceOverDescription(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Engineer [Remote-US]",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "4",
-		Location:    "Remote",
-		Description: "This role is based in Canada.",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"us"}) {
-		t.Errorf("Countries = %v, want [us] (title wins over description)", got.Countries)
-	}
-}
-
-// The kard-financial report (hireme job_reports #30): no title marker, but the
-// description states an explicit multi-country restriction.
-func TestDerive_DescriptionRegionScopePinsBareRemote(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Senior Software Engineer II, Customer Experience",
-		Company:     "Kard Financial",
-		Source:      "greenhouse",
-		ExternalID:  "5",
-		Location:    "Remote",
-		Description: "We are a fully remote company hiring in the US, Canada, Argentina, or Brazil only.",
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"ar", "br", "ca", "us"}) {
-		t.Errorf("Countries = %v, want [ar br ca us]", got.Countries)
-	}
-	if !reflect.DeepEqual(got.Regions, []string{"latam", "north_america"}) {
-		t.Errorf("Regions = %v, want [latam north_america]", got.Regions)
-	}
-}
-
-// A bare-"Remote" job whose title and description carry no restriction stays in the
-// "region not specified" bucket, not global — the override never guesses, so
-// genuinely open-anywhere remote jobs are unaffected.
-func TestDerive_BareRemoteWithoutUSOnlyStaysUnspecified(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Engineer",
-		Company:     "Acme",
-		Source:      "greenhouse",
-		ExternalID:  "board:1",
-		Location:    "Remote",
-		Description: "We are a fully distributed team hiring worldwide.",
-	})
-	if len(got.Countries) != 0 {
-		t.Errorf("Countries = %v, want [] (no US-only signal)", got.Countries)
-	}
-	// "distributed"/"worldwide" here are incidental prose, not the anchored open-anywhere
-	// location marker or a region-scoping restriction statement, so they resolve nothing —
-	// the posting states no geography and stays in the "region not specified" bucket.
-	if len(got.Regions) != 0 {
-		t.Errorf("Regions = %v, want [] (no geography stated)", got.Regions)
-	}
-}
-
-// Explicit region/city signals supplied on the Input win over the location-dictionary
-// derivation, mirroring the precedence work-mode already has: a recruiter (or moderator)
-// who states the geography by hand overrides what the free-text location would derive,
-// while an unsupplied facet still derives.
-func TestDerive_ExplicitRegionCityOverride(t *testing.T) {
-	got := Derive(Input{
-		Title:       "Senior Go Developer",
-		Company:     "Acme",
-		Source:      "manual",
-		ExternalID:  "https://acme.example/jobs/1",
-		Location:    "Remote - Germany",
-		Description: "We use Golang.",
-		Regions:     []string{"north_america"},
-		Cities:      []string{"Austin"},
-	})
-	if !reflect.DeepEqual(got.Regions, []string{"north_america"}) {
-		t.Errorf("Regions = %v, want [north_america] (explicit wins over derived)", got.Regions)
-	}
-	if !reflect.DeepEqual(got.Cities, []string{"Austin"}) {
-		t.Errorf("Cities = %v, want [Austin] (explicit wins over derived)", got.Cities)
-	}
-}
-
-// A structured country signal (Ashby/Lever/Workday's own country field) overrides the
-// location-dictionary derivation AND pulls its region along with it, so a job whose
-// free-text location the dictionary cannot parse ("UAE" as a bare name) still lands
-// under both facets instead of just the country.
-func TestDerive_ExplicitCountryOverrideAlsoDerivesRegion(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Ops Manager",
-		Company:    "Acme",
-		Source:     "lever",
-		ExternalID: "1",
-		Location:   "Some Office", // resolves no geography on its own
-		Countries:  []string{"ae"},
-	})
-	if !reflect.DeepEqual(got.Countries, []string{"ae"}) {
-		t.Errorf("Countries = %v, want [ae] (explicit wins over derived)", got.Countries)
-	}
-	if !reflect.DeepEqual(got.Regions, []string{"mena"}) {
-		t.Errorf("Regions = %v, want [mena] (paired from the explicit country)", got.Regions)
-	}
-}
-
-// An explicit Regions signal still wins over the region an explicit Countries signal
-// would otherwise pair in — the same "most specific wins" precedence Regions already
-// has over the dictionary.
-func TestDerive_ExplicitRegionOverridesCountryPairedRegion(t *testing.T) {
-	got := Derive(Input{
-		Title:      "Ops Manager",
-		Company:    "Acme",
-		Source:     "manual",
-		ExternalID: "1",
-		Countries:  []string{"ae"},
-		Regions:    []string{"apac"},
-	})
-	if !reflect.DeepEqual(got.Regions, []string{"apac"}) {
-		t.Errorf("Regions = %v, want [apac] (explicit Regions beats the country-paired one)", got.Regions)
 	}
 }
 
@@ -792,9 +400,21 @@ func TestDerive_IsPure(t *testing.T) {
 func TestDerive_DropsImplausibleExperienceYears(t *testing.T) {
 	years := func(n int) *int { return &n }
 
-	// The description talks about the EMPLOYER's age. "N years of experience" is
-	// syntactically identical whether the subject is the candidate, the company or the
-	// product, so the text parse cannot tell them apart — only the ceiling can.
+	t.Run("an internship does not inherit the company's age below the ceiling", func(t *testing.T) {
+		d := Derive(Input{
+			Title:  "Software Engineering Intern",
+			Source: "manual", ExternalID: "6",
+			Description: "X is an international company with 20+ years of experience in developing modems.",
+		})
+		if d.Seniority != "intern" {
+			t.Errorf("Seniority = %q, want intern", d.Seniority)
+		}
+		if d.ExperienceYearsMin != nil {
+			t.Errorf("ExperienceYearsMin = %d, want nil", *d.ExperienceYearsMin)
+		}
+	})
+
+	// The ceiling still catches company histories with no explicit employer subject.
 	t.Run("a company's age in the description is not read as a requirement", func(t *testing.T) {
 		d := Derive(Input{
 			Title:  "System Engineer",
@@ -867,4 +487,73 @@ func TestDerive_DropsImplausibleExperienceYears(t *testing.T) {
 			t.Errorf("ExperienceYearsMin = %v, want 5", d.ExperienceYearsMin)
 		}
 	})
+}
+
+func TestDerive_ExplicitRemoteWorkFromHomeDenial(t *testing.T) {
+	got := Derive(Input{Title: "Outside Sales", WorkMode: "remote", Description: "This is not a remote work-from-home role, and a reliable vehicle is required."})
+	if got.WorkMode != "onsite" {
+		t.Errorf("WorkMode = %q, want onsite", got.WorkMode)
+	}
+}
+
+func TestDerive_StructuredGeographyShadow(t *testing.T) {
+	for _, tc := range []struct {
+		location                 string
+		countries, regions, want []string
+	}{
+		{"Anywhere, USA", []string{"us"}, []string{"global", "north_america"}, []string{"north_america"}},
+		{"Remote anywhere or On-site Prague", []string{"cz"}, []string{"global", "eu"}, []string{"eu", "global"}},
+	} {
+		t.Run(tc.location, func(t *testing.T) {
+			got := Derive(Input{Title: "Backend Engineer", Location: tc.location, Countries: tc.countries, Regions: tc.regions})
+			if !reflect.DeepEqual(got.Regions, tc.want) {
+				t.Fatalf("regions = %v, want %v", got.Regions, tc.want)
+			}
+		})
+	}
+}
+
+// A line that states only a worldwide scope is the posting's own reach; the adapter's
+// country beside it is the employer's office (Workday, jobboardly), and a stored row's
+// columns fed back by backfill-derive must not narrow it again. "Global" counts beside
+// "remote".
+func TestDerive_WorldwideLineBeatsStructuredCountry(t *testing.T) {
+	for _, tc := range []struct {
+		location           string
+		countries, regions []string
+	}{
+		{"Worldwide", []string{"de"}, nil},
+		{"Worldwide", []string{"de"}, []string{"eu"}},
+		{"Remote / Worldwide", []string{"us"}, []string{"north_america"}},
+		{"Remote, Worldwide", []string{"us"}, nil},
+		{"Remote - World Wide", []string{"us"}, nil},
+		{"World-Wide", []string{"us"}, nil},
+		{"Global Remote", []string{"us"}, nil},
+		{"Remote - Global", []string{"sg"}, []string{"apac"}},
+		{"Remote (Global)", []string{"co"}, nil},
+	} {
+		t.Run(tc.location, func(t *testing.T) {
+			got := Derive(Input{Title: "Backend Engineer", Location: tc.location, Countries: tc.countries, Regions: tc.regions})
+			if !reflect.DeepEqual(got.Regions, []string{"global"}) || len(got.Countries) != 0 {
+				t.Fatalf("countries = %v, regions = %v, want none and [global]", got.Countries, got.Regions)
+			}
+		})
+	}
+}
+
+// A bare "Global" is also an employer's name or a headquarters label, so without "remote"
+// beside it the adapter's country still pins the posting.
+func TestDerive_BareGlobalLineYieldsToStructuredCountry(t *testing.T) {
+	got := Derive(Input{Title: "Backend Engineer", Location: "Global", Countries: []string{"us"}})
+	if !reflect.DeepEqual(got.Countries, []string{"us"}) || !reflect.DeepEqual(got.Regions, []string{"north_america"}) {
+		t.Fatalf("countries = %v, regions = %v, want [us] and [north_america]", got.Countries, got.Regions)
+	}
+}
+
+func TestDerive_NegativeStructuredExperience(t *testing.T) {
+	n := -1
+	got := Derive(Input{Title: "Backend Engineer", ExperienceYearsMin: &n})
+	if got.ExperienceYearsMin != nil {
+		t.Fatalf("experience = %v, want nil", *got.ExperienceYearsMin)
+	}
 }

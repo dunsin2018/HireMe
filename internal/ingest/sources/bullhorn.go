@@ -36,7 +36,7 @@ const (
 	// bullhornFields is the JobOrder field projection. address's subfields are requested
 	// explicitly — a bare "address" returns an empty object, while address(city,state,countryName)
 	// populates the location. Salary and categories are omitted: the Job contract carries no
-	// salary (enrichment derives it from the body) and Category expects hireme's controlled
+	// salary (enrichment derives it from the body) and Category expects HireMeToday's controlled
 	// vocabulary, not Bullhorn's free-text category names.
 	bullhornFields = "id,title,publicDescription,address(city,state,countryName),dateAdded,employmentType"
 )
@@ -144,7 +144,7 @@ func (bullhorn) toJob(o bullhornJobOrder, cls, corpToken string, e CompanyEntry)
 }
 
 // bullhornEmploymentType maps Bullhorn's free-text employmentType (per-customer labels like
-// "Permanent", "Contract To Hire", "Direct Hire", "Temporary") onto the hireme vocabulary via
+// "Permanent", "Contract To Hire", "Direct Hire", "Temporary") onto the HireMeToday vocabulary via
 // keyword containment, in priority order. An unrecognized value maps to "" so the description
 // parser decides — structured signal only, never a guess.
 func bullhornEmploymentType(t string) string {

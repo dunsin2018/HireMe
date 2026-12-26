@@ -6,10 +6,11 @@
 // The store's own share links carry `?hl=` and `?utm_source=ext_sidebar`; both are
 // dropped here — a locale pin would override the visitor's, and the tracking
 // parameter describes a click that did not happen from the sidebar.
-// TODO: publish the extension/ directory to the Chrome Web Store and put the
-// listing URL here.
-export const EXTENSION_STORE_URL =
-  'https://github.com/dunsin2018/HireMe/tree/main/extension';
+export const EXTENSION_STORE_URL = '';
+
+/** The same extension on addons.mozilla.org — built from the same source as a
+ *  Firefox MV2 add-on whose side panel is Firefox's sidebar (extension/AGENTS.md). */
+export const EXTENSION_FIREFOX_URL = '';
 
 /** What the panel does, in three lines — the claims the extension's own landing leads
  *  with, and the ones the homepage card repeats to earn the click that lands there.

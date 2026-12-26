@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import ReferralsLandingView from '$lib/components/ReferralsLandingView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { REFERRALS_FAQ } from '$lib/referralsFaq';
-  import { faqPageJsonLd, jsonLdScript } from '$lib/seo';
+  import ReferralsLandingView from '#lib/components/ReferralsLandingView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { REFERRALS_FAQ } from '#lib/referralsFaq.js';
+  import { faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
 
   const canonical = $derived(`${page.url.origin}/features/referrals`);
   // The FAQ block and this payload render from the same REFERRALS_FAQ array, so the
@@ -12,8 +12,8 @@
 </script>
 
 <Seo
-  title="Get referred — warm intros over cold applies | hireme"
-  description="Ask an employee inside the company to put your name forward — anonymously, for free. hireme's referral marketplace connects job seekers with verified insiders who can refer them, and lets employees offer to refer good people in."
+  title="Get referred — warm intros over cold applies | HireMeToday"
+  description="Ask an employee inside the company to put your name forward — anonymously, for free. HireMeToday's referral marketplace connects job seekers with verified insiders who can refer them, and lets employees offer to refer good people in."
   {canonical}
 />
 

@@ -1,16 +1,16 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 // `ReferralRequestStatus` and an offer's moderation status are wire tokens the view
 // used to print raw; both are mapped here, with an unknown value falling through to
 // the token rather than to nothing.
 export const messages = defineMessages(
   {
-    headTitle: 'Referrals — hireme',
+    headTitle: 'Referrals — HireMeToday',
     title: 'Referrals',
     tabs: {
-      requests: 'My requests',
+      requests: 'Referral requests',
       offers: 'Offers to refer',
-      incoming: 'Incoming',
+      incoming: 'Incoming requests',
     },
     requests: {
       empty: "You haven't requested any referrals yet.",
@@ -73,18 +73,17 @@ export const messages = defineMessages(
       viewCv: 'View CV',
       markContacted: 'Mark contacted',
       decline: 'Decline',
-      footnote:
-        "The seeker's identity is never shown — only the contact they chose to share. You reach out directly.",
+      footnote: "The seeker's identity is never shown — only the contact they chose to share. You reach out directly.",
     },
   },
   {
     ru: {
-      headTitle: 'Рефералы — hireme',
+      headTitle: 'Рефералы — HireMeToday',
       title: 'Рефералы',
       tabs: {
-        requests: 'Мои запросы',
+        requests: 'Запросы рекомендаций',
         offers: 'Готов рекомендовать',
-        incoming: 'Входящие',
+        incoming: 'Входящие запросы',
       },
       requests: {
         empty: 'Вы ещё не запрашивали рекомендации.',
@@ -101,8 +100,7 @@ export const messages = defineMessages(
           contacted: 'Связались',
           declined: 'Отклонён',
         },
-        footnote:
-          'Уведомлений здесь нет — рекомендатель свяжется с вами по тому контакту, который вы оставили.',
+        footnote: 'Уведомлений здесь нет — рекомендатель свяжется с вами по тому контакту, который вы оставили.',
       },
       offers: {
         lead: 'Компании, куда вы можете рекомендовать.',

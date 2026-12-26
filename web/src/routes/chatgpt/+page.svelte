@@ -1,14 +1,15 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import ChatGptView from '$lib/components/ChatGptView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
+  import { MCP_CATALOG_PITCH } from '#lib/mcpCopy.js';
+  import ChatGptView from '#lib/components/ChatGptView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
 
   const canonical = $derived(`${page.url.origin}/chatgpt`);
 </script>
 
 <Seo
-  title="hireme GPT — search and track jobs inside ChatGPT"
-  description="A custom GPT wired to the hireme job API, so you can search IT jobs, open postings and companies, and track your applications from a ChatGPT conversation. Free and open source."
+  title="HireMeToday for ChatGPT — search IT jobs inside ChatGPT"
+  description={`${MCP_CATALOG_PITCH} Find roles with AI, then connect your account to save jobs, track applications and manage alerts.`}
   {canonical}
 />
 

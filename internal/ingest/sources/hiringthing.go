@@ -2,13 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -21,10 +21,10 @@ import (
 // slug can exist under two resellers. Every reseller domain serves the identical application,
 // so one adapter covers all of them and no per-domain registry is needed.
 //
-// A board is listed on its site ROOT in full: HiringThing renders every open posting on one
-// page (no pagination — the listing's own filter state declares showAll, and across 80 live
-// boards the posting anchors matched the filter state's position count exactly), so enumeration
-// costs one request and the permalinks it carries are the complete live set.
+// A board is listed on its site ROOT in full: HiringThing renders every open posting on one page
+// (no pagination; the listing's own filter state declares showAll and its position count matches
+// the posting anchors), so enumeration costs one request and the permalinks it carries are the
+// complete live set.
 //
 // A posting page carries the platform's own job record as JSON in the props of its
 // ApplyButtonGroup React component: title, html_description, posted_at, location, and the
@@ -35,11 +35,9 @@ import (
 // page, so it is left nil — mapping it would be a change to that contract, not to this adapter.)
 //
 // The description lives only on that page, so the adapter hydrates (HydratingSource): a detail
-// request is spent on a posting the catalogue does not already have, never on re-listing one it
-// has. The boards are small — a median of four postings, measured over 80 live ones — but there
-// are thousands of them, and a posting page is ~40 KB against the listing's ~15 KB, so the
-// difference is a run that costs a request per POSTING and one that costs a request per NEW
-// posting.
+// request is spent only on a posting the catalogue does not already have. Boards are small but
+// there are thousands of them, and a posting page is several times the listing's size, so a
+// request per NEW posting is far cheaper than one per posting.
 type hiringthing struct {
 	http HTMLGetter
 }
@@ -48,6 +46,10 @@ type hiringthing struct {
 func NewHiringThing(c HTMLGetter) Source { return hiringthing{http: c} }
 
 func (hiringthing) Provider() string { return "hiringthing" }
+
+func (hiringthing) FullBoardListing() {}
+
+func (hiringthing) EmptyBoardListing() {}
 
 // Fetch is the list-only fallback HydratingSource specifies for a caller that cannot supply a
 // seen set; it hydrates every posting. FetchNew is the path cmd/ingest drives.
@@ -70,8 +72,12 @@ func (s hiringthing) FetchNew(ctx context.Context, e CompanyEntry, seen func(ext
 	if err != nil {
 		return nil, fmt.Errorf("hiringthing: listing %s: %w", e.Board, err)
 	}
+	links, err := htValidatedListing(base, root)
+	if err != nil {
+		return nil, fmt.Errorf("hiringthing: listing %s: %w", e.Board, err)
+	}
 	// Each unseen posting's record comes from its own page fetch, fanned out under a bounded pool.
-	return fetchDetails(htJobLinks(base, root), defaultDetailWorkers, func(l htLink) (Job, bool) {
+	return fetchDetails(links, defaultDetailWorkers, func(l htLink) (Job, bool) {
 		// Already ingested: refresh liveness by identity only. Re-upserting it content-less
 		// would wipe the description and the facets derived from it, so the pipeline routes a
 		// SeenRefresh to a liveness touch instead of a write.
@@ -114,16 +120,86 @@ func htJobLinks(base *url.URL, root *html.Node) []htLink {
 	return links
 }
 
-// detail fetches one posting page and maps its job record to a Job, returning ok=false when the
-// page fetch fails or carries no record, so the caller skips just that posting.
+// The site's own unfiltered state lists every native ID. Matching that set
+// against the rendered links proves the root was not filtered or truncated.
+// Empty arrays need the platform's separate positive empty-state message too.
+func htValidatedListing(base *url.URL, root *html.Node) ([]htLink, error) {
+	var props string
+	components := 0
+	empty := false
+	walk(root, func(n *html.Node) bool {
+		if n.Type != html.ElementNode {
+			return true
+		}
+		if Attr(n, "data-react-class") == "HiringThing.Components.JobFiltersContainer" {
+			components++
+			props = Attr(n, "data-react-props")
+		}
+		if Attr(n, "data-testid") == "careers-no-open-positions" && textContent(n) == "No open positions at this time" {
+			empty = true
+		}
+		return true
+	})
+	var state struct {
+		ShowAll *bool `json:"showAll"`
+		Titles  *[]struct {
+			ID int64 `json:"id"`
+		} `json:"titles"`
+		Remote    *[]int64 `json:"remotePositions"`
+		NonRemote *[]int64 `json:"nonRemotePositions"`
+	}
+	if components != 1 || json.Unmarshal([]byte(props), &state) != nil || state.ShowAll == nil || !*state.ShowAll ||
+		state.Titles == nil || state.Remote == nil || state.NonRemote == nil {
+		return nil, fmt.Errorf("missing complete unfiltered listing state")
+	}
+	ids := map[string]bool{}
+	for _, title := range *state.Titles {
+		id := strconv.FormatInt(title.ID, 10)
+		if title.ID <= 0 || ids[id] {
+			return nil, fmt.Errorf("invalid or repeated listing ID")
+		}
+		ids[id] = true
+	}
+	partition := map[string]bool{}
+	for _, group := range [][]int64{*state.Remote, *state.NonRemote} {
+		for _, native := range group {
+			id := strconv.FormatInt(native, 10)
+			if !ids[id] || partition[id] {
+				return nil, fmt.Errorf("inconsistent listing ID partitions")
+			}
+			partition[id] = true
+		}
+	}
+	links := htJobLinks(base, root)
+	if len(partition) != len(ids) || len(links) != len(ids) || empty != (len(ids) == 0) {
+		return nil, fmt.Errorf("rendered listing differs from its native state")
+	}
+	for _, link := range links {
+		if !ids[link.id] {
+			return nil, fmt.Errorf("rendered posting is absent from native listing state")
+		}
+	}
+	return links, nil
+}
+
+// detail maps a readable posting or preserves an unreadable marker. Only a
+// platform-confirmed 404/410 drops the posting from the listing's evidence.
 func (s hiringthing) detail(ctx context.Context, e CompanyEntry, l htLink) (Job, bool) {
 	root, err := s.http.GetHTML(ctx, l.url)
 	if err != nil {
+		if detailUnreadable(err) {
+			return unreadableDetail(l.id, l.url, e.Company), true
+		}
 		return Job{}, false
 	}
 	rec, ok := htJobRecord(root)
 	if !ok {
-		return Job{}, false
+		return unreadableDetail(l.id, l.url, e.Company), true
+	}
+	description := sanitizeHTML(rec.HTMLDescription)
+	visible, err := html.Parse(strings.NewReader(description))
+	if strings.TrimSpace(rec.Title) == "" || err != nil || textContent(visible) == "" {
+		return unreadableDetail(l.id, l.url, e.Company), true
 	}
 
 	salaryMin, salaryMax, currency, period := rec.salary()
@@ -135,7 +211,7 @@ func (s hiringthing) detail(ctx context.Context, e CompanyEntry, l htLink) (Job,
 		// The record's location already reads "Remote - Windsor Locks, CT" for a remote
 		// posting, so it is carried verbatim rather than rebuilt from location_info.
 		Location:    rec.Location,
-		Description: sanitizeHTML(rec.HTMLDescription),
+		Description: description,
 		// remote is the platform's own structured flag (null on records predating it, which
 		// decodes to false — the same "not stated" the flag itself means). The location text is
 		// not consulted: the platform derives its "Remote - " prefix from this very flag, so
@@ -206,8 +282,8 @@ type htMoney struct {
 	Currency string `json:"currency"`
 }
 
-// salary maps the record's compensation onto hireme's structured salary fields, returning all
-// four empty when the record states no bound or states one in a period hireme has no value
+// salary maps the record's compensation onto HireMeToday's structured salary fields, returning all
+// four empty when the record states no bound or states one in a period HireMeToday has no value
 // for. pay_frequency is populated even on a posting with no salary at all, so the bounds decide
 // whether there is anything to state.
 func (p htPosting) salary() (salaryMin, salaryMax *int, currency, period string) {
@@ -215,7 +291,7 @@ func (p htPosting) salary() (salaryMin, salaryMax *int, currency, period string)
 	if lo == nil && hi == nil {
 		return nil, nil, "", ""
 	}
-	// Weekly is the one frequency the platform emits that hireme's vocabulary has no value
+	// Weekly is the one frequency the platform emits that HireMeToday's vocabulary has no value
 	// for. Dropping the whole range leaves the figure to the enrichment pass, which reads it
 	// from the description; keeping the bounds under another period would restate it wrongly.
 	period = htSalaryPeriod(p.PayFrequency)
@@ -229,7 +305,7 @@ func (p htPosting) salary() (salaryMin, salaryMax *int, currency, period string)
 	return lo, hi, currency, period
 }
 
-// amount parses one salary bound's decimal string into hireme's integer bound, reporting
+// amount parses one salary bound's decimal string into HireMeToday's integer bound, reporting
 // absent (nil) for an unset bound or an unparseable figure.
 func (m htMoney) amount() *int {
 	v, err := strconv.ParseFloat(strings.TrimSpace(m.Amount), 64)
@@ -239,7 +315,7 @@ func (m htMoney) amount() *int {
 	return roundSalaryPart(v)
 }
 
-// htSalaryPeriod maps the platform's pay-frequency vocabulary onto hireme's salary_period
+// htSalaryPeriod maps the platform's pay-frequency vocabulary onto HireMeToday's salary_period
 // values, returning "" for one it has no value for ("weekly") or for an absent frequency.
 func htSalaryPeriod(freq string) string {
 	switch strings.ToLower(strings.TrimSpace(freq)) {

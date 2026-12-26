@@ -2,11 +2,11 @@ package mcpapp
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // callJSON calls one tool and decodes the JSON ChatGPT's deep-research connector reads —
@@ -54,8 +54,8 @@ func TestDeepResearchSearchAnswersInTheConnectorsFixedShape(t *testing.T) {
 	if !strings.Contains(hit.Title, "Senior Go Engineer") || !strings.Contains(hit.Title, "Acme") {
 		t.Errorf("title = %q, want the role and the employer", hit.Title)
 	}
-	if hit.URL != testOrigin+"/jobs/senior-go-engineer-acme-abc123" {
-		t.Errorf("url = %q, want the posting's hireme page", hit.URL)
+	if hit.URL != testOrigin+"/jobs/senior-go-engineer-acme-abc123?utm_source=mcp&utm_medium=agent" {
+		t.Errorf("url = %q, want the posting's HireMeToday page", hit.URL)
 	}
 }
 
@@ -75,7 +75,7 @@ func TestDeepResearchFetchReturnsThePostingInFull(t *testing.T) {
 		t.Errorf("text = %q, want the full description, markup stripped", got.Text)
 	}
 	// Attribution travels with the record here exactly as it does on get_job: a research
-	// report that quotes a posting without its board reads as though hireme were the
+	// report that quotes a posting without its board reads as though HireMeToday were the
 	// employer.
 	if got.Metadata["source"] != "greenhouse" || got.Metadata["company"] != "Acme" {
 		t.Errorf("metadata = %v, want the source board and the employer", got.Metadata)

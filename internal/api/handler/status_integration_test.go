@@ -12,7 +12,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -20,8 +19,9 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestIngestStatusEndpoint(t *testing.T) {
@@ -30,7 +30,7 @@ func TestIngestStatusEndpoint(t *testing.T) {
 
 	h := &statsHandlers{queries: db.New(pool), pool: pool}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/status", h.IngestStatus)
+	app.Get("/api/v1/status", statsContract(h))
 
 	type providerEntry struct {
 		Provider      string  `json:"provider"`
@@ -179,13 +179,52 @@ func TestIngestStatusEndpoint(t *testing.T) {
 	// through from the sources registry into the DTO.
 	healthy("jobstash", "", 500)
 
-	// One open, public job with a known created_at, so last_job_added_at has
-	// something to report.
+	// The rollup only reports a provider the catalogue still crawls, i.e. one with an
+	// ACTIVE board; board_health rows outlive the boards they describe.
+	catalogue := func(provider, status string) {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO boards (provider, board, region, company, status) SELECT provider, board, region, provider, $2 FROM board_health WHERE provider = $1`,
+			provider, status); err != nil {
+			t.Fatalf("seed %s board for %s: %v", status, provider, err)
+		}
+	}
+	for _, p := range []string{"greenhouse", "recruitee", "lever", "workday", "jobstash"} {
+		catalogue(p, "active")
+	}
+	// apploi: every board retired, its health rows left behind — the provider must be
+	// absent, not read "down" for a crawl nobody runs.
+	healthy("apploi", "52601", 9)
+	catalogue("apploi", "retired")
+
+	// One open, canonical, public job with a known created_at, so last_job_added_at
+	// has something to report. The three rows after it are newer decoys, one per
+	// filter clause (private, duplicate, closed): if the query dropped a clause, the
+	// matching decoy would win and the assertion below would fail. duplicate_of is
+	// trigger-derived, so the duplicate decoy sets duplicate_of_role instead.
 	latestJobAddedAt := statusNow.Add(-5 * time.Minute)
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO jobs (source, external_id, url, title, public_slug, created_at)
 		VALUES ('test', 'status-latest', 'http://example.test', 'Job', 'status-latest-job', $1)`, latestJobAddedAt); err != nil {
 		t.Fatalf("seed latest job: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO jobs (source, external_id, url, title, public_slug, created_at, is_private)
+		VALUES ('test', 'status-private', 'http://example.test/private', 'Private', 'status-private-job', $1, true)`,
+		statusNow.Add(-1*time.Minute)); err != nil {
+		t.Fatalf("seed private decoy: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO jobs (source, external_id, url, title, public_slug, created_at, duplicate_of_role)
+		VALUES ('test', 'status-duplicate', 'http://example.test/duplicate', 'Duplicate', 'status-duplicate-job', $1,
+			(SELECT id FROM jobs WHERE public_slug = 'status-latest-job'))`,
+		statusNow.Add(-2*time.Minute)); err != nil {
+		t.Fatalf("seed duplicate decoy: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO jobs (source, external_id, url, title, public_slug, created_at, closed_at)
+		VALUES ('test', 'status-closed', 'http://example.test/closed', 'Closed', 'status-closed-job', $1, $2)`,
+		statusNow.Add(-3*time.Minute), statusNow.Add(-2*time.Minute)); err != nil {
+		t.Fatalf("seed closed decoy: %v", err)
 	}
 
 	env, raw := get(t)
@@ -208,6 +247,10 @@ func TestIngestStatusEndpoint(t *testing.T) {
 	byProvider := map[string]providerEntry{}
 	for _, p := range env.Data.Providers {
 		byProvider[p.Provider] = p
+	}
+
+	if _, ok := byProvider["apploi"]; ok {
+		t.Error("apploi is listed, want a provider with no active board left out")
 	}
 
 	gh, ok := byProvider["greenhouse"]

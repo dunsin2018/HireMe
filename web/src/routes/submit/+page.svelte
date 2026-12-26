@@ -1,9 +1,9 @@
 <script lang="ts">
-  import SubmitView from '$lib/components/SubmitView.svelte';
+  import SubmitView from '#lib/components/SubmitView.svelte';
 </script>
 
 <svelte:head>
-  <title>Submit a job — hireme</title>
+  <title>Submit a job — HireMeToday</title>
   <!-- Contribution form: keep it out of search results. -->
   <meta name="robots" content="noindex" />
 </svelte:head>

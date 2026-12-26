@@ -1,13 +1,13 @@
 package job
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // jobFromRow is the anti-corruption mapping: it turns a persistence row (pgtype
@@ -134,6 +134,35 @@ func TestJobFromRow_ProjectsManualSalary(t *testing.T) {
 	}
 	if none.Fields().ManualSalary != nil {
 		t.Errorf("ManualSalary = %v, want nil for a row with no manual salary", none.Fields().ManualSalary)
+	}
+}
+
+// A source salary stating only a ceiling ("up to 60k") still projects onto Fields.SourceSalary,
+// with the minimum left open; with neither bound the projection is nil.
+func TestJobFromRow_ProjectsMaxOnlySourceSalary(t *testing.T) {
+	j, err := jobFromRow(db.Job{
+		ID: 7, Source: "greenhouse", ExternalID: "acme:1", Title: "Engineer", Company: "Acme", PublicSlug: "s",
+		SalaryMaxSource:      pgtype.Int4{Int32: 60000, Valid: true},
+		SalaryCurrencySource: "GBP",
+		SalaryPeriodSource:   "year",
+	})
+	if err != nil {
+		t.Fatalf("jobFromRow: %v", err)
+	}
+	ss := j.Fields().SourceSalary
+	if ss == nil {
+		t.Fatal("SourceSalary = nil, want a max-only salary")
+	}
+	if ss.Min != nil || ss.Max == nil || *ss.Max != 60000 || ss.Currency != "GBP" || ss.Period != "year" {
+		t.Errorf("SourceSalary = %+v, want max 60000 GBP year with no min", ss)
+	}
+
+	none, err := jobFromRow(db.Job{ID: 8, Source: "greenhouse", ExternalID: "acme:2", Title: "Engineer", Company: "Acme", PublicSlug: "s2"})
+	if err != nil {
+		t.Fatalf("jobFromRow(none): %v", err)
+	}
+	if none.Fields().SourceSalary != nil {
+		t.Errorf("SourceSalary = %+v, want nil for a row with no source salary", none.Fields().SourceSalary)
 	}
 }
 

@@ -21,10 +21,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // meteredAssistantApp is newAssistantApp with a plan store wired in, which is what makes
@@ -232,9 +232,8 @@ func TestATurnRefusedTheSessionSlotGivesItsAllowanceBack(t *testing.T) {
 	}
 
 	// The release runs on a detached context, so it lands shortly after the 409.
-	// Nothing moves: the refused turn took no allowance of its own (Consume found the
-	// reference already paid for by the turn queued ahead of it), so it has none to give
-	// back — and it must not give back that one's.
+	// Nothing moves: the refused message was turned away before it was metered, so it took
+	// no allowance and has none to give back — and it must not give back the queued one's.
 	time.Sleep(2 * time.Second)
 	if got := usedToday(t, pool, userID, plan.FeatureAssistant); got != charged {
 		t.Errorf("the 409 moved the counter from %d to %d; it neither pays for a turn the server declined to run nor refunds the turn still waiting to", charged, got)
@@ -242,6 +241,60 @@ func TestATurnRefusedTheSessionSlotGivesItsAllowanceBack(t *testing.T) {
 
 	model.letGo()
 	<-running
+}
+
+// The precheck above is a read; the claim is the guard. Between the two the meter runs, and a
+// message that queues in that window is refused the slot AFTER it was charged — so that turn
+// must give its charge back. The window is reproduced by filling the registry from inside the
+// meter, which is where the time is spent in production.
+func TestATurnRefusedTheSlotAfterMeteringGivesItsAllowanceBack(t *testing.T) {
+	pool := startPostgres(t)
+	iss := auth.NewIssuer("test-secret", time.Hour)
+	cfg := plan.DefaultConfig().Enforcing().WithProCeiling(plan.FeatureAssistant, 1)
+	app, h := newAssistantApp(pool, iss, &turnModel{replies: []*llms.ContentChoice{{Content: "hello"}}})
+	h.plans = plan.NewStore(db.New(pool), pool, cfg)
+	userID, cookie := assistantSubscriber(t, pool, iss, "turn-claim-refused@example.test", false)
+	sessionID := createAssistantSession(t, app, cookie, assistant.PresetChat)
+
+	// A route standing where PostAssistantMessage stands, so the request is a real one and the
+	// meter runs on a live context the way production's does.
+	var running *turnSlot
+	probe := fiber.New(fiber.Config{ErrorHandler: RenderError})
+	probe.Post("/probe", markPaidAI(plan.FeatureAssistant), func(c *fiber.Ctx) error {
+		sess := assistant.Session{ID: uuid.MustParse(sessionID), UserID: userID, Preset: assistant.PresetChat}
+		return h.streamSSE(c, sess, func(fc *fiber.Ctx, s assistant.Session) (turnCharge, bool, error) {
+			charge, refused, err := h.meterTurn(fc, s)
+			if refused || err != nil {
+				return charge, refused, err
+			}
+			// Charged, and on the ledger: what follows must give exactly this back.
+			if charge.ref == "" {
+				t.Errorf("the meter returned no reference for a charged turn")
+			}
+			if used := usedToday(t, pool, userID, plan.FeatureAssistant); used != 1 {
+				t.Errorf("assistant usage after metering = %d, want the one turn just charged", used)
+			}
+			// A turn starts and a message queues behind it while this one is being charged.
+			running, _, _ = h.turns.claim(s.ID, func() {})
+			_, _, _ = h.turns.claim(s.ID, func() {})
+			return charge, false, nil
+		}, func(context.Context, *assistant.Runner, *assistant.Registry, string, func(assistant.Event)) error {
+			t.Error("a turn refused the slot reached the runner")
+			return nil
+		})
+	})
+	resp, err := probe.Test(httptest.NewRequestWithContext(context.Background(), fiber.MethodPost, "/probe", nil), 10000)
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != fiber.StatusConflict {
+		t.Fatalf("probe: status %d, want the 409 of a refused claim", resp.StatusCode)
+	}
+	h.turns.release(uuid.MustParse(sessionID), running)
+	waitFor(t, func() bool { return usedToday(t, pool, userID, plan.FeatureAssistant) == 0 },
+		"the turn refused the slot kept its charge; it never ran, so it owes the allowance back")
 }
 
 func TestARetriedTurnIsNotChargedTwice(t *testing.T) {
@@ -318,4 +371,28 @@ func assistantSubscriber(t *testing.T, pool *pgxpool.Pool, iss *auth.Issuer, ema
 	id, token := assistantUser(t, pool, iss, email, beta)
 	makePro(t, pool, id)
 	return id, token
+}
+
+// A running or queued turn holds the reference its message will be counted under before it
+// has appended that message, so the next message computes the same one. It must take an
+// allowance of its own instead of running on the other turn's charge.
+func TestAChatTurnTakesItsOwnAllowanceWhenAnotherTurnHoldsItsReference(t *testing.T) {
+	pool := startPostgres(t)
+	iss := auth.NewIssuer("test-secret", time.Hour)
+	cfg := plan.DefaultConfig().Enforcing().WithProCeiling(plan.FeatureAssistant, 5)
+	app, h := newAssistantApp(pool, iss, &turnModel{replies: []*llms.ContentChoice{{Content: "hello"}}})
+	h.plans = plan.NewStore(db.New(pool), pool, cfg)
+
+	userID, token := assistantSubscriber(t, pool, iss, "turn-shared-ref@example.test", false)
+	sessionID := createAssistantSession(t, app, token, assistant.PresetChat)
+
+	if _, err := h.plans.Consume(context.Background(), userID, plan.FeatureAssistant, sessionID+"#turn-1"); err != nil {
+		t.Fatalf("seed the in-flight turn's charge: %v", err)
+	}
+	if status, _ := postTurn(t, app, sessionID, token, "hi"); status != fiber.StatusOK {
+		t.Fatalf("turn status = %d, want 200", status)
+	}
+	if got := usedToday(t, pool, userID, plan.FeatureAssistant); got != 2 {
+		t.Errorf("assistant allowance used = %d, want 2 — the queued turn ran on the other's charge", got)
+	}
 }

@@ -1,15 +1,18 @@
 <script lang="ts">
   import { ChevronDown, Globe, MapPin, Search, X } from '@lucide/svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { countryLabel, REGION_UNSPECIFIED, type FacetStore } from '$lib/facets';
-  import { REGION_LABELS } from '$lib/labels';
-  import { COUNTRY_REGION_MAP } from '$lib/generated/contracts';
-  import type { FacetCounts } from '$lib/types';
-  import { Chip, CountryFlag } from '$lib/ui';
-  import { pillClass, pillTitle } from '../facets/pill';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { profileStore } from '$lib/profile.svelte';
-  import { eligibleForMeValues, isEligibleForMeOn, resolveGeoSource } from '$lib/eligibleForMe';
+  import { countryLabel, REGION_UNSPECIFIED, type FacetStore, type JobModifierStore } from '#lib/facets.js';
+  import { REGION_LABELS } from '#lib/labels.js';
+  import { COUNTRY_REGION_MAP } from '#lib/generated/contracts.js';
+  import type { FacetCounts } from '#lib/types.js';
+  import { Chip, CountryFlag } from '#lib/ui/index.js';
+  import { pillClass, pillPressed, pillTitle } from '../facets/pill';
+  import PillMeta from '../facets/PillMeta.svelte';
+  import { metroLabel } from '#lib/metro.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { profileStore } from '#lib/profile.svelte.js';
+  import { eligibleForMeValues, isEligibleForMeOn, resolveGeoSource } from '#lib/eligibleForMe.js';
+  import { COUNTRIES_ONLY_LABEL } from '#lib/filters.js';
 
   // Location pane: a region → country tree plus a flat, searchable Cities list.
   // The country tree is built from the exported country→region map, scoped to what
@@ -17,7 +20,17 @@
   // vocabulary with no reliable country link, so they aren't nested under countries —
   // they live in one clear Cities section (busiest first, the rest via search).
   // Selecting at any level stages the existing regions/countries/cities params.
-  let { store, counts = null }: { store: FacetStore; counts?: FacetCounts | null } = $props();
+  let { store, counts = null }: { store: FacetStore & Partial<JobModifierStore>; counts?: FacetCounts | null } =
+    $props();
+  const locationHelpId = $props.id();
+
+  // The job stores carry the country-only modifier; the company/talent ones do not, so the
+  // checkbox is simply absent there.
+  const countryOnly = $derived(
+    store.value && store.setCountriesOnly
+      ? { value: store.value, set: (on: boolean) => store.setCountriesOnly?.(on) }
+      : null,
+  );
 
   let query = $state('');
   const expandedRegions = new SvelteSet<string>();
@@ -25,6 +38,7 @@
   const regionCount = (code: string) => counts?.facets?.regions?.[code] ?? 0;
   const countryCounts = $derived(counts?.facets?.countries ?? {});
   const cityCounts = $derived(counts?.facets?.cities ?? {});
+  const metroCounts = $derived(counts?.facets?.metros ?? {});
 
   // regions/countries/cities are excludable: each pill cycles off → include →
   // exclude → off. The `*Sel` unions drive the "kept visible / has selection" logic;
@@ -35,6 +49,8 @@
   const regionSel = $derived([...regionF.include, ...regionF.exclude]);
   const countrySel = $derived([...countryF.include, ...countryF.exclude]);
   const citySel = $derived([...cityF.include, ...cityF.exclude]);
+  const metroF = $derived(store.facet('metros'));
+  const metroSel = $derived([...metroF.include, ...metroF.exclude]);
 
   // region code → countries to show, busiest first. Built from the live distribution
   // plus any currently-selected country, so a selected country stays visible (and
@@ -71,15 +87,24 @@
   });
   const CITY_LIMIT = 18;
 
+  const allMetros = $derived.by(() => {
+    const set = new Set([...Object.keys(metroCounts), ...metroSel]);
+    return [...set].sort((a, b) => (metroCounts[b] ?? 0) - (metroCounts[a] ?? 0));
+  });
+  const METRO_LIMIT = 12;
+
   const q = $derived(query.trim().toLowerCase());
   const regionLabel = (code: string) => (code === REGION_UNSPECIFIED ? 'Not specified' : (REGION_LABELS[code] ?? code));
   const matchRegion = (code: string) => !q || regionLabel(code).toLowerCase().includes(q);
   const matchCountry = (code: string) => !q || countryLabel(code).toLowerCase().includes(q);
   const matchCity = (city: string) => !q || city.toLowerCase().includes(q);
+  const matchMetro = (m: string) => !q || metroLabel(m).toLowerCase().includes(q);
 
   const fmt = (n: number) => n.toLocaleString('en-US');
 
   const cityMatches = $derived(allCities.filter(matchCity));
+  const metroMatches = $derived(allMetros.filter(matchMetro));
+  const metrosShown = $derived(q ? metroMatches : metroMatches.slice(0, METRO_LIMIT));
   const citiesShown = $derived(q ? cityMatches : cityMatches.slice(0, CITY_LIMIT));
 
   // Regions to render, each with its matching countries. While searching, a region is
@@ -87,7 +112,11 @@
   // region" pill then hides — see nameMatch); with no query every region stays.
   const visibleRegions = $derived(
     regions
-      .map((region) => ({ region, countryCodes: (countriesByRegion[region] ?? []).filter(matchCountry), nameMatch: matchRegion(region) }))
+      .map((region) => ({
+        region,
+        countryCodes: (countriesByRegion[region] ?? []).filter(matchCountry),
+        nameMatch: matchRegion(region),
+      }))
       .filter((r) => r.nameMatch || r.countryCodes.length),
   );
 
@@ -101,28 +130,30 @@
   const selectedChips = $derived.by((): GeoChip[] => {
     const out: GeoChip[] = [];
     const push = (param: string, values: string[], label: (v: string) => string, exclude: boolean) => {
-      for (const v of values) out.push({ key: `${param}:${v}`, label: label(v), exclude, remove: () => store.remove(param, v) });
+      for (const v of values)
+        out.push({ key: `${param}:${v}`, label: label(v), exclude, remove: () => store.remove(param, v) });
     };
-    const cityText = (city: string) => city;
     push('regions', regionF.include, regionLabel, false);
     push('countries', countryF.include, countryLabel, false);
-    push('cities', cityF.include, cityText, false);
+    push('metros', metroF.include, metroLabel, false);
+    push('cities', cityF.include, (city) => city, false);
     push('regions', regionF.exclude, regionLabel, true);
     push('countries', countryF.exclude, countryLabel, true);
-    push('cities', cityF.exclude, cityText, true);
+    push('metros', metroF.exclude, metroLabel, true);
+    push('cities', cityF.exclude, (city) => city, true);
     return out;
   });
 
-  const hasGeo = $derived(regionSel.length + countrySel.length + citySel.length > 0);
+  const hasGeo = $derived(regionSel.length + countrySel.length + metroSel.length + citySel.length > 0);
   function clearGeo() {
     store.clearFacet('regions');
     store.clearFacet('countries');
+    store.clearFacet('metros');
     store.clearFacet('cities');
   }
 
-  // "Eligible for me": composes existing `countries`/`regions` include values (see
-  // eligibleForMe.ts and openspec/changes/eligible-for-me-location-filter) rather than
-  // introducing a new filter. The country/region source follows a fixed precedence —
+  // "Use my location" composes existing `countries`/`regions` include values (see
+  // eligibleForMe.ts). The country/region source follows a fixed precedence —
   // the signed-in profile's stated country first, then the macro-region the existing
   // geo-default-scope endpoint derives from the visitor's edge country header — and
   // resolves to nothing for a visitor neither source can place, in which case the pill
@@ -134,6 +165,9 @@
   const geoSource = $derived(resolveGeoSource(profileCountry, edgeRegion));
   const eligibleValues = $derived(eligibleForMeValues(geoSource));
   const eligibleOn = $derived(isEligibleForMeOn(geoSource, countryF.include, regionF.include));
+  const locationName = $derived(
+    geoSource?.kind === 'country' ? countryLabel(geoSource.code) : geoSource ? regionLabel(geoSource.code) : null,
+  );
 
   // Only asks the edge for a region when the profile can't already answer with a
   // country: a signed-in candidate with a stated base country never needs it, so this
@@ -181,14 +215,16 @@
       onclick={clearGeo}
       title="Clear Location"
       aria-label="Clear Location"
-      class="flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      class="relative flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-0.5 hover:bg-accent hover:text-foreground"
     >
       <X class="size-3.5" />
     </button>
   {/if}
 </div>
 
-<div class="mb-4 flex items-center gap-2 rounded-lg border border-input px-3 focus-within:ring-2 focus-within:ring-ring">
+<div
+  class="mb-4 flex items-center gap-2 rounded-lg border border-input px-3 focus-within:ring-2 focus-within:ring-ring"
+>
   <Search class="size-4 shrink-0 text-muted-foreground" />
   <input
     bind:value={query}
@@ -201,9 +237,17 @@
 {#if selectedChips.length}
   <div class="mb-4 flex flex-wrap gap-1.5 border-b border-border pb-3">
     {#each selectedChips as chip (chip.key)}
-      <Chip variant={chip.exclude ? 'destructive' : 'brand'} class={`gap-1 py-1 pr-1.5 ${chip.exclude ? 'line-through' : ''}`}>
-        {chip.label}
-        <button type="button" aria-label="Remove {chip.label}" onclick={chip.remove} class="opacity-70 transition-opacity hover:opacity-100">
+      <Chip
+        variant={chip.exclude ? 'destructive' : 'brand'}
+        class={`gap-1 py-1 pr-1.5 ${chip.exclude ? 'line-through' : ''}`}
+      >
+        {chip.label}{#if chip.exclude}<span class="sr-only">, excluded</span>{/if}
+        <button
+          type="button"
+          aria-label={chip.exclude ? `Remove excluded ${chip.label}` : `Remove ${chip.label}`}
+          onclick={chip.remove}
+          class="relative inline-flex opacity-70 transition-opacity after:absolute after:-inset-1.5 hover:opacity-100"
+        >
           <X class="size-3" />
         </button>
       </Chip>
@@ -211,33 +255,64 @@
   </div>
 {/if}
 
+{#if countryOnly && countryF.include.length > 0}
+  <!-- Only beside an included country: it modifies that facet, and the client never sends
+       it alone (see appliesCountriesOnly). -->
+  <div class="mb-4">
+    <label class="flex cursor-pointer items-start gap-2 text-sm">
+      <input
+        type="checkbox"
+        class="mt-0.5 size-4 rounded border-border"
+        checked={countryOnly.value.countriesOnly}
+        onchange={(e) => countryOnly.set(e.currentTarget.checked)}
+      />
+      <span>
+        {COUNTRIES_ONLY_LABEL}
+        <span class="mt-0.5 block text-xs text-muted-foreground">
+          Hides postings available in many countries, like worldwide remote roles.
+        </span>
+      </span>
+    </label>
+  </div>
+{/if}
+
 {#if geoSource || visibleFlatRegions.length}
-  <div class="mb-1 flex flex-wrap gap-2 border-b border-border pb-3">
+  <div class="mb-3">
     <button
       type="button"
       onclick={toggleEligibleForMe}
       disabled={!geoSource}
       aria-pressed={eligibleOn}
-      title={geoSource ? pillTitle(eligibleOn, false, false) : "We couldn't determine your location"}
+      aria-describedby={locationHelpId}
       class={[
         pillClass(eligibleOn, false, 'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm'),
         !geoSource && 'cursor-not-allowed opacity-50',
       ]}
     >
-      <MapPin class="size-4 shrink-0" />
-      Eligible for me
+      <MapPin class="size-4 shrink-0" aria-hidden="true" />
+      Use my location
     </button>
+    <p id={locationHelpId} class="mt-1 text-xs text-muted-foreground">
+      {#if locationName}
+        Includes jobs tagged {locationName}, worldwide jobs, and jobs with an unknown location.
+      {:else}
+        We couldn't determine your location. Choose a country or region below.
+      {/if}
+    </p>
+  </div>
+  <div class="mb-1 flex flex-wrap gap-2 border-b border-border pb-3">
     {#each visibleFlatRegions as code (code)}
       {@const rExc = regionF.exclude.includes(code)}
       {@const rInc = regionF.include.includes(code)}
       <button
         type="button"
         onclick={() => store.cycle('regions', code)}
+        aria-pressed={pillPressed(rInc, rExc)}
         title={pillTitle(rInc, rExc, true)}
         class={pillClass(rInc || rExc, rExc, 'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm')}
       >
-        {#if code === 'global'}<Globe class="size-4 shrink-0" />{/if}
-        {regionLabel(code)}
+        {#if code === 'global'}<Globe class="size-4 shrink-0" aria-hidden="true" />{/if}
+        {regionLabel(code)}<PillMeta included={rInc} excluded={rExc} />
       </button>
     {/each}
   </div>
@@ -251,15 +326,26 @@
        them), so it never matched and its top border doubled up with the pills'
        border-b. Gate on the loop index instead. -->
   <div class={i > 0 ? 'border-t border-border' : ''}>
-    <button
-      type="button"
-      class="flex w-full items-center gap-2 py-3"
-      onclick={() => (expandedRegions.has(region) ? expandedRegions.delete(region) : expandedRegions.add(region))}
-    >
-      <ChevronDown class={['size-4 text-muted-foreground transition-transform', !isOpen && '-rotate-90']} />
-      <h3 class="text-sm font-semibold tracking-tight">{REGION_LABELS[region] ?? region}</h3>
-      {#if regionCount(region)}<span class="text-xs text-muted-foreground">{fmt(regionCount(region))}</span>{/if}
-    </button>
+    <!-- The button sits inside the heading, not around it: a button's content may not
+         hold a heading. The count gets a hidden separator so the name does not read as
+         "Europe1,234". -->
+    <h3 class="text-sm font-semibold tracking-tight">
+      <button
+        type="button"
+        class="flex w-full items-center gap-2 py-3"
+        aria-expanded={isOpen}
+        onclick={() => (expandedRegions.has(region) ? expandedRegions.delete(region) : expandedRegions.add(region))}
+      >
+        <ChevronDown
+          class={['size-4 text-muted-foreground transition-transform', !isOpen && '-rotate-90']}
+          aria-hidden="true"
+        />
+        {REGION_LABELS[region] ?? region}
+        {#if regionCount(region)}<span class="text-xs font-normal text-muted-foreground"
+            ><span class="sr-only">, </span>{fmt(regionCount(region))}</span
+          >{/if}
+      </button>
+    </h3>
 
     {#if isOpen}
       {@const rExc = regionF.exclude.includes(region)}
@@ -269,10 +355,11 @@
           <button
             type="button"
             onclick={() => store.cycle('regions', region)}
+            aria-pressed={pillPressed(rInc, rExc)}
             title={pillTitle(rInc, rExc, true)}
             class={pillClass(rInc || rExc, rExc, 'px-3 py-1.5 text-sm')}
           >
-            All {REGION_LABELS[region] ?? region}
+            All {REGION_LABELS[region] ?? region}<PillMeta included={rInc} excluded={rExc} />
           </button>
         {/if}
         {#each countryCodes as code (code)}
@@ -281,17 +368,42 @@
           <button
             type="button"
             onclick={() => store.cycle('countries', code)}
+            aria-pressed={pillPressed(cInc, cExc)}
             title={pillTitle(cInc, cExc, true)}
             class={pillClass(cInc || cExc, cExc, 'inline-flex items-center gap-1.5 px-3 py-1.5 text-sm')}
           >
-            <CountryFlag {code} label={countryLabel(code)} class="text-base" />
-            {countryLabel(code)}
+            <!-- Decorative here: the flag's own label is the country name printed beside it. -->
+            <span aria-hidden="true" class="contents"
+              ><CountryFlag {code} label={countryLabel(code)} class="text-base" /></span
+            >
+            {countryLabel(code)}<PillMeta included={cInc} excluded={cExc} />
           </button>
         {/each}
       </div>
     {/if}
   </div>
 {/each}
+
+{#if metrosShown.length}
+  <div class="border-t border-border pt-3">
+    <div class="mb-2 text-sm font-semibold tracking-tight">Metro areas</div>
+    <div class="flex flex-wrap gap-2">
+      {#each metrosShown as metro (metro)}
+        {@const mExc = metroF.exclude.includes(metro)}
+        {@const mInc = metroF.include.includes(metro)}
+        <button
+          type="button"
+          onclick={() => store.cycle('metros', metro)}
+          aria-pressed={pillPressed(mInc, mExc)}
+          title={pillTitle(mInc, mExc, true)}
+          class={pillClass(mInc || mExc, mExc, 'px-3 py-1.5 text-sm')}
+        >
+          {metroLabel(metro)}<PillMeta included={mInc} excluded={mExc} />
+        </button>
+      {/each}
+    </div>
+  </div>
+{/if}
 
 {#if citiesShown.length}
   <div class="border-t border-border pt-3">
@@ -303,10 +415,11 @@
         <button
           type="button"
           onclick={() => store.cycle('cities', city)}
+          aria-pressed={pillPressed(ctInc, ctExc)}
           title={pillTitle(ctInc, ctExc, true)}
           class={pillClass(ctInc || ctExc, ctExc, 'px-3 py-1.5 text-sm')}
         >
-          {city}
+          {city}<PillMeta included={ctInc} excluded={ctExc} />
         </button>
       {/each}
     </div>

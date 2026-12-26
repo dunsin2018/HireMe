@@ -1,10 +1,10 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import { MIN_PAIR_OPEN } from '$lib/roleLandings';
-  import { breadcrumbJsonLd, jsonLdScript } from '$lib/seo';
-  import { CountryFlag, Table } from '$lib/ui';
+  import Seo from '#lib/components/Seo.svelte';
+  import { MIN_PAIR_OPEN } from '#lib/roleLandings.js';
+  import { breadcrumbJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { CountryFlag, Table } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -17,7 +17,7 @@
   // what clears the publication gate, and a country with 40 postings is hiring and
   // absent here. Same rule as the salary and english blocks — say what is shown.
   const description = $derived(
-    `${count(data.total)} open ${data.label} jobs on hireme, across the ${data.countries.length} countries with at least ${MIN_PAIR_OPEN} of them.`,
+    `${count(data.total)} open ${data.label} jobs on HireMeToday, across the ${data.countries.length} countries with at least ${MIN_PAIR_OPEN} of them.`,
   );
   // The category's own feed. A query string on a resolve()d base — there is no
   // dynamic route segment here for resolve() to fill.
@@ -26,7 +26,7 @@
   const jsonLd = $derived(
     jsonLdScript([
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Roles', url: `${origin}/roles` },
         { name: data.label, url: canonical },
       ]),
@@ -34,7 +34,7 @@
   );
 </script>
 
-<Seo title={`${heading} · hireme`} {description} {canonical} />
+<Seo title={`${heading} · HireMeToday`} {description} {canonical} />
 <svelte:head>
   <!-- eslint-disable-next-line svelte/no-at-html-tags -- non-executable JSON-LD from jsonLdScript, which escapes `<` -->
   {@html jsonLd}
@@ -42,7 +42,7 @@
 
 <div class="mx-auto w-full max-w-4xl px-4 py-6">
   <nav class="mb-4 flex items-center gap-2 text-sm text-muted-foreground" aria-label="Breadcrumb">
-    <a href={resolve('/')} class="hover:underline">HireMe</a>
+    <a href={resolve('/')} class="hover:underline">HireMeToday</a>
     <span>/</span>
     <a href={resolve('/roles')} class="hover:underline">Roles</a>
   </nav>
@@ -56,10 +56,7 @@
       {#if data.feed}
         <!-- The curated feed owns this query; prefer it over a raw /jobs filter, which
              the list canonicalises back to bare /jobs and so cannot rank. -->
-        <a
-          href={resolve('/collections/[slug]', { slug: data.feed.slug })}
-          class="text-brand-strong hover:underline"
-        >
+        <a href={resolve('/collections/[slug]', { slug: data.feed.slug })} class="text-brand-strong hover:underline">
           Browse all {data.label} jobs →
         </a>
       {:else}

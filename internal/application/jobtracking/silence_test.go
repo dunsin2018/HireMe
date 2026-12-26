@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/job/silence"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/job/silence"
 )
 
 // tracked builds a tracked row with the silence inputs the repository supplies.

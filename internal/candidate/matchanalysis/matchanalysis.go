@@ -16,8 +16,8 @@ import (
 	"math"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/hardconstraint"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/candidate/hardconstraint"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // Canonical dimension keys, in the fixed display/scoring order. The model returns
@@ -32,34 +32,46 @@ const (
 	DimLocationFit         = "location_fit"
 )
 
-// Verdict labels (server-derived from overall_score — never taken from the model).
+// FitVerdict is the overall label of an analysis, server-derived from overall_score —
+// never taken from the model.
+type FitVerdict string
+
 const (
-	VerdictStrong   = "Strong Fit"
-	VerdictGood     = "Good Fit"
-	VerdictModerate = "Moderate Fit"
-	VerdictWeak     = "Weak Fit"
-	VerdictPoor     = "Poor Fit"
+	VerdictStrong   FitVerdict = "Strong Fit"
+	VerdictGood     FitVerdict = "Good Fit"
+	VerdictModerate FitVerdict = "Moderate Fit"
+	VerdictWeak     FitVerdict = "Weak Fit"
+	VerdictPoor     FitVerdict = "Poor Fit"
 )
 
-// Requirement priorities and match statuses (the ATS lens vocabulary).
-const (
-	PriorityRequired  = "required"
-	PriorityPreferred = "preferred"
+// Priority is how firmly the vacancy asks for a requirement.
+type Priority string
 
-	StatusCovered     = "covered"      // present in the CV (verbatim or trivial inflection)
-	StatusSynonymOnly = "synonym-only" // the concept is present under a different term
-	StatusMissingHave = "missing-have" // profile evidences it but the CV never states it
-	StatusMissingGap  = "missing-gap"  // a genuine gap — absent, no close equivalent held
+const (
+	PriorityRequired  Priority = "required"
+	PriorityPreferred Priority = "preferred"
+)
+
+// RequirementStatus is how a requirement matches the CV (the ATS lens vocabulary).
+type RequirementStatus string
+
+const (
+	StatusCovered     RequirementStatus = "covered"      // present in the CV (verbatim or trivial inflection)
+	StatusSynonymOnly RequirementStatus = "synonym-only" // the concept is present under a different term
+	StatusMissingHave RequirementStatus = "missing-have" // profile evidences it but the CV never states it
+	StatusMissingGap  RequirementStatus = "missing-gap"  // a genuine gap — absent, no close equivalent held
 )
 
 // Evidence-strength grades for a covered/synonym-only requirement, strongest first.
 // They rank how firmly the CV backs the match, so the audit and the served verdict
 // can tell real ownership from a bare keyword. The two missing-* statuses carry none.
+type EvidenceStrength string
+
 const (
-	StrengthMetric         = "metric"         // an accomplishment with a number, scale, or measured outcome
-	StrengthScope          = "scope"          // breadth of work: teams, systems, regions
-	StrengthResponsibility = "responsibility" // clear ownership with tools or methods
-	StrengthKeyword        = "keyword"        // the term is present but the evidence is a bare mention or duty-only
+	StrengthMetric         EvidenceStrength = "metric"         // an accomplishment with a number, scale, or measured outcome
+	StrengthScope          EvidenceStrength = "scope"          // breadth of work: teams, systems, regions
+	StrengthResponsibility EvidenceStrength = "responsibility" // clear ownership with tools or methods
+	StrengthKeyword        EvidenceStrength = "keyword"        // the term is present but the evidence is a bare mention or duty-only
 )
 
 // dimensionSpec pins each dimension's label and its weight (percent). Title alignment
@@ -138,8 +150,7 @@ type Bounds struct {
 	MaxSignalInsightRunes int
 }
 
-// DefaultBounds returns the hard-coded sanitize ceilings (the values historically
-// baked into this package).
+// DefaultBounds returns the hard-coded sanitize ceilings.
 func DefaultBounds() Bounds {
 	return Bounds{
 		MaxCommentRunes:       DefaultMaxCommentRunes,
@@ -206,17 +217,15 @@ type Dimension struct {
 
 // Requirement is one vacancy requirement classified against the CV (the ATS lens).
 type Requirement struct {
-	Text             string `json:"text"`
-	Priority         string `json:"priority"`          // required | preferred
-	Status           string `json:"status"`            // covered | synonym-only | missing-have | missing-gap
-	Evidence         string `json:"evidence"`          // where it appears in the CV, or why it is absent
-	EvidenceStrength string `json:"evidence_strength"` // metric|scope|responsibility|keyword for positive statuses; empty for missing-*
+	Text             string            `json:"text"`
+	Priority         Priority          `json:"priority"`          // required | preferred
+	Status           RequirementStatus `json:"status"`            // covered | synonym-only | missing-have | missing-gap
+	Evidence         string            `json:"evidence"`          // where it appears in the CV, or why it is absent
+	EvidenceStrength EvidenceStrength  `json:"evidence_strength"` // metric|scope|responsibility|keyword for positive statuses; empty for missing-*
 }
 
-// Signal is one interpretive read of the job posting's own wording — a verbatim quote plus
-// what it implies about pace, ownership expectations, team stage, or culture. Freeform text
-// bounded by length only (the same tier as Recommendation/comment), not a controlled
-// vocabulary: there is no fixed set of "signal types" to coerce into.
+// Signal is one interpretive read of the job posting's own wording: a verbatim quote plus what
+// it implies about pace, ownership, team stage, or culture. Freeform, bounded by length only.
 type Signal struct {
 	Quote   string `json:"quote"`
 	Insight string `json:"insight"`
@@ -229,7 +238,7 @@ type Analysis struct {
 	RequirementMatch []Requirement            `json:"requirement_match"`
 	HiddenSignals    []Signal                 `json:"hidden_signals"`
 	OverallScore     int                      `json:"overall_score"`
-	Verdict          string                   `json:"verdict"`
+	Verdict          FitVerdict               `json:"verdict"`
 	Strengths        []string                 `json:"strengths"`
 	Gaps             []string                 `json:"gaps"`
 	Recommendation   string                   `json:"recommendation"`
@@ -239,8 +248,8 @@ type Analysis struct {
 // ApplyCeiling clamps the analysis's OverallScore down to ceil — the deterministic
 // hard-constraint ceiling (hardconstraint.OverallCap over the caller's blockers) —
 // and re-derives the Verdict from the capped score. A ceil of 100 (no unmet blocker)
-// leaves the score untouched. Applied at serve time, not stored, so the ceiling
-// always reflects the current dictionary (see the recompute-on-read design).
+// leaves the score untouched. Applied at serve time, not stored, so the ceiling always
+// reflects the current dictionary.
 func ApplyCeiling(a *Analysis, ceil int) {
 	if a == nil || ceil >= a.OverallScore {
 		return
@@ -317,7 +326,7 @@ func buildAnalysis(reqs []Requirement, v recruiterVerdict, signals []Signal) Ana
 }
 
 // verdictFor maps an overall score to its label by inclusive threshold.
-func verdictFor(overall int) string {
+func verdictFor(overall int) FitVerdict {
 	switch {
 	case overall >= thresholdStrong:
 		return VerdictStrong
@@ -353,8 +362,8 @@ func sanitizeRequirements(in []Requirement) []Requirement {
 	out := make([]Requirement, 0, len(in))
 	for _, r := range in {
 		text := strings.TrimSpace(r.Text)
-		status := strings.TrimSpace(strings.ToLower(r.Status))
-		if text == "" || !validStatus[status] {
+		status := RequirementStatus(strings.TrimSpace(strings.ToLower(string(r.Status))))
+		if text == "" || !status.known() {
 			continue
 		}
 		out = append(out, Requirement{
@@ -393,28 +402,46 @@ func sanitizeSignals(in []Signal) []Signal {
 	return out
 }
 
-var validStatus = map[string]bool{
-	StatusCovered: true, StatusSynonymOnly: true, StatusMissingHave: true, StatusMissingGap: true,
+// known reports whether s is in the vocabulary. A switch, not a set, so exhaustive
+// flags it when a status is added.
+func (s RequirementStatus) known() bool {
+	switch s {
+	case StatusCovered, StatusSynonymOnly, StatusMissingHave, StatusMissingGap:
+		return true
+	}
+	return false
 }
 
-var positiveStatus = map[string]bool{
-	StatusCovered: true, StatusSynonymOnly: true,
+// positive reports whether the CV backs the requirement at all, so it carries an
+// evidence strength.
+func (s RequirementStatus) positive() bool {
+	switch s {
+	case StatusCovered, StatusSynonymOnly:
+		return true
+	case StatusMissingHave, StatusMissingGap:
+		return false
+	}
+	return false
 }
 
-var validEvidenceStrength = map[string]bool{
-	StrengthMetric: true, StrengthScope: true, StrengthResponsibility: true, StrengthKeyword: true,
+func (e EvidenceStrength) known() bool {
+	switch e {
+	case StrengthMetric, StrengthScope, StrengthResponsibility, StrengthKeyword:
+		return true
+	}
+	return false
 }
 
 // coerceEvidenceStrength normalises the model's evidence grade to the controlled
 // vocabulary: a covered/synonym-only requirement keeps a recognised grade and
 // defaults anything unrecognised or blank to keyword (the weakest positive tier);
 // a missing-* requirement has no evidence and so carries no strength.
-func coerceEvidenceStrength(status, strength string) string {
-	if !positiveStatus[status] {
+func coerceEvidenceStrength(status RequirementStatus, strength EvidenceStrength) EvidenceStrength {
+	if !status.positive() {
 		return ""
 	}
-	s := strings.TrimSpace(strings.ToLower(strength))
-	if validEvidenceStrength[s] {
+	s := EvidenceStrength(strings.TrimSpace(strings.ToLower(string(strength))))
+	if s.known() {
 		return s
 	}
 	return StrengthKeyword
@@ -422,8 +449,8 @@ func coerceEvidenceStrength(status, strength string) string {
 
 // coercePriority normalises the priority to required/preferred, defaulting anything
 // unrecognised (nice-to-have, blank, …) to preferred.
-func coercePriority(p string) string {
-	if strings.EqualFold(strings.TrimSpace(p), PriorityRequired) {
+func coercePriority(p Priority) Priority {
+	if strings.EqualFold(strings.TrimSpace(string(p)), string(PriorityRequired)) {
 		return PriorityRequired
 	}
 	return PriorityPreferred

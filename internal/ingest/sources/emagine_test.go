@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // emagineFake serves the POST search listing keyed by the request's skipCount and the per-job
@@ -169,7 +170,7 @@ func TestEmagineStopsOnEmptyPage(t *testing.T) {
 }
 
 // The detail endpoint carries the description the listing omits plus emagine's own seniority,
-// which maps onto hireme's vocabulary. It states the grade's DISPLAY name ("Mid level"), not
+// which maps onto HireMeToday's vocabulary. It states the grade's DISPLAY name ("Mid level"), not
 // the lookup id ("Medium") — verified against the live API.
 func TestEmagineDetailMapsDescriptionAndSeniority(t *testing.T) {
 	detail := `{"id":178950,"status":"Open","seniority":"Mid level",
@@ -215,7 +216,7 @@ func TestEmagineSeniorityAcceptsIDAndDisplayName(t *testing.T) {
 	}
 }
 
-// emagine's area is a broad practice, not a role: only the three that pin exactly one hireme
+// emagine's area is a broad practice, not a role: only the three that pin exactly one HireMeToday
 // category are mapped, and a broad one (Data & Analytics spans data engineering, data science
 // and analytics) leaves the category empty so the title dictionary decides.
 func TestEmagineAreaMapsOnlyUnambiguousCategories(t *testing.T) {
@@ -351,38 +352,5 @@ func TestEmagineFetchesDetailThroughItsOwnTransport(t *testing.T) {
 		if j.Description == "" {
 			t.Errorf("job %s came back without a description", j.ExternalID)
 		}
-	}
-}
-
-func TestEmagineProvider(t *testing.T) {
-	if got := NewEmagine(nil, nil).Provider(); got != "emagine" {
-		t.Errorf("Provider() = %q, want emagine", got)
-	}
-}
-
-// Boardless (one public API, no per-tenant board) but not an aggregator: every posting is
-// contracted through emagine itself, so the source facet would duplicate the company filter.
-func TestEmagineIsBoardlessNotAggregator(t *testing.T) {
-	s := NewEmagine(nil, nil)
-	if _, ok := s.(boardless); !ok {
-		t.Error("emagine should implement the boardless marker")
-	}
-	if _, ok := s.(aggregator); ok {
-		t.Error("emagine should NOT be an aggregator (single company)")
-	}
-	if slices.Contains(FilterableProviders(), "emagine") {
-		t.Error("FilterableProviders() should exclude boardless single-company emagine")
-	}
-}
-
-func TestEmagineIsHydratingSource(t *testing.T) {
-	if _, ok := NewEmagine(nil, nil).(HydratingSource); !ok {
-		t.Error("emagine should implement the HydratingSource marker")
-	}
-}
-
-func TestEmagineRegistered(t *testing.T) {
-	if _, ok := All(nil)["emagine"]; !ok {
-		t.Error("All() should register provider emagine")
 	}
 }

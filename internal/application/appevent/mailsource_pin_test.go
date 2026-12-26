@@ -5,8 +5,8 @@ package appevent_test
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/appevent"
-	"github.com/dunsin2018/HireMe/internal/application/inbox"
+	"github.com/strelov1/freehire/internal/application/appevent"
+	"github.com/strelov1/freehire/internal/application/inbox"
 )
 
 // SourceForMail and inbox.Sources are pinned to each other in both directions, in the

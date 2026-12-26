@@ -279,7 +279,7 @@ func TestTierFirstOrdersAndNeverDrops(t *testing.T) {
 
 // TestDecideCheckoutTarget pins CheckoutURL's whole decision — open a new Checkout Session,
 // modify an existing subscription in place, or do nothing — kept pure and DB-free so the fix
-// for hireme's duplicate-subscription bug is testable without a database or a network call.
+// for HireMeToday's duplicate-subscription bug is testable without a database or a network call.
 func TestDecideCheckoutTarget(t *testing.T) {
 	live := func(id, price, end string) subscription {
 		return subscription{ID: id, ItemID: id + "_item", Status: "active", CurrentPeriodEnd: at(t, end), PriceIDs: []string{price}}

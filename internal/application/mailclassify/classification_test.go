@@ -3,7 +3,7 @@ package mailclassify
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/application/userjob"
 )
 
 // TestStageTargetsAreValidStages guards what remains of the coupling: every stage this package
@@ -40,6 +40,8 @@ func TestStageForCoversEverySignal(t *testing.T) {
 			if stage != "" || advances {
 				t.Errorf("StageFor(%q) = (%q, %v), want no implied stage", sig, stage, advances)
 			}
+		case SignalAcknowledgement, SignalScreening, SignalInterviewInvitation, SignalAssessment, SignalOffer, SignalRejection:
+			fallthrough
 		default:
 			if stage == "" {
 				t.Errorf("StageFor(%q) implies no stage; the reader would see a label and no "+
@@ -83,9 +85,9 @@ func TestSanitizeClampsConfidence(t *testing.T) {
 		{1.5, 1.0}, {-0.3, 0.0}, {0.5, 0.5},
 	}
 	for _, c := range cases {
-		got := Classification{Signal: SignalOffer, Confidence: c.in}.Sanitize()
-		if got.Confidence != c.want {
-			t.Fatalf("clamp(%v) = %v, want %v", c.in, got.Confidence, c.want)
+		got := Classification{Signal: SignalOffer, Confidence: c.in, MatchConfidence: c.in}.Sanitize()
+		if got.Confidence != c.want || got.MatchConfidence != c.want {
+			t.Fatalf("clamp(%v) = (%v, %v), want %v", c.in, got.Confidence, got.MatchConfidence, c.want)
 		}
 	}
 }
@@ -93,9 +95,9 @@ func TestSanitizeClampsConfidence(t *testing.T) {
 func TestAdvanceStage(t *testing.T) {
 	cases := []struct {
 		name      string
-		current   string
+		current   userjob.Stage
 		signal    StatusSignal
-		wantStage string
+		wantStage userjob.Stage
 		wantOK    bool
 	}{
 		{"forward from applied to interview", "applied", SignalInterviewInvitation, "interview", true},

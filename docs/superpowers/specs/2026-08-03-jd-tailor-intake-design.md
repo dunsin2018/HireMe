@@ -3,7 +3,7 @@
 ## Problem
 
 Today the only way to tailor a CV is to start from an existing `jobs` row on
-hireme (`/tailor/[slug]`, entered from a vacancy's match page). There is no
+HireMe (`/tailor/[slug]`, entered from a vacancy's match page). There is no
 way to tailor against a job posted elsewhere on the web, or against raw JD
 text the user has in hand. `TailorCV` and `GetCVJobMatch`
 (`internal/api/handler/cv_tailor.go`, `internal/api/handler/cv_job_match.go`) are both

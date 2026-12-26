@@ -257,8 +257,9 @@ func TestTailorPromptSelfChecksWithJobMatchBeforeReporting(t *testing.T) {
 	}
 }
 
-// The evidence-citation gate only checks that a bullet cites something real; it says
-// nothing about whether the wording stays inside what that evidence actually claims. The
+// The evidence-citation gate checks that a bullet cites something real and states no fact
+// (number, name, technology) beyond the CV and that evidence; it cannot judge whether the
+// wording overstates scope or seniority. The
 // instruction to check that itself has to sit beside the honesty rule it backs up — not
 // merely exist somewhere in the prompt — and has to say what to do about a bad result.
 func TestTailorPromptChecksItsOwnWordingAgainstTheEvidence(t *testing.T) {
@@ -318,7 +319,7 @@ func TestTailorPromptSpendsRoundsOnEditsNotSummaries(t *testing.T) {
 	}
 }
 
-// hireme#1837: the assistant must follow the candidate's saved profile language for
+// HireMe#1837: the assistant must follow the candidate's saved profile language for
 // its own words rather than defaulting to English or mirroring whatever language they
 // happen to type in.
 func TestSystemPromptNamesTheRequestedLanguage(t *testing.T) {
@@ -353,7 +354,7 @@ func TestEveryPresetCarriesTheLanguageDirective(t *testing.T) {
 // The honest wall in tailorPrompt already tells the agent to write CV bullets in the
 // vacancy's own language (see the "reframe it into a bullet in the vacancy's language"
 // instruction). The candidate's profile language must govern the assistant's own words
-// ONLY — a candidate reading hireme in Russian must not get Russian bullets on an
+// ONLY — a candidate reading HireMeToday in Russian must not get Russian bullets on an
 // English-language CV, so the tailor preset's directive has to state the exception
 // explicitly rather than leaving the model to reconcile two separate instructions.
 func TestTailorLanguageDirectiveExemptsCVContent(t *testing.T) {
@@ -386,5 +387,50 @@ func TestLanguageNameFallsBackToEnglish(t *testing.T) {
 	}
 	if got := LanguageName("ru"); got != "Russian" {
 		t.Errorf(`LanguageName("ru") = %q, want "Russian"`, got)
+	}
+}
+
+func TestSupportPromptAnswersSupportMessageQuestionsFromItsOwnField(t *testing.T) {
+	if !strings.Contains(SystemPrompt(PresetSupport, "en"), "support_messages_today") {
+		t.Error("the support preset must send support-message questions to my_account's support_messages_today")
+	}
+}
+
+// A subscriber keeps the price they bought at, so a charge matched against today's prices was
+// called one that belongs to no plan (2026-12-24).
+func TestSupportPromptMatchesAChargeToTheUsersOwnPrice(t *testing.T) {
+	p := SystemPrompt(PresetSupport, "en")
+	for _, want := range []string{"`own_prices`", "Without `own_prices` you cannot match a charge", "a charge taken after they cancelled", "even if `my_account` shows no cancellation", "later than `cancelled_on`", "the day in `today`"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("support prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(p, "Without `current_prices`") {
+		t.Error("support prompt still matches a charge against today's prices")
+	}
+}
+
+// A user asked support to "connect to claude" and was told it was impossible, then asked for the
+// API keys page and was told there was no link (2026-11-09). Both facts must stay in the FAQ.
+func TestSupportPromptKnowsTheMCPConnectorAndTheIntegrationsLink(t *testing.T) {
+	p := SystemPrompt(PresetSupport, "en")
+	for _, want := range []string{"https://hiremetoday.ca/api/v1/mcp", "https://hiremetoday.ca/mcp", "https://hiremetoday.ca/my/integrations/api-keys"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("support prompt lacks %q", want)
+		}
+	}
+}
+
+// The profile language is the default, not a cage: a candidate who asks for another language
+// gets it, while one who merely types in it still does not (HireMe#1837).
+func TestLanguageDirectiveHonoursAnExplicitRequest(t *testing.T) {
+	for _, preset := range []string{PresetChat, PresetSupport, PresetTailor} {
+		p := SystemPrompt(preset, "en")
+		if !strings.Contains(p, "if the candidate asks you to reply in another language, do so") {
+			t.Errorf("preset %q refuses an explicit language request", preset)
+		}
+		if !strings.Contains(p, "Writing to you in a language is not such a request") {
+			t.Errorf("preset %q lost the #1837 rule against guessing from the typed language", preset)
+		}
 	}
 }

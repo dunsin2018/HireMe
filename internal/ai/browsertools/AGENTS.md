@@ -79,7 +79,7 @@ Two in-process harnesses take a `Caller` on a user's channel, both briefly:
 
 A channel has one harness end and the last connection wins, so **any** harness
 evicts any other — including the long-running one holding an API key (the shape
-`hireme-cli` uses). An evicted harness's in-flight call is answered into its
+`HireMe-cli` uses). An evicted harness's in-flight call is answered into its
 successor's `Caller`, which drops it as a late answer to an abandoned call, so the
 evicted caller waits out its own deadline.
 
@@ -102,13 +102,13 @@ Carrier and credential vary independently:
 
 - **Carrier.** A browser can set no headers on `new WebSocket` and has no
   cross-origin cookie, so the extension puts its token in the subprotocol
-  (`hireme-jwt, <token>`). Everything else sends `Authorization: Bearer`.
+  (`HireMe-jwt, <token>`). Everything else sends `Authorization: Bearer`.
 - **Credential.** Either a session JWT or an API key. The extension holds the JWT
   the connect flow minted; a long-running harness holds an API key — the same
-  credential `hireme-cli` uses — which it can store and revoke, rather than a
+  credential `HireMe-cli` uses — which it can store and revoke, rather than a
   short-lived token it has no way to re-mint.
 
-Both resolve to the same thing: the id of the hireme user who owns the channel.
+Both resolve to the same thing: the id of the HireMeToday user who owns the channel.
 
 The hub is in-memory and per-instance: both ends of a channel must be connected
 to the same process. Fine while the API is single-node; a multi-node deployment

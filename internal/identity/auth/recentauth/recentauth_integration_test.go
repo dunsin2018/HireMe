@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func TestProofIsBoundToExactSessionAndSingleUse(t *testing.T) {

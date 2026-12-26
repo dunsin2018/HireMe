@@ -114,6 +114,24 @@ func TestSanitizeHTMLLinkStripIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestSanitizeHTMLWritesQuotesAsCharacters(t *testing.T) {
+	got := Sanitize(`<p>technology isn&#39;t about R&amp;D and &#34;fit&#34;</p>`)
+	want := `<p>technology isn't about R&amp;D and "fit"</p>`
+	if got != want {
+		t.Fatalf("Sanitize = %q, want %q", got, want)
+	}
+	if twice := Sanitize(got); twice != got {
+		t.Fatalf("Sanitize is not idempotent: %q", twice)
+	}
+	if strings.Contains(Sanitize(`<li>isn&#39;t</li>`), "&#39;") {
+		t.Fatal("re-rendering an orphan list put the apostrophe reference back")
+	}
+	doubled := Sanitize(`<p>Bachelor&amp;#39;s and R&amp;D and &amp;#34;fit&amp;#34;</p>`)
+	if want := `<p>Bachelor's and R&amp;D and "fit"</p>`; doubled != want {
+		t.Fatalf("doubled quotes Sanitize = %q, want %q", doubled, want)
+	}
+}
+
 // Some ATS boards emit descriptions whose words are glued by non-breaking spaces
 // (U+00A0, often as the &nbsp; entity) instead of regular spaces. Rendered with
 // {@html} this becomes one unbreakable line that overflows the page horizontally,
@@ -219,5 +237,25 @@ func TestSanitizeHTMLRepairsLiteralNewlinesIsIdempotent(t *testing.T) {
 	once := Sanitize(in)
 	if twice := Sanitize(once); twice != once {
 		t.Errorf("Sanitize is not idempotent:\nonce:  %q\ntwice: %q", once, twice)
+	}
+}
+
+func TestSanitizeHTMLRemovesNULBytes(t *testing.T) {
+	cases := map[string]struct{ in, want string }{
+		"prose":                  {"<p>Build\x00 reliable systems.</p>", "<p>Build reliable systems.</p>"},
+		"plain text":             {"Go\x00 engineer", "Go engineer"},
+		"tag name":               {"<scr\x00ipt>alert(1)</scr\x00ipt><p>Role</p>", "<p>Role</p>"},
+		"unicode and whitespace": {"<p>開発\x00\nGo\tengineer</p>", "<p>開発\nGo\tengineer</p>"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := Sanitize(tc.in)
+			if got != tc.want {
+				t.Fatalf("Sanitize() = %q, want %q", got, tc.want)
+			}
+			if again := Sanitize(got); again != got {
+				t.Errorf("Sanitize is not idempotent: %q became %q", got, again)
+			}
+		})
 	}
 }

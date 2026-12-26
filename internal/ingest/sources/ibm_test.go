@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // ibmFake serves canned search responses keyed by the request's `from` offset; an offset with
@@ -49,22 +50,6 @@ func ibmSyntheticPage(first, n, total int) string {
 		hits[i] = fmt.Sprintf(`{"_source":{"field_text_01":%d,"title":"Job %d","body":"Body %d"}}`, first+i, first+i, first+i)
 	}
 	return fmt.Sprintf(`{"hits":{"total":{"value":%d,"relation":"eq"},"hits":[%s]}}`, total, strings.Join(hits, ","))
-}
-
-func TestIBMProviderAndMarkers(t *testing.T) {
-	s := NewIBM(nil)
-	if got := s.Provider(); got != "ibm" {
-		t.Errorf("Provider() = %q, want ibm", got)
-	}
-	if _, ok := s.(boardless); !ok {
-		t.Error("ibm should implement the boardless marker")
-	}
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("ibm should implement the fullBoardListing marker")
-	}
-	if !FullBoardListingProviders(All(nil))["ibm"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include ibm")
-	}
 }
 
 // The fixture is a real response (the Italy slice of the index, 2026-10-15): an internship and

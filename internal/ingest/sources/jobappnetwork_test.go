@@ -2,11 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // jobappnetworkFake is a test transport for the jobappnetwork adapter: the listing is a single
@@ -36,12 +37,6 @@ func (f *jobappnetworkFake) PostJSON(_ context.Context, _ string, body, v any) e
 		raw = `{"hits":{"total":0,"hits":[]}}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestJobAppNetworkProvider(t *testing.T) {
-	if got := NewJobAppNetwork(nil).Provider(); got != "jobappnetwork" {
-		t.Errorf("Provider() = %q, want %q", got, "jobappnetwork")
-	}
 }
 
 func TestJobAppNetworkFetchMapsPosting(t *testing.T) {
@@ -217,11 +212,5 @@ func TestJobAppNetworkMalformedBoardIssuesNoRequest(t *testing.T) {
 	}
 	if len(fake.bodies) != 0 {
 		t.Errorf("issued %d requests for a malformed board, want 0", len(fake.bodies))
-	}
-}
-
-func TestJobAppNetworkRegisteredInAll(t *testing.T) {
-	if _, ok := All(nil)["jobappnetwork"]; !ok {
-		t.Fatal(`All(nil)["jobappnetwork"] missing`)
 	}
 }

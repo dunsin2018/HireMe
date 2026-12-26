@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
@@ -10,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
 )
 
 // experienceToolsFor builds the bank tools over a stub, and returns the registry so tool

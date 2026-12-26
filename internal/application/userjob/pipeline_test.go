@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/job/silence"
+	"github.com/strelov1/freehire/internal/job/silence"
 )
 
 // TestEveryStageIsRankedOrTerminal is the direction the old cross-package test lacked. It checked
@@ -17,31 +17,20 @@ import (
 // application passes through or an outcome it ends at.
 func TestEveryStageIsRankedOrTerminal(t *testing.T) {
 	for _, stage := range Stages {
-		_, ranked := activeRank[stage]
-		isTerminal := terminalStages[stage]
+		_, ranked := activeRank(stage)
+		isTerminal := IsTerminal(stage)
 		switch {
 		case ranked && isTerminal:
 			t.Errorf("stage %q is both ranked and terminal — an application cannot both pass "+
 				"through it and end at it", stage)
 		case !ranked && !isTerminal:
-			t.Errorf("stage %q is neither ranked nor terminal. Add it to activeRank (a position "+
-				"the pipeline passes through) or to terminalStages (a settled outcome). Left out "+
+			t.Errorf("stage %q is neither ranked nor terminal. Rank it in activeRank (a position "+
+				"the pipeline passes through) or settle it in IsTerminal (a settled outcome). Left out "+
 				"of both it ranks 0, below `applied`, so any forward signal advances an "+
 				"application backward out of it.", stage)
 		}
 	}
 
-	// And nothing ranked or terminal may be missing from the vocabulary itself.
-	for stage := range activeRank {
-		if !ValidStage(stage) {
-			t.Errorf("activeRank has %q, which is not in Stages", stage)
-		}
-	}
-	for stage := range terminalStages {
-		if !ValidStage(stage) {
-			t.Errorf("terminalStages has %q, which is not in Stages", stage)
-		}
-	}
 }
 
 // The silence thresholds answer the same question the ranks do — is this application still in
@@ -54,13 +43,13 @@ func TestSilenceThresholdsCoverExactlyTheActiveStages(t *testing.T) {
 	// activeRank is: a stage that advances but tolerates no measured silence would never
 	// report as silent, and a threshold for a stage that does not exist is dead weight.
 	covered := silence.Stages()
-	for stage := range activeRank {
-		if !slices.Contains(covered, stage) {
+	for _, stage := range Stages {
+		if _, ranked := activeRank(stage); ranked && !slices.Contains(covered, string(stage)) {
 			t.Errorf("active stage %q has no silence threshold, so it never reports as silent", stage)
 		}
 	}
 	for _, stage := range covered {
-		if _, ok := activeRank[stage]; !ok {
+		if _, ok := activeRank(Stage(stage)); !ok {
 			t.Errorf("silence.Stages has %q, which is not an active stage", stage)
 		}
 	}
@@ -69,7 +58,7 @@ func TestSilenceThresholdsCoverExactlyTheActiveStages(t *testing.T) {
 func TestForward(t *testing.T) {
 	tests := []struct {
 		name            string
-		current, target string
+		current, target Stage
 		want            bool
 	}{
 		{"seeds from empty", "", "applied", true},
@@ -122,5 +111,32 @@ func TestDaysSilent(t *testing.T) {
 				t.Errorf("silence.Days(%v) = %d, want %d", tt.last, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestEmployerMay(t *testing.T) {
+	cases := []struct {
+		name       string
+		current    Stage
+		byEmployer bool
+		target     Stage
+		want       bool
+	}{
+		{"advances an applied candidate to interview", "applied", false, "interview", true},
+		{"seeds a record with no stage", "", false, "screening", true},
+		{"rejects an active application", "interview", false, "rejected", true},
+		{"announces a hire", "offer", false, "accepted", true},
+		{"never moves the candidate's own stage backward", "interview", false, "screening", false},
+		{"never reopens a withdrawal", "withdrawn", false, "interview", false},
+		{"never overrides an outcome the candidate recorded", "rejected", false, "offer", false},
+		{"corrects its own rejection", "rejected", true, "interview", true},
+		{"moves its own stage backward", "interview", true, "screening", true},
+		{"no-op on the same stage", "interview", true, "interview", false},
+		{"refuses a stage outside the vocabulary", "applied", false, "hired", false},
+	}
+	for _, c := range cases {
+		if got := EmployerMay(c.current, c.byEmployer, c.target); got != c.want {
+			t.Errorf("%s: EmployerMay(%q, %v, %q) = %v, want %v", c.name, c.current, c.byEmployer, c.target, got, c.want)
+		}
 	}
 }

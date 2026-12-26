@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The inbox's Settings pane: the hireme mailbox, the one source it still owns
+  // The inbox's Settings pane: the HireMeToday mailbox, the one source it still owns
   // (claim/release). It reports the outcome upward — the mail list, its filters and
   // its pager live in InboxView and stay there.
   //
@@ -7,14 +7,15 @@
   // not here — this pane only shows a short status line pointing there, so a caller
   // wondering "where did the Gmail card go" finds it in one click.
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import type { GmailStatus, MailboxStatus, InboxSource } from '$lib/api';
-  import { Badge, Button, ConfirmDialog } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import type { GmailStatus, MailboxStatus, InboxSource } from '#lib/api.js';
+  import { Badge, Button, ConfirmDialog } from '#lib/ui/index.js';
   import { Mail, AtSign, Copy } from '@lucide/svelte';
-  import { errorMessage } from '$lib/utils';
+  import { errorMessage } from '#lib/utils.js';
+  import { announce } from '#lib/announce.svelte.js';
   import { messages } from './InboxSettings.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
 
   interface Props {
     gmail: GmailStatus | null;
@@ -57,13 +58,20 @@
     }
   }
 
-  function copyAddress() {
-    if (mailbox?.address) navigator.clipboard?.writeText(mailbox.address);
+  // The button is an icon, so the outcome has no visible text to rely on — it is spoken.
+  async function copyAddress() {
+    if (!mailbox?.address) return;
+    try {
+      await navigator.clipboard.writeText(mailbox.address);
+      announce(s.addressCopied);
+    } catch {
+      onError(s.copyFailed);
+    }
   }
 </script>
 
 <!-- Sources: the two ways to get mail in — Gmail (a status line, connected on
-     Integrations) and the hireme mailbox (owned here). -->
+     Integrations) and the HireMeToday mailbox (owned here). -->
 <div class="grid gap-3 sm:grid-cols-2">
   <!-- Gmail: status only — the connect/disconnect/sync UI lives on Integrations. -->
   <div class="rounded-xl border border-border bg-card p-4">
@@ -88,13 +96,20 @@
   <!-- Hosted mailbox -->
   <div class="rounded-xl border border-border bg-card p-4">
     <div class="flex items-center gap-2 text-sm font-medium">
-      <AtSign class="h-4 w-4 text-muted-foreground" /> {s.hiremeMailboxLabel}
+      <AtSign class="h-4 w-4 text-muted-foreground" />
+      {s.freehireMailboxLabel}
     </div>
     {#if hasMailbox}
       <div class="mt-1 flex items-center gap-1">
         <code class="truncate rounded bg-muted px-1.5 py-0.5 text-xs">{mailbox?.address}</code>
-        <button type="button" onclick={copyAddress} title={s.copyAddressTitle} class="shrink-0 text-muted-foreground hover:text-foreground">
-          <Copy class="h-3.5 w-3.5" />
+        <button
+          type="button"
+          onclick={copyAddress}
+          title={s.copyAddressTitle}
+          aria-label={s.copyAddressTitle}
+          class="relative shrink-0 text-muted-foreground after:absolute after:-inset-1.5 hover:text-foreground"
+        >
+          <Copy class="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
       <p class="mt-2 text-xs text-muted-foreground">{s.mailboxHint}</p>
@@ -103,8 +118,10 @@
       </Button>
     {:else if mailbox?.available}
       <p class="mt-1 text-xs text-muted-foreground">{s.getMailboxHint}</p>
-      <Button variant="primary" size="sm" class="mt-3" disabled={claiming} onclick={claimMailbox}>
-        {claiming ? s.creating : s.getMailbox} <AtSign class="h-4 w-4" />
+      <!-- The same weight as the Gmail card's button: two equal ways in, neither favoured. -->
+      <Button variant="secondary" size="sm" class="mt-3" disabled={claiming} onclick={claimMailbox}>
+        <AtSign class="size-4" aria-hidden="true" />
+        {claiming ? s.creating : s.getMailbox}
       </Button>
     {:else}
       <p class="mt-1 text-xs text-muted-foreground">{s.notAvailable}</p>

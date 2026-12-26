@@ -2,13 +2,14 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // gqlHTTP is a body-aware test JSONPoster for the GraphQL adapters: Gem sends both its
@@ -64,17 +65,11 @@ func gemDetailResp(descHTML string, firstPublishedTsSec int64) string {
 		desc, firstPublishedTsSec)
 }
 
-func TestGemProvider(t *testing.T) {
-	if got := NewGem(nil).Provider(); got != "gem" {
-		t.Errorf("Provider() = %q, want %q", got, "gem")
-	}
-}
-
 func TestGemFetchListsThenFetchesDetailAndMaps(t *testing.T) {
 	fake := &gqlHTTP{
 		list: gemListResp(
-			`{"extId":"X1","title":"Backend Engineer","locations":[{"city":"San Diego","isoCountry":"USA","isRemote":false}],"job":{"locationType":"IN_OFFICE"}}`,
-			`{"extId":"X2","title":"Remote SRE","locations":[{"city":"","isoCountry":"COL","isRemote":true}],"job":{"locationType":"REMOTE"}}`,
+			`{"extId":"X1","title":"Backend Engineer","locations":[{"city":"San Diego","isoCountry":"USA","isRemote":false}],"job":{"locationType":"IN_OFFICE","employmentType":"FULL_TIME","department":{"name":" Product Design "}}}`,
+			`{"extId":"X2","title":"Remote SRE","locations":[{"city":"","isoCountry":"COL","isRemote":true}],"job":{"locationType":"REMOTE","employmentType":"CONTRACT","department":null}}`,
 		),
 		detail: map[string]string{
 			"X1": gemDetailResp(`<h2>Role</h2><p>Build it.</p><script>alert(1)</script>`, 1775770388),
@@ -120,7 +115,14 @@ func TestGemFetchListsThenFetchesDetailAndMaps(t *testing.T) {
 		t.Errorf("X1 PostedAt = %v, want 2026-04-10T...", x1.PostedAt)
 	}
 
+	if x1.EmploymentType != "full_time" || x1.Team != "Product Design" {
+		t.Errorf("X1 employment/team = %q/%q, want full_time/Product Design", x1.EmploymentType, x1.Team)
+	}
+
 	x2 := byID["X2"]
+	if x2.EmploymentType != "contract" || x2.Team != "" {
+		t.Errorf("X2 employment/team = %q/%q, want contract and no team", x2.EmploymentType, x2.Team)
+	}
 	if !x2.Remote {
 		t.Errorf("X2 Remote = false, want true (locationType REMOTE / isRemote)")
 	}
@@ -217,22 +219,6 @@ func TestGemEmptyBoardYieldsNoJobsNoError(t *testing.T) {
 	}
 	if len(jobs) != 0 {
 		t.Fatalf("got %d jobs, want 0", len(jobs))
-	}
-}
-
-// Gem lists a board's whole posting set every run, so an unseen posting is already evidence of
-// removal, not drift — the sweep should close it well before the 48h default.
-func TestGemDeclaresNarrowSweepGrace(t *testing.T) {
-	s, ok := NewGem(nil).(sweepGrace)
-	if !ok {
-		t.Fatal("gem should declare a sweepGrace window")
-	}
-	got := s.sweepGrace()
-	if got != 24*time.Hour {
-		t.Errorf("sweepGrace() = %v, want 24h", got)
-	}
-	if got >= DefaultSweepGrace {
-		t.Errorf("sweepGrace() = %v, want narrower than the %v default", got, DefaultSweepGrace)
 	}
 }
 

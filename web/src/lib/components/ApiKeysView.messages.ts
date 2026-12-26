@@ -1,11 +1,11 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 // The `Authorization: Bearer <key>` header and the CLI command in the reveal box
 // are protocol, not prose — they stay English in every locale, and are composed in
 // the component rather than living here.
 export const messages = defineMessages(
   {
-    headTitle: 'API keys — hireme',
+    headTitle: 'API keys — HireMeToday',
     signedOut: 'Sign in to create and manage API keys.',
     title: 'API keys',
     intro: {
@@ -15,7 +15,7 @@ export const messages = defineMessages(
       // trailing space to read correctly — and the sentence's final period is a
       // literal in the markup, since it is the same character in every locale.
       lead: 'Reach the API without a browser — search, open jobs, and track applications from a script. Use the',
-      cliLink: 'hireme CLI',
+      cliLink: 'HireMeToday CLI',
       orSendDirectly: ', or send the key directly as',
       seeThe: '. See the',
       apiReferenceLink: 'API reference',
@@ -30,8 +30,12 @@ export const messages = defineMessages(
       newKeyPrefix: 'New key',
       copyNow: 'Copy it now — it won’t be shown again.',
       dismiss: 'Dismiss',
+      dismissConfirm: 'Have you copied your key? You won’t see it again.',
+      dismissConfirmYes: 'Yes, dismiss',
+      dismissConfirmNo: 'Keep it on screen',
       copy: 'Copy',
       copied: 'Copied',
+      copyFailed: 'Couldn’t copy — select and copy it manually.',
       newToCli: 'New to the CLI? See the',
       commandReferenceLink: 'command reference',
     },
@@ -53,6 +57,9 @@ export const messages = defineMessages(
       neverUsed: 'never used',
       expiresPrefix: 'expires',
       revoke: 'Revoke',
+      // The button's accessible name: a list of identical "Revoke" buttons says nothing
+      // about which key each one ends.
+      revokeAria: 'Revoke {name}',
     },
     revokeDialog: {
       // "Revoke "<name>"?" — the component supplies the quoted name.
@@ -65,12 +72,12 @@ export const messages = defineMessages(
   },
   {
     ru: {
-      headTitle: 'API-ключи — hireme',
+      headTitle: 'API-ключи — HireMeToday',
       signedOut: 'Войдите, чтобы создавать API-ключи и управлять ими.',
       title: 'API-ключи',
       intro: {
         lead: 'Обращайтесь к API без браузера — ищите вакансии, открывайте их и ведите отклики из скрипта. Используйте',
-        cliLink: 'hireme CLI',
+        cliLink: 'HireMeToday CLI',
         orSendDirectly: ' или передавайте ключ напрямую как',
         seeThe: '. Смотрите',
         apiReferenceLink: 'справочник API',
@@ -80,8 +87,12 @@ export const messages = defineMessages(
         newKeyPrefix: 'Новый ключ',
         copyNow: 'Скопируйте сейчас — второй раз он показан не будет.',
         dismiss: 'Закрыть',
+        dismissConfirm: 'Вы скопировали ключ? Второй раз его не показать.',
+        dismissConfirmYes: 'Да, закрыть',
+        dismissConfirmNo: 'Оставить на экране',
         copy: 'Скопировать',
         copied: 'Скопировано',
+        copyFailed: 'Не удалось скопировать — выделите ключ и скопируйте вручную.',
         newToCli: 'Впервые работаете с CLI? Откройте',
         commandReferenceLink: 'справочник команд',
       },
@@ -100,6 +111,7 @@ export const messages = defineMessages(
         neverUsed: 'ни разу не использован',
         expiresPrefix: 'истекает',
         revoke: 'Отозвать',
+        revokeAria: 'Отозвать {name}',
       },
       revokeDialog: {
         titlePrefix: 'Отозвать',

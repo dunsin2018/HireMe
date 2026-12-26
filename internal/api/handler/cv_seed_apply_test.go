@@ -3,8 +3,8 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
 )
 
 func TestApplySeedContentPreservesPresentation(t *testing.T) {

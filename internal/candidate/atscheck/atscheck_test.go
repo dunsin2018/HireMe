@@ -73,7 +73,7 @@ func TestScore_CategoryMaximaSumTo100(t *testing.T) {
 
 // cleanCV is a realistic plain-text CV that should pass every deterministic check
 // (kept > the length floor so the length check passes honestly).
-const cleanCV = `Jane Doe
+const cleanCV = `Ilya Ivanov
 ilya@example.com  +1 415 555 0134  San Francisco, CA  linkedin.com/in/ilyaivanov
 
 Summary

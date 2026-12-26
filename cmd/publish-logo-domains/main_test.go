@@ -10,8 +10,8 @@ func TestOutputPathIsUnsetByDefault(t *testing.T) {
 }
 
 func TestOutputPathReadsItsKnob(t *testing.T) {
-	t.Setenv("LOGO_DOMAIN_MAP_OUT", "/var/lib/hireme-logo-map/domains.json")
-	if got, want := outputPath(), "/var/lib/hireme-logo-map/domains.json"; got != want {
+	t.Setenv("LOGO_DOMAIN_MAP_OUT", "/var/lib/freehire-logo-map/domains.json")
+	if got, want := outputPath(), "/var/lib/freehire-logo-map/domains.json"; got != want {
 		t.Errorf("outputPath() = %q, want %q", got, want)
 	}
 }

@@ -1,10 +1,10 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import PlanLimitLink from './PlanLimitLink.svelte';
-import type { PlansMatrix } from '$lib/types';
+import type { PlansMatrix } from '#lib/types.js';
 
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p, base: '', assets: '' }));
-vi.mock('$lib/i18n/currentLocale.svelte', () => ({ locale: () => 'en' }));
+vi.mock('#lib/i18n/currentLocale.svelte', () => ({ locale: () => 'en' }));
 
 // Mutable, like AccountTimezone.spec.ts's `user` — a test flips the tier before
 // rendering rather than reaching for a fixed object that could only prove one branch.
@@ -12,8 +12,8 @@ const { user, plans } = vi.hoisted(() => ({
   user: { current: null as { tier: 'free' | 'pro' | 'ultra' } | null },
   plans: vi.fn(),
 }));
-vi.mock('$lib/auth.svelte', () => ({ currentUser: () => user.current }));
-vi.mock('$lib/api', () => ({ api: { plans } }));
+vi.mock('#lib/auth.svelte.js', () => ({ currentUser: () => user.current }));
+vi.mock('#lib/api.js', () => ({ api: { plans } }));
 
 const proMonthlyPrice = (amount_cents: number): PlansMatrix => ({
   features: [],
@@ -30,6 +30,9 @@ describe('PlanLimitLink', () => {
     // be a second copy of the money rule money.ts warns against.
     const link = await screen.findByRole('link', { name: 'Upgrade to Pro — $5.00/mo' });
     expect(link.getAttribute('href')).toBe('/my/plan');
+    // A new tab: Stripe returns a checkout to /my/plan, so the task the candidate was in
+    // the middle of has to survive in the tab they left.
+    expect(link.getAttribute('target')).toBe('_blank');
   });
 
   it('still upgrades, just without a price in the label, when the price fetch fails', async () => {

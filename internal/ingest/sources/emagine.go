@@ -7,18 +7,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/normalize"
 )
 
-// emagine adapts portal.emagine.org, the consultant portal of emagine Consulting A/S — a
-// European freelance-contract marketplace (~1k live assignments across DE/PL/FR/PT/SE/UK and
-// India). Boardless: one public API, no per-tenant board. It is NOT an aggregator: the portal
-// never names the end client, so every posting is contracted through emagine itself and the
-// source facet would only duplicate the company filter.
+// emagine adapts portal.emagine.org, emagine Consulting's freelance-contract portal. Boardless:
+// one public API. Not an aggregator: the portal never names the end client, so a source facet
+// would only duplicate the company filter.
 //
-// The listing is POST-only and omits the description, which lives behind a per-posting detail
-// call, so the adapter hydrates (HydratingSource) — a detail request is spent only on a posting
-// the catalogue does not already hold.
+// The listing is POST-only and omits the description, so the adapter hydrates (HydratingSource):
+// a detail request is spent only on a posting the catalogue does not already hold.
 type emagine struct {
 	list   JSONPoster // the search listing (three requests per crawl)
 	detail JSONGetter // per-posting detail, bounded in-flight (see limitedEmagineGetter)
@@ -26,9 +23,8 @@ type emagine struct {
 
 const (
 	emagineSearchURL = "https://portal-api.emagine.org/api/JobAds/Search"
-	// emagineDetailURL carries the description the listing omits. The trailing language
-	// segment selects the UI language only — an ad is served in the language it was written
-	// in (a German posting stays German under /EN), so it is fixed rather than per-posting.
+	// emagineDetailURL carries the description the listing omits. The trailing language segment
+	// only selects the UI language; an ad is served in the language it was written in.
 	emagineDetailURL = "https://portal-api.emagine.org/api/JobAds/details/%d/EN"
 	// emagineJobURL is the public posting page. The slug segment is decorative — the portal
 	// routes on the id alone — but the canonical link carries it.
@@ -36,8 +32,8 @@ const (
 	// emagineCompany is the employer for every posting: emagine contracts the consultant and
 	// keeps the end client anonymous.
 	emagineCompany = "emagine"
-	// emaginePageSize is the listing page size. The API honours it verbatim up to at least
-	// 1000; 500 keeps a page's response comfortably inside the client's body cap.
+	// emaginePageSize is the listing page size. The API honours it up to at least 1000; 500 keeps
+	// a response inside the client's body cap.
 	emaginePageSize = 500
 	// emagineMaxPages bounds pagination as a backstop (totalCount is the primary stop).
 	emagineMaxPages = 40
@@ -51,11 +47,10 @@ func NewEmagine(list JSONPoster, detail JSONGetter) Source {
 
 func (emagine) Provider() string { return "emagine" }
 
-func (emagine) boardless() {}
+func (emagine) Boardless() {}
 
-// emagineSearchRequest is the listing request. Sorting is by ascending id: a stable order under
-// concurrent publishing, unlike the portal's own recency sort, where an ad created mid-crawl
-// shifts every later page down by one and pushes a posting across the page boundary unseen.
+// emagineSearchRequest is the listing request. Sorted by ascending id: stable under concurrent
+// publishing, unlike the recency sort, where a mid-crawl ad shifts later pages and hides a posting.
 type emagineSearchRequest struct {
 	SkipCount           int           `json:"skipCount"`
 	MaxResultCount      int           `json:"maxResultCount"`
@@ -253,7 +248,7 @@ func emagineEmploymentType(partTime bool) string {
 	return "contract"
 }
 
-// emagineSeniority maps emagine's three grades onto hireme's vocabulary. The portal offers
+// emagineSeniority maps emagine's three grades onto HireMeToday's vocabulary. The portal offers
 // nothing below entry and nothing above senior, so the tails (intern, lead and up) never appear,
 // and the grade is optional — most ads state none, which maps to "" and leaves it to the title
 // dictionary. Both spellings of a grade are accepted: the detail payload states the DISPLAY name
@@ -271,7 +266,7 @@ func emagineSeniority(grade string) string {
 	}
 }
 
-// emagineCategories maps the practice areas that pin exactly ONE hireme category. The rest are
+// emagineCategories maps the practice areas that pin exactly ONE HireMeToday category. The rest are
 // deliberately absent: "Software Development" spans backend, frontend, mobile and fullstack, and
 // "Data & Analytics" spans data engineering, data science and analytics — mapping either would
 // state a category the source never claimed. An unmapped area leaves Category empty so the title
@@ -282,7 +277,7 @@ var emagineCategories = map[string]string{
 	"project delivery":       "project_management",
 }
 
-// emagineCategory resolves a practice area to a hireme category, or "" when it is broader than
+// emagineCategory resolves a practice area to a HireMeToday category, or "" when it is broader than
 // one category.
 func emagineCategory(area string) string {
 	return emagineCategories[strings.ToLower(strings.TrimSpace(area))]

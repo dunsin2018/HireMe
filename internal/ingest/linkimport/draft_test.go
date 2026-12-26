@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // A destination adapter that states the posting's own date supplies it as the source
@@ -82,5 +82,15 @@ func TestDraftFrom_CarriesIdentityAndContent(t *testing.T) {
 	// (internal/ingest/pipeline.normalizeJob) — issue #2601.
 	if !d.IsTechHint {
 		t.Error("IsTechHint = false, want true — draftFrom must forward it like the crawl path does")
+	}
+}
+
+// A URL import of a posting under the shared neutral label keeps its board's own company slug.
+func TestDraftFrom_CompanyKeyKeepsBoardSlug(t *testing.T) {
+	d := draftFrom(linksource.Resolved{Source: "paycor", Job: sources.Job{
+		ExternalID: "1", Title: "Cook", Company: "Employer via Paycor", CompanyKey: "boardaaa",
+	}})
+	if d.CanonicalCompanySlug != "boardaaa" {
+		t.Errorf("CanonicalCompanySlug = %q, want boardaaa", d.CanonicalCompanySlug)
 	}
 }

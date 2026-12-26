@@ -2,7 +2,6 @@ package handler
 
 import (
 	"fmt"
-	"html"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,13 +9,15 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// chromiumappSuffix is the host suffix Chrome's identity redirect URLs carry:
-// launchWebAuthFlow only resolves a redirect to https://<extension-id>.chromiumapp.org.
-const chromiumappSuffix = ".chromiumapp.org"
+// extensionRedirectSuffixes are the host suffixes of a browser's identity redirect URL
+// (launchWebAuthFlow): https://<extension-id>.chromiumapp.org in Chrome,
+// https://<sha1-of-addon-id>.extensions.allizom.org in Firefox. Both belong to the browser
+// vendor, so a label under either names one installed extension.
+var extensionRedirectSuffixes = []string{".chromiumapp.org", ".extensions.allizom.org"}
 
 // validateExtensionRedirect reports whether redirectURI is a safe target for the
 // browser-extension connect flow to hand a minted token to. It accepts only an
-// https://<extension-id>.chromiumapp.org URL whose <extension-id> is a single
+// https URL on one of extensionRedirectSuffixes whose leading part is a single
 // host label present in allowlist. An empty allowlist disables the flow entirely.
 func validateExtensionRedirect(redirectURI string, allowlist []string) error {
 	if len(allowlist) == 0 {
@@ -33,17 +34,20 @@ func validateExtensionRedirect(redirectURI string, allowlist []string) error {
 		return fmt.Errorf("redirect_uri must not carry a port")
 	}
 	host := u.Hostname()
-	if !strings.HasSuffix(host, chromiumappSuffix) {
-		return fmt.Errorf("redirect_uri host must be *%s, got %q", chromiumappSuffix, host)
+	for _, suffix := range extensionRedirectSuffixes {
+		id, ok := strings.CutSuffix(host, suffix)
+		if !ok {
+			continue
+		}
+		if id == "" || strings.Contains(id, ".") {
+			return fmt.Errorf("redirect_uri must be a single <id>%s label, got %q", suffix, host)
+		}
+		if !slices.Contains(allowlist, id) {
+			return fmt.Errorf("extension id %q is not allowlisted", id)
+		}
+		return nil
 	}
-	id := strings.TrimSuffix(host, chromiumappSuffix)
-	if id == "" || strings.Contains(id, ".") {
-		return fmt.Errorf("redirect_uri must be a single <id>%s label, got %q", chromiumappSuffix, host)
-	}
-	if !slices.Contains(allowlist, id) {
-		return fmt.Errorf("extension id %q is not allowlisted", id)
-	}
-	return nil
+	return fmt.Errorf("redirect_uri host must be under %v, got %q", extensionRedirectSuffixes, host)
 }
 
 // redirectWithFragment returns base with vals encoded into its URL fragment,
@@ -69,31 +73,41 @@ func (h *authHandlers) signInURL(redirectURI, state string) string {
 
 // ExtensionConnect renders the consent screen for the browser-extension sign-in.
 // Cookie-only: a leaked API key must not drive it. It validates the redirect target
-// before showing anything, so an invalid redirect never reaches a consent step — nor
-// gets carried through a sign-in round trip.
+// first, so an invalid redirect never reaches consent or a sign-in round trip.
 //
-// A signed-out visitor is sent to sign in rather than refused. The extension opens
-// this in Chrome's auth window, whose cookie jar is not the browsing profile's, so
-// arriving without a session is the NORMAL first run — and a 401 body there is what
-// Chrome reports as "Authorization page could not be loaded", with no way forward.
+// A signed-out visitor is sent to sign in, not refused: Chrome's auth window has its own
+// cookie jar, so no session is the NORMAL first run, and a 401 body there shows as
+// "Authorization page could not be loaded".
 func (h *authHandlers) ExtensionConnect(c *fiber.Ctx) error {
 	redirectURI := c.Query("redirect_uri")
 	state := c.Query("state")
 	if err := validateExtensionRedirect(redirectURI, h.extensionRedirectAllowlist); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid redirect_uri")
 	}
-	if _, err := requireUserID(c); err != nil {
-		// `via=web` marks a request the web app sent back after signing the visitor in.
-		// It is the loop stop: without it, a session the browsing profile has but this
-		// window cannot see would bounce between the two forever.
+	userID, err := requireUserID(c)
+	if err != nil {
+		// `via=web` marks a request the web app sent back after sign-in. It is the loop
+		// stop: without it a session this window cannot see would bounce forever.
 		if c.Query("via") == "web" {
+			page, err := noSessionPage(h.frontendOrigin)
+			if err != nil {
+				return fmt.Errorf("render the extension no-session page: %w", err)
+			}
 			c.Type("html")
-			return c.Status(fiber.StatusUnauthorized).SendString(noSessionPage(h.frontendOrigin))
+			return c.Status(fiber.StatusUnauthorized).SendString(page)
 		}
 		return c.Redirect(h.signInURL(redirectURI, state), fiber.StatusFound)
 	}
+	user, err := h.queries.GetUserByID(c.Context(), userID)
+	if err != nil {
+		return fmt.Errorf("read the account behind the extension connect of user %d: %w", userID, err)
+	}
+	page, err := consentPage(redirectURI, state, user.Email, h.frontendOrigin)
+	if err != nil {
+		return fmt.Errorf("render the extension consent for user %d: %w", userID, err)
+	}
 	c.Type("html")
-	return c.SendString(consentPage(redirectURI, state))
+	return c.SendString(page)
 }
 
 // ExtensionConnectSubmit acts on the consent decision. On approval it issues a
@@ -107,11 +121,13 @@ func (h *authHandlers) ExtensionConnectSubmit(c *fiber.Ctx) error {
 	if err := validateExtensionRedirect(redirectURI, h.extensionRedirectAllowlist); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid redirect_uri")
 	}
+	if c.FormValue("decision") == decisionSwitch {
+		return h.switchAccount(c, h.signInURL(redirectURI, state))
+	}
 	userID, err := requireUserID(c)
 	if err != nil {
-		// The session can lapse between the consent screen and the decision. Restart the
-		// flow rather than render JSON into the auth window — the sign-in page brings the
-		// visitor straight back to this same consent.
+		// The session can lapse between consent and decision. Restart the flow rather than
+		// render JSON into the auth window; sign-in returns to this same consent.
 		return c.Redirect(h.signInURL(redirectURI, state), fiber.StatusFound)
 	}
 	redirect := func(vals url.Values) error {
@@ -126,17 +142,12 @@ func (h *authHandlers) ExtensionConnectSubmit(c *fiber.Ctx) error {
 		return redirect(url.Values{"error": {"access_denied"}, "state": {state}})
 	}
 
-	// Unify on the session JWT: hire and the agent (Roy) both verify it with the
-	// shared HS256 secret, so one token authenticates everywhere (hire via
-	// Authorization: Bearer, Roy via cookie/WS-subprotocol). The token carries the
-	// account's session generation, so "sign out everywhere" evicts the extension too —
-	// re-running connect mints a fresh one.
+	// Use the session JWT: hire and the agent (Roy) verify it with the shared HS256 secret
+	// (Bearer for hire, cookie/WS-subprotocol for Roy). It carries the session generation,
+	// so "sign out everywhere" evicts the extension too.
 	//
-	// Both failures are returned rather than phrased as fiber.NewError(500, …): what
-	// has to read them is the error inbox, and a *fiber.Error carries no cause for it
-	// to show. The caller meets the generic 500 body instead — see classify. The read
-	// additionally gains the house mapping for a vanished account (pgx.ErrNoRows →
-	// 404), which is the honest answer when the session outlives its user row.
+	// Failures are returned, not phrased as fiber.NewError(500, …), so the error inbox
+	// keeps the cause (see classify). A vanished account maps pgx.ErrNoRows to 404.
 	version, err := h.queries.GetUserTokenVersion(c.Context(), userID)
 	if err != nil {
 		return fmt.Errorf("read token version for the extension connect of user %d: %w", userID, err)
@@ -151,36 +162,31 @@ func (h *authHandlers) ExtensionConnectSubmit(c *fiber.Ctx) error {
 // noSessionPage is the dead end of the sign-in round trip: the visitor came back from
 // the web app and this window still has no session. It says what to do instead of
 // leaving Chrome to report "Authorization page could not be loaded".
-func noSessionPage(origin string) string {
-	home := strings.TrimSuffix(origin, "/")
-	return fmt.Sprintf(`<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Sign in to connect the extension</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">
-  <h1>Not signed in</h1>
-  <p>This window could not pick up a hireme session. Sign in at
-     <a href="%s">%s</a>, then press <b>Sign in with hireme</b> in the extension again.</p>
-</body>
-</html>`, html.EscapeString(home), html.EscapeString(home))
+func noSessionPage(origin string) (string, error) {
+	return renderNoticeScreen(noticeScreen{
+		Title:     "Not signed in",
+		Message:   "This window could not pick up a HireMeToday session. Sign in on the website, then press Sign in with HireMeToday in the extension again.",
+		LinkURL:   strings.TrimSuffix(origin, "/") + "/signin",
+		LinkLabel: "Sign in to HireMeToday",
+	})
 }
 
-// consentPage is the minimal server-rendered approval screen. The redirect and
-// state ride hidden fields back to the POST; both are HTML-escaped into attribute
-// values to keep them inert.
-func consentPage(redirectURI, state string) string {
-	return fmt.Sprintf(`<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><title>Connect the hireme extension</title></head>
-<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem">
-  <h1>Connect the hireme extension</h1>
-  <p>Allow the hireme browser extension to access your account? It will act as
-     you — reading your profile, CV, and saved jobs.</p>
-  <form method="post" action="/api/v1/auth/extension/connect">
-    <input type="hidden" name="redirect_uri" value="%s">
-    <input type="hidden" name="state" value="%s">
-    <button type="submit" name="decision" value="allow">Allow</button>
-    <button type="submit" name="decision" value="cancel">Cancel</button>
-  </form>
-</body>
-</html>`, html.EscapeString(redirectURI), html.EscapeString(state))
+// extensionAllows adds the one capability only the extension's own connection
+// has: auth.IsExtensionBearer confines the assistant's page tools and autofill
+// to it.
+var extensionAllows = append(slices.Clone(bearerAllows), "Read and fill in the web pages you ask it to work on.")
+
+// consentPage is the browser extension's approval screen. The redirect and state
+// ride hidden fields back to the POST.
+func consentPage(redirectURI, state, email, origin string) (string, error) {
+	return renderConsentScreen(consentScreen{
+		Title:    "The HireMeToday extension wants to access your account",
+		SignedIn: email,
+		Allows:   extensionAllows,
+		Denies:   bearerDenies,
+		Caution:  "The extension acts as you. Allow only if you pressed Sign in with HireMeToday in it yourself.",
+		Action:   "/api/v1/auth/extension/connect",
+		Hidden:   []hiddenField{{"redirect_uri", redirectURI}, {"state", state}},
+		Origin:   origin,
+	})
 }

@@ -119,3 +119,42 @@ func TestClassify_Deterministic(t *testing.T) {
 		t.Error("classification not deterministic for identical input")
 	}
 }
+
+func TestExportedAgesAreWhereClassifyChanges(t *testing.T) {
+	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(days int, in Input) Result {
+		in.Now, in.CreatedAt = created.Add(time.Duration(days)*24*time.Hour), created
+		in.RepostCount, in.MassPostingCount = max(in.RepostCount, 1), max(in.MassPostingCount, 1)
+		return Classify(in)
+	}
+	// Alone, or with the one signal a fresh job may carry: fresh turns to stale and nothing else,
+	// which is what lets the index be corrected from the age alone.
+	for name, in := range map[string]Input{
+		"no signal":   {},
+		"reposted":    {RepostCount: 1 + repostThreshold},
+		"mass-posted": {RepostCount: massThreshold, MassPostingCount: massThreshold},
+	} {
+		if before, after := at(StaleAgeDays-1, in).Class, at(StaleAgeDays, in).Class; before != ClassFresh || after != ClassStale {
+			t.Errorf("%s: class goes %q -> %q at day %d, want fresh -> stale", name, before, after, StaleAgeDays)
+		}
+	}
+	// An evergreen marker makes "old" the second signal, so its crossing shows.
+	evergreen := Input{HasEvergreenText: true}
+	if before, after := at(OldAgeDays-1, evergreen).Class, at(OldAgeDays, evergreen).Class; before != ClassStale || after != ClassLikelyEvergreen {
+		t.Errorf("class goes %q -> %q at day %d, want stale -> likely-evergreen", before, after, OldAgeDays)
+	}
+	// The posted date matters only to a job already old, and stops mattering at StaleAgeDays.
+	for _, tc := range []struct {
+		age, postedAge int
+		want           bool
+	}{
+		{OldAgeDays, StaleAgeDays - 1, true},
+		{OldAgeDays, StaleAgeDays, false},
+		{OldAgeDays - 1, StaleAgeDays - 1, false},
+	} {
+		in := Input{HasPostedAt: true, PostedAt: created.Add(time.Duration(tc.age-tc.postedAge) * 24 * time.Hour)}
+		if got := at(tc.age, in).Evidence.IsFakeFreshness; got != tc.want {
+			t.Errorf("fake freshness at age %d, posted %d days ago = %t, want %t", tc.age, tc.postedAge, got, tc.want)
+		}
+	}
+}

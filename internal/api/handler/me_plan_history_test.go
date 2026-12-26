@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/ai/plan"
 )
 
 // usageEntryLabel maps a ledger row's (kind, feature, resolved subject) onto the label and

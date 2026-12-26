@@ -21,8 +21,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ratchet } from './ratchet.mjs';
 import { packageSrc, repoRelative, sourceFiles, stripComments, webSrc } from './source.mjs';
 
-const PACKAGE = 'hireme-design-system';
-const DOOR = '$lib/ui';
+const PACKAGE = 'freehire-design-system';
+const DOOR = '#lib/ui/index.js';
 
 const indexPath = join(packageSrc, 'index.ts');
 const baselinePath = join(fileURLToPath(new URL('.', import.meta.url)), 'adoption-baseline.json');
@@ -60,7 +60,13 @@ function names(clause) {
   if (!braced) return [];
   return braced[1]
     .split(',')
-    .map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim())
+    .map((name) =>
+      name
+        .trim()
+        .replace(/^type\s+/, '')
+        .split(/\s+as\s+/)[0]
+        .trim(),
+    )
     .filter(Boolean);
 }
 
@@ -86,7 +92,7 @@ function main() {
     console.log(`  unused: ${unused.join(', ')}`);
   }
 
-  // Not ratcheted. $lib/ui exists precisely so the app never names the package,
+  // Not ratcheted. #lib/ui exists precisely so the app never names the package,
   // there are zero of these, and zero is a number a wall can hold.
   for (const line of trespass) {
     console.error(`✗ ${line} — app code reaches the design system through ${DOOR} only`);
@@ -101,14 +107,17 @@ function main() {
   // record, and telling someone to rerun with --update over a stray import
   // sends them the wrong way.
   if (trespass.length > 0) {
-    console.error(`\nImport from ${DOOR} instead. It re-exports the package wholesale, so there is\nnothing reachable by naming ${PACKAGE} that is not reachable through the door.`);
+    console.error(
+      `\nImport from ${DOOR} instead. It re-exports the package wholesale, so there is\nnothing reachable by naming ${PACKAGE} that is not reachable through the door.`,
+    );
   }
   if (!ok) {
-    console.error('\nAdoption is held at exactly its baseline. A primitive gaining consumers is\ngood news the baseline has to record: rerun with --update and commit the diff.');
+    console.error(
+      '\nAdoption is held at exactly its baseline. A primitive gaining consumers is\ngood news the baseline has to record: rerun with --update and commit the diff.',
+    );
   }
   if (!ok || trespass.length > 0) process.exit(1);
   console.log('✓ adoption matches its baseline.');
 }
-
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

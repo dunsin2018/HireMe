@@ -934,3 +934,510 @@ intelex	Intelex is an EHS and quality management platform used for incident trac
 velocityehs	VelocityEHS is a cloud EHS platform covering chemical management, incident tracking and industrial ergonomics.
 sphera	Sphera is an enterprise platform for operational risk, product stewardship and environmental performance reporting.
 cority	Cority is an EHS and occupational health platform covering medical surveillance, industrial hygiene and safety records.
+
+# batch 5 — 2026-10 enrichment mining.
+abac	ABAC (attribute-based access control) is an authorization model that grants or denies access by evaluating attributes of the user, the resource and the context against policy rules.
+adas	ADAS (advanced driver-assistance systems) are the vehicle systems — lane keeping, adaptive cruise control, emergency braking — that use sensors and software to assist a driver.
+adobe-creative-suite	Adobe Creative Suite is Adobe's bundle of design applications, including Photoshop, Illustrator and InDesign, used for graphic design, layout and image editing.
+adobe-experience-manager	Adobe Experience Manager (AEM) is Adobe's enterprise content management system for building and running websites, digital assets and customer experiences.
+agentforce	Agentforce is Salesforce's platform for building and deploying AI agents that work inside Salesforce data and workflows.
+api-gateway	An API gateway is a service that sits in front of backend APIs, routing requests and handling authentication, rate limiting and monitoring in one place.
+api-testing	API testing is the practice of verifying an application programming interface directly — its responses, error handling, performance and security — without going through a user interface.
+apigee	Apigee is Google Cloud's API management platform for designing, securing, publishing and analysing APIs.
+appdynamics	AppDynamics is an application performance monitoring platform, now part of Cisco, that traces requests through services to find slow or failing code.
+application-security	Application security (AppSec) is the discipline of finding, fixing and preventing security vulnerabilities in software throughout its development lifecycle.
+arista	Arista is a networking vendor whose switches and EOS operating system are widely used in data-centre and cloud networks.
+arm-templates	ARM templates are JSON files that declare Azure infrastructure for Azure Resource Manager to deploy, the platform's native infrastructure-as-code format.
+asyncio	asyncio is Python's standard library for writing concurrent code with async and await, running many I/O-bound tasks on a single event loop.
+autosar	AUTOSAR is an automotive software architecture standard that defines how electronic control unit software is structured so components from different suppliers interoperate.
+avro	Avro is an Apache data serialization format that stores records compactly in binary with a schema, common in Kafka and Hadoop data pipelines.
+azure-application-insights	Azure Application Insights is the application performance monitoring feature of Azure Monitor, collecting requests, dependencies, exceptions and traces from running applications.
+azure-logic-apps	Azure Logic Apps is Microsoft's cloud service for building automated workflows that connect applications, data and services with little or no code.
+azure-monitor	Azure Monitor is Microsoft Azure's service for collecting, analysing and alerting on metrics and logs from cloud and on-premises resources.
+azure-service-bus	Azure Service Bus is Microsoft's managed message broker, providing queues and publish-subscribe topics for decoupling applications.
+bazel	Bazel is an open-source build and test tool from Google that builds large multi-language codebases quickly through caching and reproducible builds.
+big-data	Big data refers to datasets too large or fast-moving for traditional databases, and to the distributed tools such as Hadoop and Spark used to store and process them.
+bim	BIM (building information modeling) is the process of creating and managing a digital model of a building that architects, engineers and contractors share through design and construction.
+blazor	Blazor is a Microsoft web framework for building interactive browser interfaces in C# and .NET instead of JavaScript.
+bluetooth	Bluetooth is a short-range wireless standard for exchanging data between devices such as phones, headsets, sensors and embedded hardware.
+boomi	Boomi is a cloud integration platform (iPaaS) for connecting applications and data and automating workflows between them.
+business-intelligence	Business intelligence (BI) is the practice of collecting and analysing business data and presenting it in reports and dashboards to support decisions.
+camunda	Camunda is a process orchestration platform that runs business workflows modelled in BPMN, coordinating people, services and systems.
+ccnp	CCNP (Cisco Certified Network Professional) is Cisco's professional-level certification for planning, implementing and troubleshooting enterprise networks.
+centos	CentOS is a Linux distribution built from Red Hat Enterprise Linux sources, long used for servers; CentOS Stream is its current upstream form.
+ceph	Ceph is an open-source distributed storage system that provides object, block and file storage on clusters of commodity hardware.
+cics	CICS is IBM's transaction processing system for mainframes, running high-volume online applications such as banking and insurance systems.
+cisco-meraki	Cisco Meraki is Cisco's cloud-managed line of networking hardware — switches, wireless access points and security appliances — administered from a web dashboard.
+clean-architecture	Clean Architecture is a software design approach that keeps business rules independent of frameworks, databases and user interfaces by organising code in concentric layers.
+clickup	ClickUp is a project management and productivity application for tasks, documents, goals and team workflows.
+cloud-composer	Cloud Composer is Google Cloud's managed Apache Airflow service for scheduling and orchestrating data workflows.
+cloud-run	Cloud Run is Google Cloud's serverless platform for running containers that scale automatically with incoming requests.
+cloudera	Cloudera is an enterprise data platform built on the Hadoop ecosystem for storing, processing and analysing large datasets.
+cloudflare	Cloudflare is a network and security company whose CDN, DNS, DDoS protection and edge computing services sit in front of websites and applications.
+cloudfront	CloudFront is Amazon Web Services' content delivery network, caching and serving content from edge locations close to users.
+cloudtrail	CloudTrail is the AWS service that records API calls and account activity, used for auditing, security analysis and compliance.
+cmms	A CMMS (computerised maintenance management system) is software that schedules, tracks and records maintenance work on equipment and facilities.
+cognos	Cognos is IBM's business intelligence suite for reporting, dashboards and data analysis.
+collibra	Collibra is a data intelligence platform for data governance, cataloguing and lineage across an organisation.
+control-m	Control-M is BMC's workload automation platform for scheduling and orchestrating batch jobs and data pipelines across systems.
+cosmos-db	Cosmos DB is Microsoft Azure's globally distributed NoSQL database service, supporting several data models and APIs.
+cqrs	CQRS (command query responsibility segregation) is a design pattern that separates the model used to update data from the model used to read it.
+cspm	CSPM (cloud security posture management) is the practice and tooling for continuously detecting misconfigurations and compliance risks in cloud environments.
+data-mesh	Data mesh is an approach to data architecture that assigns ownership of data products to domain teams instead of a central data team.
+dataform	Dataform is a Google Cloud tool for developing, testing and scheduling SQL data transformations in BigQuery.
+dataops	DataOps is a set of practices that applies DevOps ideas — automation, testing and continuous delivery — to building and running data pipelines.
+dataproc	Dataproc is Google Cloud's managed service for running Apache Spark and Hadoop clusters.
+debian	Debian is a long-standing community Linux distribution, widely used on servers and as the base of Ubuntu.
+design-for-manufacturing	Design for manufacturing (DFM) is the engineering practice of designing parts and products so they can be produced easily, reliably and at low cost.
+design-of-experiments	Design of experiments (DOE) is a statistical method for planning tests that measure how several input factors affect an outcome.
+domain-driven-design	Domain-driven design (DDD) is a software design approach that models code closely on the business domain, using a shared language between developers and domain experts.
+drupal	Drupal is an open-source content management system written in PHP, used to build and run websites and digital platforms.
+eigrp	EIGRP (Enhanced Interior Gateway Routing Protocol) is a Cisco-developed routing protocol that routers use to share routes within a network.
+enscape	Enscape is a real-time rendering and visualisation plugin used by architects with tools such as Revit, SketchUp and Rhino.
+evpn	EVPN (Ethernet VPN) is a networking technology that uses BGP to carry layer-2 and layer-3 traffic across data-centre and service-provider networks, often with VXLAN.
+fargate	Fargate is the AWS serverless compute engine that runs containers for ECS and EKS without managing servers.
+fastlane	fastlane is an open-source tool that automates building, signing, testing and releasing iOS and Android apps.
+fmea	FMEA (failure mode and effects analysis) is a structured method for identifying how a product or process can fail and prioritising the risks.
+freertos	FreeRTOS is an open-source real-time operating system kernel for microcontrollers and small embedded devices.
+gdb	GDB (the GNU Debugger) is a command-line debugger for stepping through and inspecting programs written in C, C++ and other languages.
+gitflow	Gitflow is a Git branching model that organises work into feature, develop, release and hotfix branches.
+gpu	A GPU (graphics processing unit) is a processor built for highly parallel computation, used for graphics rendering and for training and running machine-learning models.
+hexagonal-architecture	Hexagonal architecture (ports and adapters) is a software design pattern that isolates core logic from databases, user interfaces and other external systems behind defined interfaces.
+hris	An HRIS (human resources information system) is software that stores employee data and runs HR processes such as payroll, benefits and time off.
+iaas	IaaS (infrastructure as a service) is a cloud model in which a provider rents out virtual servers, storage and networking on demand.
+ibm-mq	IBM MQ is IBM's message-oriented middleware for reliably passing messages between applications through queues.
+infiniband	InfiniBand is a high-throughput, low-latency networking technology used to connect servers in high-performance computing and AI clusters.
+integration-testing	Integration testing is the level of software testing that checks how separately developed components work together.
+intellij	IntelliJ IDEA is JetBrains' integrated development environment, used mostly for Java and Kotlin development.
+iot	IoT (the Internet of Things) is the network of physical devices — sensors, machines, appliances — that connect to the internet to collect and exchange data.
+ipv6	IPv6 is the current version of the Internet Protocol, using 128-bit addresses to replace the exhausted IPv4 address space.
+itsm	ITSM (IT service management) is the practice of designing, delivering and supporting IT services, through processes such as incident, change and request management.
+kql	KQL (Kusto Query Language) is the query language used by Azure Data Explorer, Azure Monitor logs and Microsoft Sentinel.
+kustomize	Kustomize is a Kubernetes configuration tool that customises YAML manifests through overlays without templates.
+langfuse	Langfuse is an open-source observability platform for LLM applications, tracing prompts, responses, costs and evaluations.
+lims	A LIMS (laboratory information management system) is software that tracks samples, tests, results and workflows in a laboratory.
+linq	LINQ (Language Integrated Query) is a .NET feature for writing queries over collections, databases and XML directly in C# or VB.NET.
+liquibase	Liquibase is an open-source tool for versioning and applying database schema changes.
+lucidchart	Lucidchart is a web-based diagramming application for flowcharts, process maps, org charts and architecture diagrams.
+mbse	MBSE (model-based systems engineering) is an engineering approach that uses formal models, often in SysML, instead of documents to define and analyse complex systems.
+medallion-architecture	Medallion architecture is a data-lakehouse design pattern that refines data through bronze, silver and gold layers.
+microsoft-defender	Microsoft Defender is Microsoft's family of security products protecting endpoints, identities, email and cloud workloads.
+microsoft-exchange	Microsoft Exchange is Microsoft's email and calendar server, offered on-premises and as Exchange Online in Microsoft 365.
+microsoft-project	Microsoft Project is Microsoft's project management application for planning schedules, assigning resources and tracking progress.
+microsoft-purview	Microsoft Purview is Microsoft's suite for data governance, cataloguing, information protection and compliance.
+microsoft-sentinel	Microsoft Sentinel is Microsoft's cloud SIEM and SOAR service for collecting security data, detecting threats and automating response.
+microstrategy	MicroStrategy is an enterprise business intelligence and analytics platform for reports, dashboards and data exploration.
+midjourney	Midjourney is a generative AI service that creates images from text prompts.
+ngrx	NgRx is a state management library for Angular applications, based on the Redux pattern and RxJS.
+nunit	NUnit is an open-source unit testing framework for .NET languages.
+nutanix	Nutanix is a hyperconverged infrastructure platform that combines compute, storage and virtualisation for private and hybrid clouds.
+odata	OData (Open Data Protocol) is a standard for building and consuming queryable REST APIs over HTTP.
+olap	OLAP (online analytical processing) is the approach of organising data into multidimensional cubes for fast analytical queries and reporting.
+opentofu	OpenTofu is an open-source fork of Terraform for defining and provisioning infrastructure as code.
+oracle-hyperion	Oracle Hyperion is Oracle's suite of enterprise performance management software for financial planning, budgeting, consolidation and reporting.
+perforce	Perforce (Helix Core) is a version control system built for very large codebases and binary assets, common in game development.
+phpunit	PHPUnit is the standard unit testing framework for PHP.
+plm	PLM (product lifecycle management) is software and practice for managing a product's data from design through manufacturing to retirement.
+polars	Polars is a fast DataFrame library for Python and Rust, built on Apache Arrow, used for data analysis and transformation.
+profinet	PROFINET is an industrial Ethernet standard for communication between controllers and field devices in factory automation.
+proxmox	Proxmox VE is an open-source virtualisation platform for running virtual machines and containers on clustered servers.
+pydantic	Pydantic is a Python library for data validation and settings management based on type hints.
+qnx	QNX is a real-time operating system from BlackBerry used in cars, medical devices and industrial systems.
+qualys	Qualys is a cloud security platform for vulnerability scanning, compliance checking and asset inventory.
+rdma	RDMA (remote direct memory access) is a networking technique that lets one computer read or write another's memory directly, bypassing the CPU for very low latency.
+react-testing-library	React Testing Library is a JavaScript library for testing React components by interacting with them the way a user would.
+rest-assured	REST Assured is a Java library for writing automated tests of REST APIs.
+route53	Route 53 is the AWS managed DNS service for domain registration, DNS routing and health checking.
+sailpoint	SailPoint is an identity governance platform for managing user access, provisioning and access reviews across an organisation.
+sap-btp	SAP BTP (Business Technology Platform) is SAP's cloud platform for building, integrating and extending SAP applications.
+sap-fiori	SAP Fiori is SAP's design system and set of web applications that provide the modern user interface for SAP software.
+sbom	An SBOM (software bill of materials) is an inventory of the components and dependencies in a piece of software, used for security and licence tracking.
+serdes	A SerDes (serializer/deserializer) is a circuit that converts parallel data to a high-speed serial stream and back, used in chip-to-chip and network links.
+signal-integrity	Signal integrity is the electrical engineering discipline of keeping high-speed signals clean as they travel through circuit boards, cables and connectors.
+slurm	Slurm is an open-source workload manager that schedules jobs on high-performance computing clusters.
+smtp	SMTP (Simple Mail Transfer Protocol) is the internet standard protocol for sending email between servers.
+snyk	Snyk is a developer security platform that finds vulnerabilities in code, open-source dependencies, containers and infrastructure as code.
+sqlalchemy	SQLAlchemy is a Python SQL toolkit and object-relational mapper for working with relational databases.
+sre	SRE (site reliability engineering) is the discipline of applying software engineering to operations, keeping production systems reliable through automation, monitoring and error budgets.
+ssas	SSAS (SQL Server Analysis Services) is Microsoft's analytical engine for building OLAP cubes and tabular models for business intelligence.
+step-functions	AWS Step Functions is an Amazon Web Services service for orchestrating serverless workflows as state machines.
+stripe	Stripe is a payments platform whose APIs let businesses accept online payments, run subscriptions and move money.
+supabase	Supabase is an open-source backend platform built on PostgreSQL, providing a database, authentication, storage and APIs.
+sybase	Sybase is a relational database family, now owned by SAP, whose Adaptive Server Enterprise still runs many financial systems.
+terragrunt	Terragrunt is a wrapper around Terraform that keeps infrastructure-as-code configurations DRY across many modules and environments.
+threat-intelligence	Threat intelligence is the collection and analysis of information about attackers, their methods and indicators of compromise, used to anticipate and defend against attacks.
+threat-modeling	Threat modeling is the security practice of systematically identifying how a system could be attacked and which defences to design in.
+unity-catalog	Unity Catalog is Databricks' unified governance layer for data and AI assets, managing access control, lineage and discovery.
+veeam	Veeam is a backup and recovery platform for virtual, physical and cloud workloads.
+vercel	Vercel is a cloud platform for deploying and hosting frontend web applications, made by the creators of Next.js.
+vulnerability-management	Vulnerability management is the ongoing process of finding, prioritising and fixing security weaknesses in systems and software.
+wcf	WCF (Windows Communication Foundation) is a .NET framework for building service-oriented applications that communicate over the network.
+webrtc	WebRTC is an open standard that lets browsers and apps exchange real-time audio, video and data directly between peers.
+websphere	WebSphere is IBM's family of application server and middleware products for running enterprise Java applications.
+workato	Workato is an enterprise integration and automation platform for connecting applications and automating workflows.
+xunit	xUnit.net is an open-source unit testing framework for .NET.
+yocto	The Yocto Project is an open-source toolkit for building custom Linux distributions for embedded devices.
+zscaler	Zscaler is a cloud security platform that inspects and secures internet and private-application traffic as a zero-trust service.
+allplan	Allplan is a BIM and CAD software suite from Nemetschek used by architects and civil engineers for design, detailing and construction drawings.
+archicad	ArchiCAD is a BIM software application from Graphisoft used by architects to design buildings and produce construction documentation.
+canopen	CANopen is a communication protocol and device profile standard built on CAN bus, used to connect devices in embedded and industrial automation systems.
+datev	DATEV is a German software suite for accounting, payroll and tax work, used by tax advisors and the finance departments of German companies.
+eplan	EPLAN is an electrical engineering CAD software used to design circuit diagrams, control cabinets and the documentation of electrical and automation systems.
+ethercat	EtherCAT is a real-time industrial Ethernet fieldbus used to connect controllers with drives, sensors and I/O in factory automation.
+itwo	iTWO is a construction software suite from RIB used for cost estimation, tendering, contract management and 5D BIM planning.
+knx	KNX is an open standard for building automation that controls lighting, heating, blinds and security over a shared bus.
+profibus	PROFIBUS is a fieldbus standard for communication between controllers and field devices in factory and process automation.
+sap-fico	SAP FICO is the pair of SAP modules for Financial Accounting (FI) and Controlling (CO), covering ledgers, payables, receivables and cost accounting.
+mendix	Mendix is a low-code platform from Siemens for building and running business applications with visual models.
+outsystems	OutSystems is a low-code platform for building, deploying and maintaining web and mobile business applications.
+thinkwise	Thinkwise is a Dutch low-code platform that generates enterprise applications from a data model.
+pega	Pega (Pegasystems) is a low-code platform for business process management, case management and customer engagement.
+matillion	Matillion is a cloud ETL and ELT tool for loading and transforming data in warehouses such as Snowflake and Databricks.
+data-vault	Data Vault is a data warehouse modelling method that separates business keys, relationships and history into hubs, links and satellites.
+tabular-editor	Tabular Editor is a tool for developing and managing Power BI and Analysis Services tabular models.
+apache-camel	Apache Camel is an open-source Java framework for integrating systems through enterprise integration patterns.
+tekton	Tekton is an open-source, Kubernetes-native framework for building CI/CD pipelines.
+archimate	ArchiMate is an open modelling language for describing enterprise architecture.
+togaf	TOGAF is The Open Group's framework and method for designing and governing enterprise architecture.
+auth0	Auth0 is an identity platform for adding authentication and authorisation to applications.
+firestore	Firestore is Google's serverless NoSQL document database, part of Firebase and Google Cloud.
+topdesk	TOPdesk is IT and facility service-management software used by service desks for incidents, changes and assets.
+hastus	HASTUS is scheduling software public-transport operators use to plan vehicle and crew schedules.
+afas	AFAS is Dutch ERP software for HR, payroll, finance and CRM.
+exact-online	Exact Online is cloud accounting and ERP software for small and mid-sized businesses.
+nmbrs	Nmbrs is Dutch cloud software for payroll and HR administration.
+youforce	Youforce is Visma Raet's HR and payroll platform, common in Dutch public-sector and care organisations.
+nis2	NIS2 is the EU directive that sets cybersecurity risk-management and incident-reporting duties for essential and important entities.
+nen-7510	NEN 7510 is the Dutch standard for information security in healthcare, built on ISO 27001.
+deepseek	DeepSeek is an open-weights artificial intelligence model family and inference architecture optimized for code generation and reasoning.
+dspy	DSPy is a framework from Stanford for programmatically optimizing prompt pipelines and weights in foundation model applications.
+duckdb	DuckDB is an in-process SQL OLAP database management system designed for fast analytical queries on columnar data.
+litellm	LiteLLM is an open-source proxy and SDK that provides a unified OpenAI-compatible interface across 100+ LLM providers.
+mastra	Mastra is an open-source TypeScript agent framework for building autonomous AI workflows, tool integrations, and evals.
+odoo	Odoo is an open-source suite of enterprise management applications covering ERP, CRM, accounting, inventory, and point of sale.
+sglang	SGLang is an open-source inference engine and structured generation runtime for serving large language models at high throughput.
+ux-design	UX design is the practice of shaping how a product works and feels for its users, covering flows, wireframes and usability.
+hr-operations	HR operations is the administrative side of human resources: employee records, onboarding paperwork, HR systems and process upkeep.
+sla-management	SLA management is the practice of defining, tracking and meeting service level agreements, the response and resolution times promised to customers.
+sap-pm	SAP PM (Plant Maintenance) is the SAP module for planning equipment maintenance, recording work orders and tracking asset history.
+preventive-maintenance	Preventive maintenance schedules inspections and servicing to reduce equipment failures before they occur.
+predictive-maintenance	Predictive maintenance uses equipment condition and performance data to anticipate failures and plan servicing.
+maintenance-planning	Maintenance planning organizes repair tasks, schedules, labor, materials and work orders for equipment and facilities.
+reliability-engineering	Reliability engineering studies failures and equipment performance to improve availability and reduce breakdowns.
+reliability-centered-maintenance	Reliability-centered maintenance (RCM) selects maintenance tasks according to asset functions, failure modes and the consequences of failure.
+condition-monitoring	Condition monitoring tracks equipment measurements and operating condition to identify deterioration and maintenance needs.
+asset-performance-management	Asset performance management (APM) combines asset condition, reliability and maintenance information to improve the performance of physical equipment.
+total-productive-maintenance	Total productive maintenance (TPM) involves operators and maintenance teams in reducing equipment losses and improving production reliability.
+overall-equipment-effectiveness	Overall equipment effectiveness (OEE) measures production equipment performance through availability, operating performance and quality.
+mtbf	Mean time between failures (MTBF) measures the average operating time between failures of a repairable system.
+mttr	Mean time to repair (MTTR) measures the average time required to repair a failed system and restore operation.
+rotating-equipment	Rotating equipment includes machinery such as pumps, compressors and turbines whose moving components require maintenance and reliability management.
+hydraulics	Hydraulics uses pressurized liquids to transmit power and control machinery, including the diagnosis and maintenance of hydraulic systems.
+pneumatics	Pneumatics uses compressed gas to transmit power and control machinery, including the diagnosis and maintenance of pneumatic systems.
+shutdown-management	Shutdown management plans and coordinates work during a scheduled interruption of plant or equipment operation.
+turnaround-management	Turnaround management coordinates major planned plant maintenance, inspections and overhauls within an agreed schedule and budget.
+hvac	HVAC covers heating, ventilation and air conditioning systems, including their design, operation and maintenance.
+mep	MEP covers the coordination of mechanical, electrical and plumbing systems in buildings and construction projects.
+iso-17025	ISO/IEC 17025 specifies competence requirements for testing and calibration laboratories, including their methods, equipment and quality controls.
+equipment-calibration	Equipment calibration compares instrument measurements with reference standards to establish measurement accuracy.
+kandji	Kandji (now Iru) is a device management platform for configuring, securing and automating fleets of Apple devices.
+tanium	Tanium is an endpoint management and security platform that inventories, patches and enforces policy on large fleets of computers in real time.
+ninjaone	NinjaOne is a remote monitoring and management platform that IT teams use to patch, monitor and support Windows, macOS and Linux devices.
+workspace-one	Workspace ONE (formerly AirWatch, now Omnissa) is a unified endpoint management platform for enrolling and managing laptops and mobile devices.
+windows-autopilot	Windows Autopilot is Microsoft's service for provisioning new Windows devices straight from the vendor into an Intune-managed configuration.
+dotnet-maui	.NET MAUI: A .NET framework for building native mobile and desktop applications from a shared codebase.
+sourcegraph	Sourcegraph: A code search and navigation platform for exploring software repositories.
+lightroom	Lightroom: An Adobe application for organizing and editing photographs.
+etix	Etix: A ticketing platform for managing event ticket sales and admission.
+design-tokens	Design Tokens: Named design values used to share colors, spacing, typography and other visual properties across interfaces.
+figma-plugins	Figma Plugins: Extensions that automate tasks or add capabilities within Figma.
+monorepo	Monorepo: A repository strategy that keeps multiple projects or packages in one version-controlled repository.
+system-integration	System Integration: Connecting software systems so they exchange data and work together.
+data-reconciliation	Data Reconciliation: Comparing records across sources to identify and resolve discrepancies.
+sop-development	SOP Development: Writing and maintaining standard operating procedures for repeatable work.
+event-ticketing	Event Ticketing: Managing the sale, distribution and validation of tickets for events.
+box-office-management	Box Office Management: Managing ticket sales, customer service and reporting for a venue or event box office.
+pos-terminals	POS Terminals: Devices used to accept payments and record transactions at the point of sale.
+cctv	CCTV: Video surveillance systems used to monitor and record activity at a site.
+structured-cabling	Structured Cabling: Installing and maintaining standardized cabling infrastructure for data and telecommunications networks.
+strategic-sourcing	Strategic Sourcing is the procurement practice of analysing spend and the supplier market to choose suppliers and negotiate contracts for the best total cost and value, rather than buying order by order.
+purchase-order-management	Purchase Order Management is creating, issuing, tracking and reconciling the purchase orders that commit a company to buying goods or services from a supplier.
+inventory-management	Inventory Management is tracking stock levels and ordering, storing and counting goods so that a business has what it needs without holding more than it should.
+supply-chain-management	Supply Chain Management is coordinating the flow of goods, information and money from suppliers through production and distribution to the customer.
+category-management	Category Management is managing a group of related products or purchased goods as one unit, setting its sourcing, pricing and supplier strategy to improve results for the whole category.
+spend-analysis	Spend Analysis is collecting and classifying what an organisation buys, from whom and at what price, to find savings and consolidate suppliers.
+rfx	RFx is the family of formal requests a buyer sends to suppliers to compare offers: a request for quotation (RFQ), proposal (RFP) or information (RFI).
+mrp	MRP (material requirements planning) is a planning method that works out which materials and components to order, and when, to meet a production schedule.
+excel	Microsoft Excel is a spreadsheet application used to organise, calculate and analyse data with formulas, pivot tables and charts.
+nx	Nx: A build system and monorepo tool for JavaScript and TypeScript workspaces, with task caching and project-graph-aware builds.
+design-systems	Design Systems: The practice of building and maintaining a shared library of UI components, patterns and guidelines that keeps a product's interfaces consistent.
+prisma	Prisma is an open-source ORM for Node.js and TypeScript with a schema language, a type-safe query client and migrations.
+retool	Retool is a low-code platform for building internal tools, admin panels and dashboards on top of databases and APIs.
+product-design	Product design is the practice of designing digital products end to end, from user research and flows to interface design and validation.
+1c-bitrix	1C-Bitrix is a PHP content management system and web platform widely used in Russia and the CIS, with its D7 framework for custom development.
+audio-transcription	Audio transcription is producing or reviewing written text from recorded speech.
+data-annotation	Data annotation is assigning labels or judgments to examples so they can train or evaluate machine learning systems.
+linguistic-qa	Linguistic quality assurance is reviewing localized content for accuracy, fluency, terminology, and fit for the target audience.
+tagalog	Tagalog is an Austronesian language spoken in the Philippines and the principal basis of Filipino.
+filipino	Filipino is a standardized language based primarily on Tagalog and is an official language of the Philippines.
+spanish	Spanish is a Romance language spoken in Spain, throughout much of the Americas, and elsewhere.
+bengali	Bengali is an Indo-Aryan language spoken primarily in Bangladesh and eastern India.
+marathi	Marathi is an Indo-Aryan language spoken primarily in the Indian state of Maharashtra.
+tamil	Tamil is a Dravidian language spoken primarily in southern India and Sri Lanka.
+telugu	Telugu is a Dravidian language spoken primarily in the Indian states of Andhra Pradesh and Telangana.
+indonesian	Indonesian, also called Bahasa Indonesia, is the official language of Indonesia.
+thai	Thai is the official language of Thailand.
+celery	Celery is a Python distributed task queue that runs background jobs and scheduled tasks through a message broker such as Redis or RabbitMQ.
+axios	Axios is a promise-based JavaScript HTTP client for the browser and Node.js.
+typeorm	TypeORM is an object-relational mapper for TypeScript and JavaScript that maps classes to tables in SQL databases.
+storyblok	Storyblok is a headless content management system with a visual editor for building component-based websites.
+lightgbm	LightGBM is a fast gradient boosting library for decision trees, used for ranking, classification and regression on tabular data.
+catboost	CatBoost is a gradient boosting library that handles categorical features natively, used for tabular machine learning.
+optuna	Optuna is a Python framework for automated hyperparameter optimization of machine learning models.
+dvc	DVC (Data Version Control) is a tool that versions datasets and machine learning pipelines alongside code in Git.
+dagshub	DagsHub is a collaboration platform for machine learning projects that hosts code, data, experiments and models.
+bm25	BM25 is a ranking function used by search engines to score how relevant a document is to a text query.
+twilio	Twilio is a cloud communications platform with APIs for sending SMS, making voice calls and building messaging features.
+wireguard	WireGuard is a modern, lightweight VPN protocol and implementation for building encrypted network tunnels.
+opnsense	OPNsense is an open-source firewall and routing platform based on FreeBSD.
+freshservice	Freshservice is a cloud IT service management platform for help desk, incident and asset management.
+openiam	OpenIAM is an identity and access management platform for provisioning, governance and single sign-on.
+wwise	Wwise is an audio middleware used by game developers to design, implement and mix interactive sound.
+metasounds	MetaSounds is the high-performance procedural audio system in Unreal Engine for building sound graphs.
+bitrix24	Bitrix24 is a cloud suite for CRM, task management and team collaboration.
+amocrm	amoCRM is a sales CRM that manages leads, deals and customer messaging, popular in Russian-speaking markets.
+prince2	PRINCE2 is a structured project management method that divides a project into controlled stages.
+internationalization	Internationalization (i18n) is designing software so it can be adapted to different languages, regions and locales.
+expo	Expo is a framework and toolchain for building and deploying React Native mobile apps.
+material-ui	Material UI (MUI) is a React component library that implements Google's Material Design.
+shap	SHAP is a Python library that explains machine learning model predictions using Shapley values.
+tanstack-query	TanStack Query (React Query) is a library for fetching, caching and synchronizing server state in web applications.
+react-hook-form	React Hook Form is a React library for building performant forms with simple validation.
+headless-ui	Headless UI is a set of unstyled, accessible UI components designed to be styled with Tailwind CSS.
+random-forest	Random forest is a machine learning method that combines many decision trees to improve prediction accuracy.
+whisper	Whisper is OpenAI's open-source speech recognition model that transcribes and translates audio.
+ping-identity	Ping Identity is a vendor of identity and access management products such as PingFederate, PingOne and PingAccess.
+wso2-identity-server	WSO2 Identity Server is an open-source identity and access management product for single sign-on and federation.
+microsoft-identity-manager	Microsoft Identity Manager is an on-premises product for identity synchronization, lifecycle management and credential provisioning.
+midpoint	midPoint is an open-source identity governance and administration platform from Evolveum.
+apache-impala	Apache Impala is a massively parallel SQL query engine for data stored in Hadoop clusters.
+draw-io	draw.io (diagrams.net) is a free diagramming tool for flowcharts, network diagrams and architecture drawings.
+google-adk	Google Agent Development Kit (ADK) is an open-source framework for building and deploying AI agents.
+group-policy	Group Policy is a Windows feature for centrally managing settings and security configuration of users and computers in Active Directory.
+archer-grc	Archer is a governance, risk and compliance platform for managing risk registers, audits and policies.
+power-pivot	Power Pivot is an Excel add-in for building data models and running fast analysis on large datasets.
+sap-ibp	SAP Integrated Business Planning (IBP) is a cloud supply chain planning product for demand, supply and sales and operations planning.
+microsoft-365	Microsoft 365 is Microsoft's cloud subscription suite of Office apps, email, Teams and collaboration services.
+google-sheets	Google Sheets is a web-based spreadsheet application from Google.
+powerpoint	Microsoft PowerPoint is a presentation application for building slide decks.
+incident-response	Incident response is the process of detecting, containing and recovering from security or operational incidents.
+disaster-recovery	Disaster recovery is planning and tooling to restore systems and data after an outage or catastrophic failure.
+user-acceptance-testing	User acceptance testing (UAT) is the final testing phase where business users confirm a system meets their needs before release.
+kyc	KYC (Know Your Customer) is the process financial institutions use to verify customer identity and assess risk.
+gmp	GMP (Good Manufacturing Practice) is the set of quality rules that regulate how pharmaceuticals, food and medical products are manufactured.
+quality-management-system	A quality management system (QMS) is the documented set of processes an organization uses to meet quality requirements, such as ISO 9001.
+statistical-process-control	Statistical process control (SPC) uses control charts and statistics to monitor and stabilize a manufacturing process.
+8d	8D (Eight Disciplines) is a structured problem-solving method for finding root causes and preventing recurrence, common in manufacturing quality.
+change-management	Change management is the practice of leading people and organisations through a change in how they work, from making the case and planning the transition to securing adoption.
+prosci	Prosci is a change management methodology and certification built around the ADKAR model of individual change: awareness, desire, knowledge, ability and reinforcement.
+facilitation	Facilitation is the skill of designing and running workshops, meetings and group processes so that a group reaches its own decisions and outcomes.
+learning-design	Learning design is the practice of designing learning experiences, such as courses, programmes and workshops, around what learners need to be able to do afterwards.
+instructional-design	Instructional design is the systematic development of training and course materials, often following a model such as ADDIE, to produce measurable learning outcomes.
+leadership-development	Leadership development is the design and delivery of programmes that build the skills of managers and leaders across an organisation.
+organisational-development	Organisational development is the planned improvement of an organisation's structure, culture and ways of working to raise its effectiveness.
+okrs	OKRs (objectives and key results) are a goal-setting framework that pairs a qualitative objective with a few measurable results used to track progress toward it.
+service-design	Service design is the practice of planning and organising the people, processes and touchpoints of a service around the experience of its users and the staff who deliver it.
+applied-improv	Applied improv is the use of improvisational theatre techniques to develop communication, collaboration and adaptability in teams and leaders.
+gitlab-ci	GitLab CI/CD runs jobs that build, test and deploy software using pipelines defined alongside the code.
+sap-ecc	SAP ECC is an enterprise resource planning system that supports processes such as finance, procurement, production and sales.
+infoblox	Infoblox provides tools for managing DNS, DHCP and IP addresses across networks.
+cursor	Cursor is a code editor with AI features for writing, navigating and changing code.
+training-needs-analysis	Training needs analysis identifies gaps in knowledge or performance to determine where training would help.
+training-evaluation	Training evaluation measures whether a learning program improved knowledge, behavior, or work outcomes.
+curriculum-design	Curriculum design sequences learning objectives, content, activities, and assessments into a program.
+adult-learning	Adult learning applies the needs and experience of adult learners to the design and delivery of instruction.
+articulate-storyline	Articulate Storyline is an authoring tool for interactive e-learning courses.
+rise-360	Rise 360 is Articulate’s web authoring tool for responsive e-learning courses.
+scorm	SCORM standardizes how packaged e-learning courses run in a learning management system and report completion.
+xapi	The Experience API records learning activities as statements that can be sent to a learning record store.
+lms-administration	LMS administration covers configuration, enrollment, course publishing, and reporting in a learning management system.
+learning-strategy	Learning strategy sets the priorities and approach for building the capabilities an organization needs.
+learning-analytics	Learning analytics uses data about learner activity and outcomes to improve instruction and programs.
+competency-frameworks	Competency frameworks define the skills and behaviors expected for roles and levels of proficiency.
+allure	A reporting tool that turns automated test results into navigable reports.
+aml	Detecting and preventing the movement of illicit funds through financial institutions and transactions.
+apache-beam	A programming model and SDK for batch and streaming data pipelines.
+appkit	Apple's framework for building native macOS application interfaces.
+art-direction	Guiding the visual style and creative execution of a project or campaign.
+azure-blob-storage	Microsoft Azure's object storage service for unstructured data.
+brand-identity	Designing and maintaining the visual and verbal elements that identify a brand.
+business-analysis	Eliciting business needs and defining requirements and options for process or system changes.
+care-coordination	Organizing care plans, referrals and handoffs across providers and services.
+case-management	Coordinating services, referrals and follow-up for clients, patients or legal cases.
+cluster-api	A Kubernetes project that manages the lifecycle of Kubernetes clusters using declarative APIs.
+computer-software-assurance	Applying risk-based assurance to software used in regulated production or quality systems.
+computer-system-validation	Documenting that a computerized system consistently meets its intended requirements in a regulated environment.
+content-strategy	Planning how content is created, maintained and distributed to meet audience needs.
+contract-testing	Checking whether interacting services meet the expectations defined in their integration contracts.
+corporate-actions	Processing issuer events such as dividends, splits and other changes to securities holdings.
+crossplane	A framework for building infrastructure control planes with Kubernetes APIs.
+demand-forecasting	Estimating future demand from history, market information and planning assumptions.
+demand-planning	Turning demand forecasts into coordinated inventory, supply and commercial plans.
+deno	A runtime for JavaScript and TypeScript with built-in tooling and explicit permission controls.
+digital-forensics	Preserving and analyzing digital evidence for investigations.
+discharge-planning	Preparing patients or residents for a safe transition to their next care setting.
+docker-compose	A tool for defining and running multi-container applications from a Compose configuration file.
+e-discovery	Identifying, preserving, collecting and reviewing electronically stored information for legal proceedings.
+entity-framework-core	An object-relational mapper for .NET applications.
+event-sourcing	An architecture pattern that stores state changes as a sequence of events.
+food-safety	Applying controls for safe food handling, preparation, storage and service.
+geospatial-analysis	Analyzing data tied to geographic locations to identify patterns or relationships.
+google-cloud-bigtable	Google Cloud's managed wide-column database.
+google-cloud-dataflow	Google Cloud's managed service for running batch and streaming data pipelines.
+google-cloud-pub-sub	Google Cloud's managed asynchronous messaging service for event-driven systems.
+haccp	A preventive food safety system based on hazard analysis and critical control points.
+legal-document-review	Reviewing legal documents for relevance, privilege, accuracy or compliance.
+legal-writing	Researching and preparing clear legal arguments, memoranda or other legal documents.
+litigation-support	Supporting litigation through case preparation, records, discovery and trial logistics.
+llm-evaluation	Measuring the quality, reliability and limitations of language model outputs.
+media-buying	Selecting and purchasing advertising placements across media channels.
+menu-planning	Designing menus around dietary needs, cost, ingredients and service constraints.
+multi-factor-authentication	Using multiple independent factors to verify a user's identity.
+performance-marketing	Managing advertising campaigns against measurable outcomes such as conversions or acquisition cost.
+postgis	A PostgreSQL extension for storing and querying geographic data.
+procurement	Managing the acquisition of goods and services, including supplier selection and purchasing controls.
+product-management	Setting product direction, prioritizing work and coordinating delivery against customer and business needs.
+project-reactor	A JVM library for building nonblocking reactive applications.
+psychosocial-assessment	Evaluating a person's psychological, social and practical needs to guide care or support.
+psychosocial-interventions	Providing structured support that addresses psychological and social needs.
+software-architecture	Defining a software system's structure, component boundaries and technical tradeoffs.
+sound-design	Creating, editing and integrating sound for games, film or other media.
+spark-sql	The Apache Spark module for querying structured data with SQL and DataFrame APIs.
+spring-ai	A Spring framework project that connects Java applications to AI models and related services.
+spring-boot-actuator	A Spring Boot module that exposes operational endpoints such as application health and metrics.
+spring-security	A Spring framework for authentication and authorization in Java applications.
+system-design	Designing the components, interfaces and constraints of a software system.
+testcontainers	Libraries that provision disposable containers for automated tests.
+tool-calling	Enabling a model to invoke external functions or services using structured inputs.
+traceability-matrix	Linking requirements to implementation and verification evidence in a structured record.
+valkey	An in-memory data store that provides Redis-compatible data structures and commands.
+warehouse-management	Managing inventory movements, storage, staffing and fulfillment in a warehouse.
+wazuh	A security monitoring platform for endpoints and workloads.
+xarray	A Python library for labeled multidimensional arrays and datasets.
+digital-asset-management	Organizing, cataloging and governing shared digital content throughout its lifecycle.
+3d-reconstruction	Recovering the three-dimensional shape of a scene or object from observations.
+accounting	Recording, reconciling and reporting an organization's financial transactions.
+audience-insights	Using research and behavioral data to understand an audience's needs and preferences.
+avaloq	A banking software platform used to run core banking and wealth management operations.
+bayesian-filtering	Updating estimates of a hidden state as new observations become available.
+bookkeeping	Maintaining transaction records and ledgers for a business.
+brand-systems	Maintaining guidelines, reusable elements and governance for consistent brand expression.
+capacitor	Ionic's runtime for packaging web applications as native mobile apps.
+cash-management	Managing cash balances, short-term liquidity and cash flows.
+codex	OpenAI's coding agent for software development tasks.
+commercial-strategy	Setting priorities for revenue growth, pricing, markets and routes to customers.
+compliance-monitoring	Checking ongoing adherence to applicable obligations, policies and internal controls.
+continental-cuisine	Preparing dishes and using techniques associated with continental European cooking.
+conversions-api	Meta's server-side interface for sending conversion events for advertising measurement.
+dapper	A lightweight object mapper for querying SQL databases from .NET applications.
+databricks-genie-ai-bi	A Databricks feature that lets users ask questions in natural language about governed data.
+desktop-support	Troubleshooting and maintaining end-user devices, applications and operating systems.
+docusign	An electronic signature platform for sending, signing and managing agreements.
+dynamics-365-business-central	Microsoft's cloud ERP application for financials, operations and supply chain management.
+employee-records-management	Maintaining and governing personnel records throughout the employee lifecycle.
+enterprise-sales	Selling complex products or services to large organizations with multiple decision-makers.
+escalation-resolution	Investigating and resolving issues escalated by customers, employees or operations teams.
+financial-planning	Forecasting financial resources and planning their allocation against objectives.
+gitpython	A Python library for working with Git repositories.
+gtsam	A software library for probabilistic inference and optimization using factor graphs.
+hardness-testing	Measuring a material's resistance to indentation or deformation.
+hr-shared-services	Delivering recurring HR operations through a centralized service function.
+meta-pixel	A website tracking tool for measuring events and conversions from Meta advertising.
+metallography	Preparing and examining metals to characterize their microstructure.
+microsoft-dynamics-nav	Microsoft's ERP system for accounting and business operations.
+monte-carlo-methods	Using repeated random sampling to estimate numerical results.
+nsq	A distributed messaging platform for routing messages between services.
+numerical-optimisation	Computational methods for finding values that optimize an objective under constraints.
+open3d	An open-source library for processing and visualizing three-dimensional data.
+operations-management	Planning and overseeing the processes and resources used to deliver services or products.
+oracle-erp	Oracle software for managing enterprise financial and operational processes.
+oracle-identity-governance	Oracle software for managing access requests, identity lifecycle and access reviews.
+patch-management	Tracking, prioritizing and applying updates to software and operating systems.
+pfsense	A network firewall and router platform based on FreeBSD.
+process-analysis	Examining workflows to identify bottlenecks, controls and opportunities for improvement.
+product-roadmap	Developing and maintaining a shared plan for how a product will evolve.
+pytest-bdd	A pytest extension that runs behavior-driven scenarios written in Gherkin.
+quality-control	Inspecting or testing outputs against defined quality requirements.
+react-datepicker	A React component library for selecting dates in forms.
+requirements-documentation	Recording functional, business or technical requirements in a form that can be reviewed and verified.
+resilience4j	A Java library providing resilience patterns for distributed applications.
+s-and-op	Aligning demand, supply and financial plans through a recurring cross-functional planning process.
+shopify-markets	Shopify features for managing international sales, storefront settings and localization.
+signalr	A .NET library for real-time communication between servers and clients.
+slam	Estimating a platform's location while building a map of its environment.
+state-estimation	Inferring the internal state of a system from measurements and a model.
+strategic-partnerships	Developing and managing partnerships that support long-term organizational goals.
+sysmon	A Windows system service that records detailed events for system monitoring and analysis.
+thehive	An incident response platform for organizing security cases and investigations.
+access-control	Managing and enforcing who can enter a facility or access systems and information.
+agent-evaluation	Measuring how well an AI agent completes tasks, uses tools and follows constraints.
+antenna-design	Designing and testing antennas against electrical, performance and physical requirements.
+augmented-analytics	Using automation or machine learning to assist with preparing, analyzing and explaining data.
+budgeting	Preparing and monitoring a plan for income, expenses and resource allocation.
+cpanel	A control panel for managing web hosting accounts, domains and server services.
+deal-structuring	Designing the commercial or financing terms of a transaction.
+dealersocket	A software platform for managing automotive dealership operations and customer relationships.
+dealertrack	Software for automotive dealership finance, registration and related workflows.
+dust-collection	Capturing airborne dust from equipment and work areas using extraction systems.
+employee-data-administration	Maintaining accurate employee information and processing updates across HR systems.
+employee-lifecycle-support	Coordinating administrative steps for joining, changing roles and leaving an organization.
+hris-database-operations	Maintaining employee records and operating workflows in a human resources information system.
+hydrology	Studying the distribution, movement and behavior of water on and below the Earth's surface.
+inventory-replenishment	Planning and ordering stock to maintain expected inventory availability.
+joiner-leaver-mover	Managing the identity and access changes associated with hiring, transfers and departures.
+malware-analysis	Examining malicious software to understand its behavior and impact.
+microwave-engineering	Designing and analyzing components and systems operating at microwave frequencies.
+multi-tenancy	Designing a shared system to serve multiple tenants while isolating their data and configuration.
+nas	Network-attached storage provides shared file access over a network.
+network-routing	Configuring how packets move across networks and troubleshooting routing behavior.
+network-switching	Configuring and troubleshooting how frames and traffic are forwarded within networks.
+process-optimization	Improving how a process runs against objectives such as cost, quality or throughput.
+production-monitoring	Tracking production output, process conditions and deviations during manufacturing.
+radar	Using reflected radio waves to detect and characterize objects.
+radio-frequency	Designing, measuring or testing radio-frequency systems and signals.
+radius	A protocol for centralized authentication, authorization and accounting for network access.
+routeone	An automotive finance platform that connects dealerships and financing providers.
+samba	An open-source implementation of the SMB protocol for file and printer sharing.
+security-operations-center	Monitoring and responding to security events as part of a centralized operations function.
+soar	Security orchestration, automation and response software coordinates security tasks and workflows.
+solid-principles	Applying five object-oriented design principles to maintainable software.
+spatial-analysis	Studying patterns and relationships in data tied to locations or geometries.
+systems-analysis	Analyzing how existing systems behave and defining changes to meet organizational needs.
+vauto	A software platform for automotive inventory valuation and merchandising.
+velocify	A lead management platform used to organize sales follow-up and outreach.
+wireless-communication	Designing and supporting communications systems that transmit information without physical cabling.
+xrd	X-ray diffraction identifies crystalline materials and characterizes their structure.
+liquid	A template language used to render dynamic content in storefronts and websites.
+shuffle	A security orchestration platform for automating incident-response workflows.
+minio	An object storage system with an S3-compatible interface.
+dirx	A family of directory, identity and access management products.
+eis-zakupki-zakupki-gov-ru	Russia's unified information system for public procurement notices and workflows.
+moneyplace	An analytics platform used by online marketplace sellers to track sales and product demand.
+mpstats	An analytics service for tracking sales, product listings and demand on online marketplaces.
+ozon-seller	Ozon's platform for sellers to manage listings, inventory and orders.
+wildberries-seller	Wildberries seller tools for managing listings, inventory and orders.
+encompass	ICE Mortgage Technology software for managing mortgage origination workflows.
+auto-mate	Dealership management software for automotive retailers.
+promax	Software for dealership customer relationship management and finance workflows.
+reynolds-and-reynolds	Automotive dealership management software and related workflows from Reynolds and Reynolds.
+erp-automation	Automating transactions, approvals and data flows in enterprise resource planning systems.
+pick-to-pack-automation	Automating the movement, verification and packing of picked items in a fulfillment operation.
+f-and-i-menu-selling	Presenting financing and insurance products to vehicle buyers using a structured menu.
+lender-diversification	Managing relationships across multiple lenders to broaden sources of financing.
+team-supervision	Coordinating day-to-day work, guidance and oversight for a team.
+business-operations	Operating and improving the systems and processes that support an organization.
+cross-functional-collaboration	Working across organizational functions to coordinate decisions and delivery.
+coaching	Helping individuals or teams develop performance or skills through structured feedback and practice.
+make-com	Make (formerly Integromat) is a no-code automation platform for building visual workflows that connect web applications and move data between them.
+gohighlevel	GoHighLevel is an all-in-one CRM and marketing platform for agencies, used to build funnels, automate follow-ups and manage client campaigns.
+workflow-automation	Workflow automation is the practice of connecting business applications so that repetitive multi-step processes run without manual work, often with no-code tools such as Zapier, Make or n8n.

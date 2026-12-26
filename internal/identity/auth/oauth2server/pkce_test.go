@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth2server"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth2server"
 )
 
 func challengeFor(verifier string) string {

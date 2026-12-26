@@ -1,18 +1,14 @@
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
+import { markdownPlugin, svelteOptions } from './svelte.options.ts';
 
 // A standalone vitest config (not the SvelteKit vite.config), split into two
 // projects with nothing in common — same shape as design-system/vitest.config.ts.
 //
 // `unit` runs in plain Node without loading the SvelteKit plugin or `$app/*`
-// runtime, because nothing in it needs Svelte compilation. Not loading that
-// plugin also means not getting the `$lib` alias it provides, so `$lib/...` has
-// to be resolved here. Without it a module is testable only by accident —
-// `i18n/t.ts` imports `$lib/locale` and passes because that import is `import
-// type` and erases before the resolver sees it, while `i18n/shell.ts` imports a
-// value from `$lib/i18n/t` and fails on load. Which of the two a file happens to
-// be is no basis for whether it can have a test.
+// runtime, because nothing in it needs Svelte compilation. `#lib/...` needs no
+// alias here: it is a package.json subpath import, which Vite resolves itself.
 //
 // `components` renders actual `.svelte` files (`@testing-library/svelte` +
 // jsdom) for behavior that only exists inside a component's event handlers —
@@ -20,8 +16,6 @@ import { defineConfig } from 'vitest/config';
 // extension, not `*.test.ts`, so it can never accidentally pick up one of
 // `unit`'s 100+ existing files under the Svelte/browser-condition resolver they
 // were never written against.
-const alias = { $lib: fileURLToPath(new URL('./src/lib', import.meta.url)) };
-
 // SvelteKit's `$app/*` are virtual modules the SvelteKit vite plugin provides;
 // `components` loads only `@sveltejs/vite-plugin-svelte`, not the SvelteKit
 // plugin. A component under test that imports one always overrides it with its
@@ -31,13 +25,31 @@ const appStubAlias = {
   '$app/state': fileURLToPath(new URL('./vitest-stubs/app-state.ts', import.meta.url)),
   '$app/paths': fileURLToPath(new URL('./vitest-stubs/app-paths.ts', import.meta.url)),
   '$app/navigation': fileURLToPath(new URL('./vitest-stubs/app-navigation.ts', import.meta.url)),
+  '$app/env/public': fileURLToPath(new URL('./vitest-stubs/app-env.ts', import.meta.url)),
+  '$app/env': fileURLToPath(new URL('./vitest-stubs/app-env.ts', import.meta.url)),
 };
 
 export default defineConfig({
   test: {
+    // `include` is what lets a new file no test imports show up at 0%: without it v8 reports
+    // only the files a test loaded, and diff-cover reads a changed line missing from the
+    // report as "not measured", so an untested file would pass the changed-line gate.
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'html', 'clover', 'json', 'lcov'],
+      include: ['src/**/*.{ts,js,svelte}'],
+      exclude: ['src/**/*.{test,spec}.ts', 'src/**/*.d.ts', 'src/**/generated/**', 'src/**/fixtures/**'],
+    },
     projects: [
       {
-        resolve: { alias },
+        // Only the two auth.test.ts mocks. The full appStubAlias would also catch
+        // `$app/env/private` by its `$app/env` prefix and point it at a file that isn't there.
+        resolve: {
+          alias: {
+            '$app/state': appStubAlias['$app/state'],
+            '$app/navigation': appStubAlias['$app/navigation'],
+          },
+        },
         test: {
           name: 'unit',
           environment: 'node',
@@ -53,8 +65,8 @@ export default defineConfig({
         },
       },
       {
-        resolve: { alias: { ...alias, ...appStubAlias }, conditions: ['browser'] },
-        plugins: [svelte()],
+        resolve: { alias: appStubAlias, conditions: ['browser'] },
+        plugins: [markdownPlugin(), svelte(svelteOptions)],
         test: {
           name: 'components',
           environment: 'jsdom',

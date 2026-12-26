@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
 )
 
 // Sentinel errors. ErrInvalid wraps every validation failure (the handler maps it to
@@ -29,6 +29,14 @@ var (
 	// surfaces the wrapped message in the 400 body, so it carries no package prefix.
 	ErrInvalid     = errors.New("invalid request")
 	ErrJobNotFound = errors.New("moderation: job not found")
+	// ErrOwnedElsewhere is an employer Create (CreateInput.Employer set) whose identity
+	// already belongs to a posting created outside the author's company team: nothing was
+	// written.
+	ErrOwnedElsewhere = errors.New("moderation: this posting belongs to another employer")
+	// ErrNoCompany is an employer Create whose author, when the write ran, no longer acted
+	// for the company the write was prepared for (removed, the account deleted, or moved to
+	// another company).
+	ErrNoCompany = errors.New("moderation: the author acts for no company")
 )
 
 // defaultSource is the origin recorded when the moderator does not name one. The URL is
@@ -40,6 +48,12 @@ const defaultSource = "manual"
 // Title, and Company are required; the rest is optional. Source is the posting's real
 // origin (e.g. "workatastartup"); empty defaults to "manual".
 //
+// ExternalID is for a caller that mints the posting's identity itself because the posting
+// lives nowhere else — an employer vacancy taking applications on HireMeToday. When it is set,
+// URL must be empty: the minted id is the dedup key and the url column stays blank, which
+// is the honest value for a posting with no outside page. Every other caller leaves it
+// empty and the URL is the identity, as before.
+//
 // The structured facets are the values a submitter/moderator states explicitly. Regions,
 // Cities, WorkMode, Skills, EmploymentType, and Seniority override the dictionary
 // derivation (see jobderive), and the Salary* fields become an authoritative manual
@@ -48,6 +62,7 @@ const defaultSource = "manual"
 // rather than corrupting the job.
 type CreateInput struct {
 	URL         string
+	ExternalID  string
 	Source      string
 	Title       string
 	Company     string
@@ -66,6 +81,23 @@ type CreateInput struct {
 	SalaryMax      *int
 	SalaryCurrency string
 	SalaryPeriod   string
+
+	// Employer, when set, makes this an employer's write for their company team: an existing
+	// posting at the same identity is updated only if that team created it (employer_team),
+	// otherwise nothing is written and Create returns ErrOwnedElsewhere. The write also holds
+	// the author's users row, the company-account row and the author's membership row FOR KEY
+	// SHARE for its transaction — the order a user deletion takes them — so removing the member or
+	// deleting the account waits for it and then hands over or detaches the new posting too;
+	// an author who no longer acts for Employer.CompanySlug gets ErrNoCompany. A moderator,
+	// who may edit any manual job, leaves it zero.
+	Employer EmployerOwner
+}
+
+// EmployerOwner names the employer an employer write is for: the author and the company
+// they acted for when the write was prepared. The zero value is a moderator write.
+type EmployerOwner struct {
+	UserID      int64
+	CompanySlug string
 }
 
 // Validate enforces the required fields and that the URL is an absolute http(s) link
@@ -73,7 +105,13 @@ type CreateInput struct {
 // submission queue validates contributed content against the same contract a moderator
 // create uses — one source of truth for "what is a valid vacancy".
 func (in CreateInput) Validate() error {
-	if strings.TrimSpace(in.URL) == "" {
+	minted := in.ExternalID != ""
+	switch {
+	case minted && strings.TrimSpace(in.ExternalID) == "":
+		return fmt.Errorf("%w: external id must not be blank", ErrInvalid)
+	case minted && in.URL != "":
+		return fmt.Errorf("%w: a vacancy with its own identity takes no url", ErrInvalid)
+	case !minted && strings.TrimSpace(in.URL) == "":
 		return fmt.Errorf("%w: url is required", ErrInvalid)
 	}
 	if strings.TrimSpace(in.Title) == "" {
@@ -81,6 +119,9 @@ func (in CreateInput) Validate() error {
 	}
 	if strings.TrimSpace(in.Company) == "" {
 		return fmt.Errorf("%w: company is required", ErrInvalid)
+	}
+	if minted {
+		return nil
 	}
 	u, err := url.Parse(in.URL)
 	// err is checked first so u is non-nil before the scheme/host checks (short-circuit).
@@ -121,7 +162,9 @@ func (p UpdatePatch) validate() error {
 // the derived job.Fields plus the acting moderator; the adapter builds the db params from
 // them. All three return the persisted aggregate and its read-only Extras.
 type Repository interface {
-	Create(ctx context.Context, f job.Fields, actorID int64) (job.Job, job.Extras, error)
+	// Create upserts the posting; for an employer write (owner non-zero) an existing row is
+	// updated only when the author's company team created it, else ErrOwnedElsewhere.
+	Create(ctx context.Context, f job.Fields, actorID int64, owner EmployerOwner) (job.Job, job.Extras, error)
 	BySlug(ctx context.Context, slug string) (job.Job, job.Extras, error)
 	Update(ctx context.Context, slug string, f job.Fields, actorID int64) (job.Job, job.Extras, error)
 }
@@ -137,9 +180,9 @@ func New(repo Repository) *Service {
 }
 
 // Create validates the input, derives the slugs and dictionary facets, and persists the
-// new job (source 'manual', external_id = url). created_by and updated_by are both stamped
-// with the acting moderator: created_by is written on insert, updated_by on a re-create of
-// the same URL.
+// new job (source 'manual', external_id = url, or the caller's minted ExternalID).
+// created_by and updated_by are both stamped with the acting moderator: created_by is
+// written on insert, updated_by on a re-create of the same URL.
 func (s *Service) Create(ctx context.Context, actorID int64, in CreateInput) (job.Job, job.Extras, error) {
 	if err := in.Validate(); err != nil {
 		return job.Job{}, job.Extras{}, err
@@ -148,11 +191,24 @@ func (s *Service) Create(ctx context.Context, actorID int64, in CreateInput) (jo
 	if source == "" {
 		source = defaultSource
 	}
+	// A minted id is only for a posting that takes applications on HireMeToday. Anything else
+	// would store a row with no outside page and no way to apply, which every empty-url
+	// guard downstream would then quietly hide.
+	if in.ExternalID != "" && !job.IsDirectApply(source, in.ExternalID) {
+		return job.Job{}, job.Extras{}, fmt.Errorf("%w: a minted id must be an employer direct-apply id", ErrInvalid)
+	}
 	// Moderator descriptions are bulk-imported from scraped pages and rendered with
 	// {@html}; sanitize to the same allowlist as every other source so no active
 	// markup is ever persisted (stored XSS). Done once and reused for derivation.
 	description := htmltext.Sanitize(in.Description)
-	f, err := derive(source, in.URL, in.Title, in.Company, in.Location, description, in.Remote, in.structured())
+	externalID := in.URL
+	if in.ExternalID != "" {
+		externalID = in.ExternalID
+	}
+	// An employer write keeps the company identity its account holds: re-deriving it from the
+	// display name would put the posting under another company whenever the two differ
+	// (a claim by slug, a merged company). A moderator write derives it as ever.
+	f, err := derive(source, externalID, in.Title, in.Company, in.Employer.CompanySlug, in.Location, description, in.Remote, in.structured())
 	if err != nil {
 		return job.Job{}, job.Extras{}, err
 	}
@@ -161,7 +217,7 @@ func (s *Service) Create(ctx context.Context, actorID int64, in CreateInput) (jo
 	f.URL = in.URL
 	f.Remote = in.Remote
 	f.PostedAt = in.PostedAt
-	return s.repo.Create(ctx, f, actorID)
+	return s.repo.Create(ctx, f, actorID, in.Employer)
 }
 
 // Update loads the manual job, overlays the supplied (nil-means-unchanged) fields, and
@@ -198,7 +254,14 @@ func (s *Service) Update(ctx context.Context, actorID int64, slug string, p Upda
 	// re-derive (the recomputed public slug is discarded — identity is immutable, so the
 	// adapter writes the passed-in slug, not f.PublicSlug). The edit path re-derives every
 	// facet from content and carries no explicit structured overrides.
-	f, err := derive(curF.Source, curF.ExternalID, title, company, location, description, remote, structuredFacets{})
+	// The company slug stays what it is unless the moderator renames the company: an employer
+	// posting is pinned to its account's slug, which the display name need not normalise to.
+	// Resending the stored name is not a rename.
+	companySlug := curF.CompanySlug
+	if company != curF.Company {
+		companySlug = ""
+	}
+	f, err := derive(curF.Source, curF.ExternalID, title, company, companySlug, location, description, remote, structuredFacets{})
 	if err != nil {
 		return job.Job{}, job.Extras{}, err
 	}
@@ -244,7 +307,7 @@ func (in CreateInput) structured() structuredFacets {
 // remote flag when no explicit work mode was given (job.New cleans the location and
 // derives the rest). It errors only when the identity or title is blank, which the
 // caller's validation already precludes.
-func derive(source, externalID, title, company, location, description string, remote bool, s structuredFacets) (job.Fields, error) {
+func derive(source, externalID, title, company, companySlug, location, description string, remote bool, s structuredFacets) (job.Fields, error) {
 	workMode := s.WorkMode
 	if workMode == "" {
 		workMode = remoteWorkMode(remote)
@@ -264,7 +327,8 @@ func derive(source, externalID, title, company, location, description string, re
 			EmploymentType: s.EmploymentType,
 			Seniority:      s.Seniority,
 		},
-		ManualSalary: s.Salary,
+		ManualSalary:         s.Salary,
+		CanonicalCompanySlug: companySlug,
 	})
 	if err != nil {
 		return job.Fields{}, err

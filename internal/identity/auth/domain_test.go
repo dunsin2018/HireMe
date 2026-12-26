@@ -3,20 +3,20 @@ package auth
 import "testing"
 
 func TestCookieDomainForHost(t *testing.T) {
-	domains := []string{"hireme.dev", "hiremetoday.ca"}
+	domains := []string{"hiremetoday.ca", "example.ca"}
 	cases := []struct {
 		host string
 		want string
 	}{
-		{"hireme.dev", ".hireme.dev"},       // apex
-		{"apply.hireme.dev", ".hireme.dev"}, // subdomain shares
-		{"hiremetoday.ca", ".hiremetoday.ca"},         // second domain
-		{"agent.hiremetoday.ca", ".hiremetoday.ca"},   // its subdomain
-		{"hiremetoday.ca:8080", ".hiremetoday.ca"},    // :port ignored
-		{"localhost", ""},                       // dev -> host-only
-		{"evil.com", ""},                        // unknown -> host-only
-		{"nothireme.dev", ""},                 // suffix must be dot-bounded
-		{"hireme.dev.evil.com", ""},           // not our domain
+		{"hiremetoday.ca", ".hiremetoday.ca"},       // apex
+		{"apply.hiremetoday.ca", ".hiremetoday.ca"}, // subdomain shares
+		{"example.ca", ".example.ca"},               // second domain
+		{"agent.example.ca", ".example.ca"},         // its subdomain
+		{"example.ca:8080", ".example.ca"},          // :port ignored
+		{"localhost", ""},                           // dev -> host-only
+		{"evil.com", ""},                            // unknown -> host-only
+		{"nothiremetoday.ca", ""},                   // suffix must be dot-bounded
+		{"hiremetoday.ca.evil.com", ""},             // not our domain
 	}
 	for _, tc := range cases {
 		if got := CookieDomainForHost(tc.host, domains); got != tc.want {

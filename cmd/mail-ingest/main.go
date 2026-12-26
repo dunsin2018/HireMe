@@ -15,9 +15,9 @@ import (
 	"log"
 	"os"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailingest"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/application/mailingest"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func main() { worker.Main(run) }
@@ -36,7 +36,7 @@ func run() int {
 	bucket := os.Getenv("MAIL_INBOUND_BUCKET")
 	if domain == "" || region == "" || queueURL == "" {
 		log.Print("mail-ingest: not configured (MAILBOX_DOMAIN / AWS_REGION / MAIL_INBOUND_QUEUE_URL) — nothing to do")
-		return 0
+		return worker.Skip("MAILBOX_DOMAIN+AWS_REGION+MAIL_INBOUND_QUEUE_URL")
 	}
 
 	src, err := mailingest.NewSESSource(ctx, region, queueURL, bucket)

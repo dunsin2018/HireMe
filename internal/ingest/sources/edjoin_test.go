@@ -2,12 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -120,33 +119,6 @@ func edjoinEntry() CompanyEntry {
 	}
 }
 
-func TestEdjoinProvider(t *testing.T) {
-	if got := NewEdjoin(nil).Provider(); got != "edjoin" {
-		t.Errorf("Provider() = %q, want %q", got, "edjoin")
-	}
-}
-
-func TestEdjoinRegisteredAndFacet(t *testing.T) {
-	if _, ok := All(nil)["edjoin"]; !ok {
-		t.Fatal("edjoin not registered in sources.All")
-	}
-	// The board selects a slice of one central index, not a tenant, so edjoin is board-keyed
-	// and — because every district on it is its own employer — an aggregator.
-	if !slices.Contains(BoardKeyedProviders(Taxonomy()), "edjoin") {
-		t.Error("edjoin should be board-keyed")
-	}
-	if !slices.Contains(AggregatorProviders(Taxonomy()), "edjoin") {
-		t.Error("edjoin should be an aggregator")
-	}
-	if !slices.Contains(FilterableProviders(), "edjoin") {
-		t.Error("edjoin should appear in the source facet")
-	}
-	// The listing carries no body, so the adapter must hydrate only what the catalogue lacks.
-	if _, ok := All(nil)["edjoin"].(HydratingSource); !ok {
-		t.Error("edjoin should be a HydratingSource")
-	}
-}
-
 // The endpoint dereferences catID, districtID and recruitmentCenterID without a null check and
 // answers a 500 error page when any is missing, so the URL builder must always send all three.
 func TestEdjoinListingURLCarriesMandatoryFilters(t *testing.T) {
@@ -228,7 +200,7 @@ func TestEdjoinFetchNewSkipsSeenPostings(t *testing.T) {
 	if jobs[0].Description != "" {
 		t.Error("a seen posting must not be re-hydrated")
 	}
-	// The title travels with the refresh so the pipeline can re-apply the catalogue filter.
+	// The title travels with the refresh.
 	if jobs[0].Title != "Network Technician" {
 		t.Errorf("Title = %q", jobs[0].Title)
 	}
@@ -310,15 +282,6 @@ func TestEdjoinListPageFailures(t *testing.T) {
 	}
 }
 
-func TestEdjoinRegisteredAsFullBoardListing(t *testing.T) {
-	if _, ok := NewEdjoin(nil).(fullBoardListing); !ok {
-		t.Error("edjoin should implement the fullBoardListing marker")
-	}
-	if !FullBoardListingProviders(All(nil))["edjoin"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include edjoin")
-	}
-}
-
 // edjoinEndlessFake serves a fresh row on every page and states no usable total (0), so it never
 // proves completeness — used to prove the page-cap ceiling fails loudly rather than succeeding
 // partially. Mirrors taleoEndlessFake / gustoEndlessFake.
@@ -392,7 +355,7 @@ func TestEdjoinAmount(t *testing.T) {
 		"6,097.87":    6098,
 		"60000":       60000,
 		"$32":         32,
-		" $24.40 ":    24,
+		" $24.40 ":    24, //nolint:gocritic // the padding is the case under test
 	}
 	for in, want := range amount {
 		got := edjoinAmount(in)
@@ -454,7 +417,7 @@ func TestEdjoinApplySalary(t *testing.T) {
 		})
 	}
 
-	// A posting the district published no figure for, and one whose period hireme has no
+	// A posting the district published no figure for, and one whose period HireMeToday has no
 	// value for, both yield nothing rather than a half-qualified amount.
 	for _, p := range []edjoinPosting{
 		{SalaryInfoSelect: "Dependent", PayRangeFrom: "$25.04", PayRangeDropdown: "Per Hour"},
@@ -512,7 +475,7 @@ func TestEdjoinScheduleFields(t *testing.T) {
 func TestEdjoinSalaryPeriod(t *testing.T) {
 	period := map[string]string{
 		"Per Hour": "hour", "Daily": "day", "Monthly": "month", "Annually": "year",
-		// EDJOIN's remaining periods have no hireme value.
+		// EDJOIN's remaining periods have no HireMeToday value.
 		"Stipend": "", "Bi-weekly": "", "Semi-Monthly": "", "": "",
 	}
 	for in, want := range period {

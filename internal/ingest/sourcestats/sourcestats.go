@@ -15,7 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // BrowsableCounts is Meilisearch's de-duplicated open-posting count per source — what
@@ -79,12 +81,25 @@ func Union(sets ...[]string) []string {
 	return slices.Sorted(maps.Keys(union))
 }
 
+// Listed is the sources the public catalogue lists, one per source family: the Union of the
+// adapter registry and a stored snapshot's keys, each folded to its family
+// (vocab.SourceFamilyOf), so WhatJobs' per-country adapters are one source. It is the row set
+// of GET /api/v1/sources and the set catalogstats counts, so a figure quoted elsewhere is the
+// number of entries a reader can count on /sources.
+func Listed(registry, snapshot []string) []string {
+	families := make([]string, 0, len(registry)+len(snapshot))
+	for _, name := range slices.Concat(registry, snapshot) {
+		families = append(families, vocab.SourceFamilyOf(name))
+	}
+	return Union(families)
+}
+
 // Rows builds the snapshot rows for one run: one row per source, in source order.
 //
 // `previous` is the snapshot this run replaces. It is read for its KEYS only — every
 // figure is re-measured — so a source that has gone quiet keeps reporting a measured zero
 // instead of disappearing. See Union for why all three sets are needed.
-func Rows(registry []string, agg []db.AggregateOpenJobsBySourceRow, previous []db.SourceStat, browsable BrowsableCounts, measuredAt time.Time) []db.InsertSourceStatParams {
+func Rows(registry []string, agg []db.AggregateOpenJobsBySourceRow, previous []db.ListSourceStatsRow, browsable BrowsableCounts, measuredAt time.Time) []db.InsertSourceStatParams {
 	scanned := make(map[string]db.AggregateOpenJobsBySourceRow, len(agg))
 	for _, r := range agg {
 		scanned[r.Source] = r
@@ -99,7 +114,13 @@ func Rows(registry []string, agg []db.AggregateOpenJobsBySourceRow, previous []d
 			Source:         source,
 			OpenJobs:       got.OpenJobs,
 			AtsMatchedJobs: got.AtsMatchedJobs,
-			MeasuredAt:     pgtype.Timestamptz{Time: measuredAt, Valid: true},
+			MeasuredAt:     pgconv.Instant(measuredAt),
+
+			MissingWorkModeJobs: got.MissingWorkModeJobs,
+			MissingGeoJobs:      got.MissingGeoJobs,
+			MissingCompanyJobs:  got.MissingCompanyJobs,
+			Unseen7dJobs:        got.Unseen7dJobs,
+			PostedOver60dJobs:   got.PostedOver60dJobs,
 		}
 		if count, ok := browsable.lookup(source); ok {
 			row.BrowsableJobs = pgtype.Int8{Int64: count, Valid: true}
@@ -109,8 +130,25 @@ func Rows(registry []string, agg []db.AggregateOpenJobsBySourceRow, previous []d
 	return rows
 }
 
+// UnseenAge is how long a posting has gone unlisted when AggregateOpenJobsBySource counts it as
+// unseen (unseen_7d).
+const UnseenAge = 7 * 24 * time.Hour
+
+// DropExpectedUnseen zeroes the unseen count of every source that may leave a live posting
+// unlisted for longer than UnseenAge: it lists only its newest postings, or shows its pool in
+// spells, so there the count grows while nothing is wrong. windows is
+// sources.UnseenWindows(reg, UnseenAge), where such a source has a wider window or none. On
+// 2026-12-23 they were 15 of the 32 sources the quality alert named.
+func DropExpectedUnseen(agg []db.AggregateOpenJobsBySourceRow, windows map[string]time.Duration) {
+	for i := range agg {
+		if window, ok := windows[agg[i].Source]; !ok || window > UnseenAge {
+			agg[i].Unseen7dJobs = 0
+		}
+	}
+}
+
 // snapshotNames is the source keys a stored snapshot holds.
-func snapshotNames(rows []db.SourceStat) []string {
+func snapshotNames(rows []db.ListSourceStatsRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.Source

@@ -12,7 +12,7 @@
   import { TrendingDown, TrendingUp, Minus } from '@lucide/svelte';
   import { viewAtsDelta, toneOf, type AtsDeltaTone } from './atsdelta';
   import ScoreCategoryRow from './ScoreCategoryRow.svelte';
-  import type { CvAtsDelta } from '$lib/cv';
+  import type { CvAtsDelta } from '#lib/cv.js';
 
   let { data }: { data: CvAtsDelta | null | undefined } = $props();
 
@@ -20,7 +20,7 @@
 
   const toneClass: Record<AtsDeltaTone, string> = {
     down: 'text-warning-strong',
-    up: 'text-emerald-600 dark:text-emerald-400',
+    up: 'text-success-strong',
     flat: 'text-muted-foreground',
   };
   const overallTone = $derived(view ? toneOf(view.overall.change, view.regressed) : 'flat');
@@ -44,10 +44,7 @@
     </header>
 
     {#if view.warning}
-      <p
-        class="mb-2 rounded-lg bg-warning/10 px-2 py-1.5 text-xs text-warning-strong"
-        role="status"
-      >
+      <p class="mb-2 rounded-lg bg-warning/10 px-2 py-1.5 text-xs text-warning-strong" role="status">
         {view.warning}
       </p>
     {/if}

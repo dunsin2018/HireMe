@@ -2,13 +2,13 @@ package resume
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // TestIdentityTableReaders locks the three-layer identity table in AGENTS.md.

@@ -135,7 +135,7 @@ postings actually use is absent. Add: `work from home`, `work-from-home`,
 
 `work from home` also appears in benefits prose ("occasional work from home"),
 so it is a candidate for `travelPerkPhrases` — the same guard `work from
-anywhere` already carries for the same reason (hireme#2696). Decide it with a
+anywhere` already carries for the same reason (HireMe#2696). Decide it with a
 sample of live descriptions, not by assumption.
 
 This source is lowest-priority in `jobderive.go:185-200`: it only ever fills a

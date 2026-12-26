@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UserProfile } from '$lib/types';
+import type { UserProfile } from '#lib/types.js';
 import SkillsCard from './SkillsCard.svelte';
 
 // A mutable ref (the same shape ApiKeysView.spec.ts uses for its `user`) rather than a
@@ -23,6 +23,8 @@ const baseProfile: UserProfile = {
   excluded_skills: [],
   excluded_sources: [],
   excluded_companies: [],
+  titles: [],
+  job_languages: [],
   location_preferences: null,
   derived_location: null,
   cv: null,
@@ -35,7 +37,7 @@ const { addSkill, removeSkill } = vi.hoisted(() => ({
   removeSkill: vi.fn(),
 }));
 
-vi.mock('$lib/profile.svelte', () => ({
+vi.mock('#lib/profile.svelte.js', () => ({
   profileStore: {
     get profile() {
       return baseProfile;
@@ -47,11 +49,13 @@ vi.mock('$lib/profile.svelte', () => ({
 
 // The dictionary fetch is real network (api.facetCounts) in production; stubbed here
 // so the picker's mount effect resolves instantly with no candidates to search.
-vi.mock('$lib/skillDictionary', () => ({
+vi.mock('#lib/skillDictionary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/skillDictionary.js')>()),
   loadSkillDistribution: vi.fn().mockResolvedValue([]),
 }));
 
 beforeEach(() => {
+  baseProfile.skills = ['go', 'python'];
   addSkill.mockReset().mockResolvedValue(baseProfile);
   removeSkill.mockReset().mockResolvedValue(baseProfile);
 });
@@ -61,6 +65,13 @@ afterEach(() => {
 });
 
 describe('SkillsCard', () => {
+  it('autosaves removal of the last skill', async () => {
+    baseProfile.skills = ['go'];
+    render(SkillsCard, { props: {} });
+    await fireEvent.click(screen.getByTitle('go'));
+    expect(removeSkill).toHaveBeenCalledWith('go');
+  });
+
   it('notifies onProfileChanged after removing a skill succeeds', async () => {
     const onProfileChanged = vi.fn();
     render(SkillsCard, { props: { onProfileChanged } });
@@ -96,7 +107,7 @@ describe('SkillsCard', () => {
 });
 
 describe('SkillsCard — Russian locale', () => {
-  it('renders SkillsPicker\'s heading and search placeholder in Russian', () => {
+  it("renders SkillsPicker's heading and search placeholder in Russian", () => {
     localeRef.current = 'ru';
     render(SkillsCard, { props: {} });
 
@@ -111,6 +122,7 @@ describe('SkillsCard — Russian locale', () => {
 
     await fireEvent.click(screen.getByTitle('go'));
 
-    expect(screen.getByText('Не удалось обновить go в вашем профиле. Попробуйте ещё раз.')).toBeTruthy();
+    expect(await screen.findByText('Не удалось сохранить go.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
   });
 });

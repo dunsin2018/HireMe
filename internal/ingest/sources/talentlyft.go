@@ -3,8 +3,8 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -57,14 +57,17 @@ func (s talentlyft) detail(ctx context.Context, e CompanyEntry, jobURL string) (
 	if !ldJobPosting(root, &p) {
 		return Job{}, false
 	}
+	// The ld+json carries its text HTML-escaped as numeric references ("Skladi&#x161;tar
+	// (m/&#x17E;)"), the description's way too. Stored raw, a title shows the entities and no title
+	// dictionary can read it.
 	location := joinNonEmpty(
-		p.JobLocation.Address.AddressLocality,
-		p.JobLocation.Address.AddressCountry,
+		html.UnescapeString(p.JobLocation.Address.AddressLocality),
+		html.UnescapeString(p.JobLocation.Address.AddressCountry),
 	)
 	return Job{
 		ExternalID:     id,
 		URL:            jobURL,
-		Title:          p.Title,
+		Title:          html.UnescapeString(p.Title),
 		Company:        e.Company,
 		Location:       location,
 		Description:    sanitizeHTML(html.UnescapeString(p.Description)),

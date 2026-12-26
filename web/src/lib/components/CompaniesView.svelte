@@ -1,19 +1,19 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { Star } from '@lucide/svelte';
-  import { browser } from '$app/environment';
+  import { browser } from '$app/env';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { api, type Slice } from '$lib/api';
-  import { Paginator } from '$lib/paginated.svelte';
-  import { syncOnNavigation } from '$lib/urlSynced.svelte';
-  import { CompanyFilterStore, companyFiltersToParams, type CompanySortField } from '$lib/companyFilters';
-  import { setListSearchTarget } from '$lib/listSearch.svelte';
-  import type { CompanyListItem } from '$lib/types';
-  import { Badge, CountryFlag, EntityLogo } from '$lib/ui';
-  import { countryLabel } from '$lib/facets';
-  import { companyLogoUrl } from '$lib/logo';
-  import { pageCount, pageOffset } from '$lib/pagination';
+  import { api, type Slice } from '#lib/api.js';
+  import { Paginator } from '#lib/paginated.svelte.js';
+  import { syncOnNavigation } from '#lib/urlSynced.svelte.js';
+  import { CompanyFilterStore, companyFiltersToParams, type CompanySortField } from '#lib/companyFilters.js';
+  import { setListSearchTarget } from '#lib/listSearch.svelte.js';
+  import type { CompanyListItem } from '#lib/types.js';
+  import { Badge, CountryFlag, EntityLogo } from '#lib/ui/index.js';
+  import { countryLabel } from '#lib/facets.js';
+  import { companyLogoUrl } from '#lib/logo.js';
+  import { pageCount, pageOffset } from '#lib/pagination.js';
   import States from './States.svelte';
   import Pagination from './Pagination.svelte';
   import BackerBadge from './BackerBadge.svelte';
@@ -31,7 +31,7 @@
   // reload, sharing, and back/forward. The store owns the state<->URL transport and
   // the reload debounce; `value` drives inputs, `applied` (debounced) drives the
   // fetch.
-  const filters = new CompanyFilterStore(page.url.searchParams);
+  const filters = new CompanyFilterStore(new URLSearchParams(page.url.search));
 
   // Fetch against the debounced filters so typing/toggling doesn't issue a request
   // per change. `q` lives inside the serialized params, so it's passed as ''.
@@ -141,7 +141,7 @@
     <span class="hidden sm:inline">Sort</span>
     <select
       aria-label="Sort companies"
-      class="rounded-lg border border-input bg-transparent py-2 pl-2 pr-1 text-sm text-foreground transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:py-1 dark:bg-input/30"
+      class="rounded-lg border border-input bg-transparent py-2 pl-2 pr-1 text-sm text-foreground transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:py-1 dark:bg-input/30"
       value={filters.value.sort}
       onchange={(e) => filters.setSort(e.currentTarget.value as CompanySortField)}
     >
@@ -157,7 +157,9 @@
          pinned 24px from the VIEWPORT, so the opaque header (`sticky top-0`) covered its
          top border and first row of controls for the whole scroll. The max-height is
          then what is left of the viewport, less the same 24px at the bottom. -->
-    <div class="sticky top-20 max-h-[calc(100vh-6.5rem)] overflow-y-auto rounded-xl border border-border bg-card p-4">
+    <div
+      class="sticky top-header-air max-h-[calc(100vh-6.5rem)] overflow-y-auto rounded-xl border border-border bg-card p-4"
+    >
       <CompanyFilterSummary store={filters} onOpen={() => (modalOpen = true)} />
     </div>
   </aside>
@@ -210,7 +212,9 @@
               {#if industry || hq}
                 <div class="flex flex-wrap gap-1.5">
                   {#if industry}<Badge variant="secondary">{industry}</Badge>{/if}
-                  {#if hq}<Badge variant="secondary" class="gap-1.5"><CountryFlag code={company.hq_country ?? ''} label={hq} />{hq}</Badge>{/if}
+                  {#if hq}<Badge variant="secondary" class="gap-1.5"
+                      ><CountryFlag code={company.hq_country ?? ''} label={hq} />{hq}</Badge
+                    >{/if}
                 </div>
               {/if}
             </div>

@@ -1,15 +1,15 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
   {
-    headTitle: 'CV typography defaults — hireme',
+    headTitle: 'CV typography defaults — HireMeToday',
     lead: 'The type and margins a new CV starts with.',
     marginsHeading: 'Page margins',
     marginsUnit: '(inches)',
   },
   {
     ru: {
-      headTitle: 'Типографика резюме по умолчанию — hireme',
+      headTitle: 'Типографика резюме по умолчанию — HireMeToday',
       lead: 'Шрифт и поля, с которых начинается новое резюме.',
       marginsHeading: 'Поля страницы',
       marginsUnit: '(в дюймах)',

@@ -1,5 +1,7 @@
 // Utilities
 export { cn } from './cn.js';
+export { onImageError } from './image-error.js';
+export { lockScroll, unlockScroll } from './scroll-lock.js';
 
 // Primitives
 export { default as Alert } from './alert.svelte';

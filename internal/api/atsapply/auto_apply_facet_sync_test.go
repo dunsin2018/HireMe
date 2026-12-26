@@ -3,7 +3,7 @@ package atsapply
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/job/jobview"
 )
 
 // The auto_apply_available facet (internal/job/jobview's AutoApplyProviders)

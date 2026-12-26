@@ -1,10 +1,29 @@
 <script lang="ts">
+  import { APP_STORE_URL } from '#lib/appLinks.js';
+  import { PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL, PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS, PUBLIC_MATCHES } from '$app/env/public';
   import { resolve } from '$app/paths';
-  import { popularCollectionLinks } from '$lib/collections';
-  import { reopen } from '$lib/consent.svelte';
-  import { EXTENSION_STORE_URL } from '$lib/extensionLinks';
-  import { SOCIAL_LINKS } from '$lib/socialLinks';
-  import { ProviderIcon } from '$lib/ui';
+  import { Trophy } from '@lucide/svelte';
+  import { reopen } from '#lib/consent.svelte.js';
+  import { EXTENSION_FIREFOX_URL, EXTENSION_STORE_URL } from '#lib/extensionLinks.js';
+  import { hiremeFeatureEnabled, matchesEnabled } from '#lib/features.js';
+  import { POPULAR_COLLECTIONS } from '#lib/popularCollections.js';
+  import { SOCIAL_LINKS } from '#lib/socialLinks.js';
+  import { MATCHES_LINK } from '#lib/siteNav.js';
+  import { ProviderIcon } from '#lib/ui/index.js';
+
+  const matchesLinks = matchesEnabled({ PUBLIC_MATCHES })
+    ? [{ label: MATCHES_LINK.label, href: resolve(MATCHES_LINK.href) }]
+    : [];
+  // HireMeToday gates, off by default: gated features are not advertised.
+  const talentLinks = hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS }, 'TALENT_RECRUITER_ACCESS')
+    ? [{ label: 'Talent Network', href: resolve('/talent') }]
+    : [];
+  const jobRemovalLinks = hiremeFeatureEnabled(
+    { PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL },
+    'PAID_POSTING_REMOVAL',
+  )
+    ? [{ label: 'Job removal', href: resolve('/job-removal') }]
+    : [];
 
   // Grouped navigation over existing routes only — kept deliberately small so the
   // footer stays uncluttered. Internal links go through resolve() (base-path safe),
@@ -14,15 +33,22 @@
       title: 'Product',
       links: [
         { label: 'Jobs', href: resolve('/jobs') },
+        { label: 'Job map', href: resolve('/map') },
+        { label: 'iPhone app', href: resolve('/app') },
+        ...matchesLinks,
         { label: 'Companies', href: resolve('/companies') },
         { label: 'Collections', href: resolve('/collections') },
-        { label: 'Talent Network', href: resolve('/talent') },
+        // One link: the event kind landings under it are listed in sitemap-events.xml.
+        { label: 'Events', href: resolve('/events') },
+        ...talentLinks,
         { label: 'Jobs by role', href: resolve('/roles') },
         { label: 'Pricing', href: resolve('/pricing') },
+        { label: 'Compare tools', href: resolve('/compare') },
         // The glossary's only link from the app — the chip's reveal opens on
         // interaction and the sitemap is for crawlers, so this is the one path a
         // reader browsing the site can follow to it.
         { label: 'Skills glossary', href: resolve('/skills') },
+        { label: 'Dictionary', href: resolve('/dictionary') },
         { label: 'Recruiters', href: resolve('/recruiters') },
       ],
     },
@@ -30,12 +56,15 @@
       title: 'Features',
       links: [
         { label: 'Advanced search', href: resolve('/features/advanced-search') },
+        { label: 'Job matches', href: resolve('/features/matches') },
         { label: 'Browser extension', href: resolve('/features/extension') },
         { label: 'Inbox', href: resolve('/features/inbox') },
         { label: 'CV tailoring', href: resolve('/features/tailor') },
+        { label: 'Recruiter contacts', href: resolve('/features/recruiter-contacts') },
         { label: 'Application tracking', href: resolve('/features/tracking') },
         { label: 'Notifications', href: resolve('/features/notifications') },
         { label: 'Referrals', href: resolve('/features/referrals') },
+        { label: 'Interview buddies', href: resolve('/features/interview-buddies') },
         { label: 'Ghost jobs', href: resolve('/features/ghost-jobs') },
       ],
     },
@@ -46,12 +75,17 @@
         { label: 'Discussions', href: resolve('/discussions') },
         { label: 'Blog', href: resolve('/blog') },
         { label: 'Insights', href: resolve('/insights') },
+        { label: 'Compare hiring demand', href: resolve('/insights/compare') },
+        { label: 'Salaries', href: resolve('/salaries') },
+        { label: 'Salary analytics', href: resolve('/analytics') },
         { label: 'Hiring signal', href: resolve('/insights/companies') },
         { label: 'Trends', href: resolve('/trends') },
         { label: 'For AI agents', href: resolve('/agents') },
+        { label: 'MCP', href: resolve('/mcp') },
         { label: 'CLI', href: resolve('/cli') },
         { label: 'ChatGPT', href: resolve('/chatgpt') },
         { label: 'API docs', href: resolve('/docs/api') },
+        { label: 'Jobs API', href: resolve('/jobs-api') },
       ],
     },
     {
@@ -72,38 +106,75 @@
         { label: 'Support', href: resolve('/support') },
         { label: 'Privacy', href: resolve('/privacy') },
         { label: 'Terms', href: resolve('/terms') },
+        ...jobRemovalLinks,
       ],
     },
   ];
 
   // External profiles: open in a new tab, each rendered with its ProviderIcon brand
   // mark. All follow the muted text colour (so they match and hover works). Shared
-  // with the /signin brand panel — see $lib/socialLinks.
+  // with the /signin brand panel — see #lib/socialLinks.
 
   // A strip below the four groups rather than a fifth column: the grid is
   // sm:grid-cols-4, and ten links would not fit one anyway. Kept out of `groups`
   // because these are collection landing pages, not site navigation — and because
-  // it is the one place every page links them from (see popularCollectionLinks).
-  const popular = popularCollectionLinks();
+  // it is the one place every page links them from (see #lib/popularCollections).
+  const popular = POPULAR_COLLECTIONS;
 
   const year = new Date().getFullYear();
 
-  // The extension's source, next to the link columns: a download button among
-  // page links reads as neither, so it gets its own row.
+  const compactLinks = [
+    { label: 'Jobs', href: resolve('/jobs') },
+    ...matchesLinks,
+    { label: 'Pricing', href: resolve('/pricing') },
+    { label: 'Jobs API', href: resolve('/jobs-api') },
+    { label: 'Support', href: resolve('/support') },
+    { label: 'Status', href: resolve('/status') },
+    { label: 'Privacy', href: resolve('/privacy') },
+    { label: 'Terms', href: resolve('/terms') },
+  ];
+
+
+  // Where the product can be installed, beside the Product Hunt badge rather than in
+  // a link column: these are downloads, not navigation, and a store button among a
+  // list of page links reads as neither.
+  //
+  // Drawn from the design system's own marks and tokens instead of each store's
+  // official badge artwork — the two vendors' badges disagree about height, corner
+  // radius and dark-mode treatment, so side by side they look like two pasted
+  // screenshots. One shape in the site's own colours matches the footer around it
+  // and follows the theme without a second asset per mode; ProviderIcon already
+  // ships both marks, so this needs no image at all.
+  //
+  // Neither store URL is spelled here: #lib/extensionLinks and #lib/appLinks own them,
+  // since the extension landing and the onboarding tour link the same listings.
   const stores = [
+    // Empty href = no HireMeToday listing yet; filtered out below so no dead store button renders.
     {
-      provider: 'github',
-      kicker: 'Open source',
-      name: 'Extension source',
+      provider: 'apple',
+      kicker: 'Download on the',
+      name: 'App Store',
+      href: APP_STORE_URL,
+    },
+    {
+      provider: 'chrome',
+      kicker: 'Available in the',
+      name: 'Chrome Web Store',
       href: EXTENSION_STORE_URL,
+    },
+    {
+      provider: 'firefox',
+      kicker: 'Get the add-on for',
+      name: 'Firefox',
+      href: EXTENSION_FIREFOX_URL,
     },
   ];
 
   // Compact: the account shell (/my/*) is an app-like surface with its own sidebar
   // nav, so the four link columns, the popular-collections strip and the Product
-  // Hunt badge below are marketing chrome that doesn't belong there — only the
-  // bottom bar (copyright, cookie settings, social links, open-source note) still
-  // applies. Full-bleed account routes (/my/assistant/*, /tailor/*) render no
+  // Hunt badge below give way to a short list of essential site links and the
+  // bottom bar (copyright, cookie settings, social links, open-source note).
+  // Full-bleed account routes (/my/assistant/*, /tailor/*) render no
   // footer at all, compact or otherwise — see routes/+layout.svelte's hideFooter.
   let { compact = false }: { compact?: boolean } = $props();
 </script>
@@ -116,16 +187,14 @@
              get a title without adding headings to the page outline. -->
         {#each groups as group (group.title)}
           <nav class="flex flex-col gap-3" aria-label={group.title}>
-            <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <p class="text-xs font-medium text-muted-foreground">
               {group.title}
             </p>
             <ul class="flex flex-col gap-2">
               {#each group.links as link (link.href)}
                 <li>
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- internal route already passed through resolve() when building `groups`; the linter can't trace it via the variable -->
-                  <a href={link.href}
-                    class="text-sm text-muted-foreground transition-colors hover:text-foreground"
-                  >
+                  <a href={link.href} class="text-sm text-muted-foreground transition-colors hover:text-foreground">
                     {link.label}
                   </a>
                 </li>
@@ -139,11 +208,12 @@
            discover links by parsing markup, and these landing pages had none from the
            homepage at all. -->
       <nav class="mt-8 border-t border-border pt-6" aria-label="Popular collections">
-        <p class="text-xs font-medium uppercase tracking-wider text-muted-foreground">Popular</p>
+        <p class="text-xs font-medium text-muted-foreground">Popular</p>
         <ul class="mt-3 flex flex-wrap gap-x-4 gap-y-2">
           {#each popular as collection (collection.slug)}
             <li>
-              <a href={resolve('/collections/[slug]', { slug: collection.slug })}
+              <a
+                href={resolve('/collections/[slug]', { slug: collection.slug })}
                 class="text-sm text-muted-foreground transition-colors hover:text-foreground"
               >
                 {collection.title}
@@ -153,28 +223,52 @@
         </ul>
       </nav>
 
-      <!-- The extension source button gets its own row, centred: a download
-           button among page links reads as neither. Wrapping, so a narrow viewport
-           stacks rather than shrinks. -->
-      <div class="mt-8 flex flex-wrap items-center gap-3">
-        {#each stores as store (store.href)}
-          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external repository URL opened in a new tab; not an internal route -->
-          <a href={store.href}
+      <!-- The badge and the store buttons are one size, w-64 h-14 (256x56): the
+           badge is a 250x54 image, so object-contain scales it to the box instead
+           of an arbitrary h-[54px], which check:tokens refuses. They keep that size at
+           every width and never wrap: what does not fit scrolls sideways as a carousel,
+           bleeding to the screen edge. -->
+      <div class="-mx-4 mt-8 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4">
+
+
+
+        {#each stores.filter((s) => s.href) as store (store.href)}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- external store listing opened in a new tab; not an internal route -->
+          <a
+            href={store.href}
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex h-14 items-center gap-3 rounded-lg border border-border px-4 text-foreground transition-colors hover:bg-muted"
+            class="inline-flex h-14 w-64 shrink-0 snap-start items-center gap-3 rounded-lg border border-border px-4 text-foreground transition-colors hover:bg-muted"
           >
             <ProviderIcon provider={store.provider} class="size-7 shrink-0" />
             <span class="flex flex-col leading-tight">
-              <span class="text-xs uppercase tracking-wider text-muted-foreground">
+              <span class="text-xs text-muted-foreground">
                 {store.kicker}
               </span>
               <span class="text-sm font-semibold">{store.name}</span>
             </span>
-          </a>
+          </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
         {/each}
       </div>
     </div>
+  {/if}
+
+  {#if compact}
+    <nav class="mx-auto max-w-6xl px-4 pt-4" aria-label="Essential links">
+      <ul class="flex flex-wrap gap-x-5 gap-y-1">
+        {#each compactLinks as link (link.href)}
+          <li>
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- internal route already passed through resolve() in compactLinks -->
+            <a
+              href={link.href}
+              class="inline-flex min-h-8 items-center rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {link.label}
+            </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
+          </li>
+        {/each}
+      </ul>
+    </nav>
   {/if}
 
   <!-- Bottom bar: copyright + social links on the left, open-source note on the
@@ -188,37 +282,35 @@
         <p>© {year}</p>
         <!-- Re-opens the consent banner so a prior cookie choice can be changed —
              withdrawal as easy as granting (GDPR). -->
-        <button
-          type="button"
-          onclick={reopen}
-          class="text-muted-foreground transition-colors hover:text-foreground"
-        >
+        <button type="button" onclick={reopen} class="text-muted-foreground transition-colors hover:text-foreground">
           Cookie settings
         </button>
         <div class="flex items-center gap-3">
           {#each SOCIAL_LINKS as social (social.provider)}
-            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external profile URL opened in a new tab; not an internal route -->
-            <a href={social.href}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- external profile URL opened in a new tab; not an internal route -->
+            <a
+              href={social.href}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={social.label}
               class="text-muted-foreground transition-colors hover:text-foreground"
             >
               <ProviderIcon provider={social.provider} />
-            </a>
+            </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
           {/each}
         </div>
       </div>
       <p>
-        Free &amp; open-source.
+        HireMeToday by Kristo-Ray Inc.
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external repository URL opened in a new tab; not an internal route -->
-        <a href="https://github.com/dunsin2018/HireMe"
+        <a
+          href="https://github.com/strelov1/freehire"
           target="_blank"
           rel="noopener noreferrer"
           class="font-medium text-foreground transition-colors hover:text-muted-foreground"
         >
           View source on GitHub
-        </a>.
+        </a>. HireMeToday is a fork of freehire; upstream credit and licence are in the repository.
       </p>
     </div>
   </div>

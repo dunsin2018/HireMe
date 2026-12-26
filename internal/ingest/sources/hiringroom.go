@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -32,7 +32,6 @@ type hiringroomHTTP interface {
 
 const (
 	// hiringroomMaxPages bounds the walk; reaching it before the stated total fails the crawl.
-	// The largest portal measured holds 241 vacancies (13 pages).
 	hiringroomMaxPages = 200
 )
 
@@ -44,7 +43,7 @@ func (hiringroom) Provider() string { return "hiringroom" }
 // fullBoardListing: every page states the portal's total, and the walk fails unless the
 // distinct vacancies read equal it. Any page failing, a page that adds nothing before the total
 // is reached, and the page cap all fail the crawl.
-func (hiringroom) fullBoardListing() {}
+func (hiringroom) FullBoardListing() {}
 
 // hiringroomPage is the pager's answer.
 type hiringroomPage struct {
@@ -72,11 +71,29 @@ func (s hiringroom) FetchNew(ctx context.Context, e CompanyEntry, seen func(exte
 	if !hiringroomBoard.MatchString(board) {
 		return nil, fmt.Errorf("hiringroom: board %q is not a tenant label", e.Board)
 	}
+	if off, err := s.portalOff(ctx, board); err != nil || off {
+		return nil, err
+	}
 	cards, err := s.list(ctx, board)
 	if err != nil {
 		return nil, err
 	}
 	return s.hydrate(ctx, board, e, cards, seen)
+}
+
+// portalOff reports whether the tenant has switched its public portal off. Such a tenant's pager
+// still lists every vacancy while /jobs and every vacancy page answer 404, so without this check
+// each run would request every listed vacancy only to be told it is not public. /jobs is the
+// legacy portal and redirects to /portal on the newer layout, so it answers for both.
+func (s hiringroom) portalOff(ctx context.Context, board string) (bool, error) {
+	_, err := s.http.GetHTML(ctx, "https://"+board+".hiringroom.com/jobs")
+	if err == nil {
+		return false, nil
+	}
+	if !detailUnreadable(err) {
+		return true, nil
+	}
+	return false, fmt.Errorf("hiringroom: portal: %w", err)
 }
 
 func (s hiringroom) list(ctx context.Context, board string) ([]hiringroomCard, error) {
@@ -172,6 +189,11 @@ func parseHiringRoomCards(fragment string) ([]hiringroomCard, error) {
 // hydrate reads the vacancy page of each vacancy the catalogue lacks. A page that could not be
 // read is deferred to a later run rather than stored body-less; a crawl that listed new vacancies
 // and read none of them fails.
+//
+// A page the platform answers 404/410 for is not unreadable but unpublished: a tenant can switch
+// its public portal off (its /jobs then 404s, /portal still redirects there) while the pager keeps
+// listing every vacancy, and each vacancy page 404s. Those vacancies are skipped and do not count
+// towards the "read none" failure: the platform has answered that there is nothing public to read.
 func (s hiringroom) hydrate(ctx context.Context, board string, e CompanyEntry, cards []hiringroomCard, seen func(string) bool) ([]Job, error) {
 	var wanted, read atomic.Int64
 	jobs := fetchDetails(cards, defaultDetailWorkers, func(c hiringroomCard) (Job, bool) {
@@ -182,9 +204,11 @@ func (s hiringroom) hydrate(ctx context.Context, board string, e CompanyEntry, c
 		wanted.Add(1)
 		root, err := s.http.GetHTML(ctx, link)
 		if err != nil {
-			if detailUnreadable(err) {
-				log.Printf("hiringroom: %s: %v; deferring", link, err)
+			if !detailUnreadable(err) {
+				wanted.Add(-1) // unpublished, not unreadable (see above)
+				return Job{}, false
 			}
+			log.Printf("hiringroom: %s: %v; deferring", link, err)
 			return Job{}, false
 		}
 		desc, ok := hiringroomDescription(root)

@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailclassify"
+	"github.com/strelov1/freehire/internal/application/mailclassify"
+	"github.com/strelov1/freehire/internal/platform/outbox"
 )
 
 type fakeStore struct {
@@ -22,8 +23,9 @@ type fakeStore struct {
 	gotBatchSize    int
 	saved           []Result
 	savedOutbox     []int64
+	savedModel      []string
 	failCalls       int
-	failPolicies    []FailurePolicy
+	failPolicies    []outbox.FailurePolicy
 	deadLetter      bool
 	failErr         error
 }
@@ -47,8 +49,9 @@ func (s *fakeStore) ThreadLinks(context.Context, int64) (map[string]int64, error
 	return s.threadLinks, nil
 }
 func (s *fakeStore) CurrentStage(context.Context, int64, int64) (string, error) { return s.stage, nil }
-func (s *fakeStore) Save(_ context.Context, outboxID, _ int64, r Result, _ string) error {
+func (s *fakeStore) Save(_ context.Context, outboxID, _ int64, r Result, model string) error {
 	s.saved = append(s.saved, r)
+	s.savedModel = append(s.savedModel, model)
 	s.savedOutbox = append(s.savedOutbox, outboxID)
 	// Mirrors the real Store: linking an email writes job_id onto it, and
 	// ThreadLinks derives the thread->job map from already-written emails — so a
@@ -71,7 +74,7 @@ func (s *fakeStore) Save(_ context.Context, outboxID, _ int64, r Result, _ strin
 // failCalls records every Fail the run made, and deadLetter decides what each reports — the
 // signal the worker's exit code is built from. failPolicies keeps every policy it was handed,
 // which is how the bound a failure is held to is asserted.
-func (s *fakeStore) Fail(_ context.Context, _ int64, _ string, policy FailurePolicy) (bool, error) {
+func (s *fakeStore) Fail(_ context.Context, _ int64, _ string, policy outbox.FailurePolicy) (bool, error) {
 	s.failCalls++
 	s.failPolicies = append(s.failPolicies, policy)
 	return s.deadLetter, s.failErr
@@ -125,6 +128,26 @@ func TestRunnerAutoLinksDeterministicMatchAndAdvancesStage(t *testing.T) {
 	}
 }
 
+func TestRunnerPersistsTheModelThatAnswered(t *testing.T) {
+	for _, tc := range []struct {
+		name, answered, want string
+	}{
+		{"default model", "", "test-model"},
+		{"classifier names its model", "jev-latest", "jev-latest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{claimed: []Claimed{{OutboxID: 1, EmailID: 2, UserID: 1, Subject: "Hi"}}}
+			cls := &fakeClassifier{out: mailclassify.Classification{Signal: mailclassify.SignalOther, Model: tc.answered}}
+			if _, err := New(store, cls, "test-model").Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(store.savedModel) != 1 || store.savedModel[0] != tc.want {
+				t.Errorf("saved model = %v, want [%s]", store.savedModel, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunnerFeedsHTMLOnlyBodyToClassifier(t *testing.T) {
 	store := &fakeStore{
 		apps: []Application{{JobID: 7, Company: "Fingerprint"}},
@@ -156,10 +179,15 @@ func TestRunnerFeedsHTMLOnlyBodyToClassifier(t *testing.T) {
 	}
 }
 
-type fakeLearner struct{ learned []string }
+type fakeLearner struct{ learned, missed []string }
 
 func (l *fakeLearner) Learn(_ context.Context, fromAddr string) error {
 	l.learned = append(l.learned, fromAddr)
+	return nil
+}
+
+func (l *fakeLearner) Miss(_ context.Context, fromAddr string) error {
+	l.missed = append(l.missed, fromAddr)
 	return nil
 }
 
@@ -194,6 +222,11 @@ func TestRunnerDoesNotLearnNonApplicationMail(t *testing.T) {
 	}
 	if len(learner.learned) != 0 {
 		t.Errorf("learned %v, want none (signal was 'other')", learner.learned)
+	}
+	// ...but it counts against the sender: a learned domain whose mail is mostly not
+	// about applications must lose its place in the sync allowlist.
+	if len(learner.missed) != 1 || learner.missed[0] != "news@newsletter.example" {
+		t.Errorf("missed = %v, want [news@newsletter.example]", learner.missed)
 	}
 }
 
@@ -247,6 +280,30 @@ func TestRunnerLearnsOnlyFromTheMailboxThatAuthenticatedTheSender(t *testing.T) 
 	}
 }
 
+// The mirror image: a miss demotes a domain, so a forged From on hosted or external mail
+// could push a real ATS out of every user's sync allowlist.
+func TestRunnerCountsMissesOnlyFromTheMailboxThatAuthenticatedTheSender(t *testing.T) {
+	for _, source := range []string{"hosted", "external", ""} {
+		t.Run("source="+source, func(t *testing.T) {
+			store := &fakeStore{claimed: []Claimed{{
+				OutboxID: 100, EmailID: 200, UserID: 1, Source: source,
+				FromAddr: "no-reply@realats.example", Subject: "Weekly digest", Body: "…",
+			}}}
+			cls := &fakeClassifier{out: mailclassify.Classification{Signal: mailclassify.SignalOther, Confidence: 0.9}}
+			learner := &fakeLearner{}
+			r := New(store, cls, "test-model").WithLearner(learner)
+
+			if _, err := r.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if len(learner.missed) != 0 {
+				t.Errorf("missed %v from %q mail, want none — that From is not authenticated",
+					learner.missed, source)
+			}
+		})
+	}
+}
+
 // A gateway outage is not the message's fault, and holding it to the attempt ceiling is
 // what buries a whole queue on one bad afternoon: the lease makes an entry re-claimable
 // minutes later, so three attempts are spent well inside a short outage, and nothing in the
@@ -262,7 +319,7 @@ func TestRunnerHoldsAGatewayFailureToTheAgeBoundNotTheAttemptCeiling(t *testing.
 		t.Fatalf("recorded %d failures, want 1", len(store.failPolicies))
 	}
 	got := store.failPolicies[0]
-	if got.MessageAtFault {
+	if got.AtFault {
 		t.Error("a gateway failure was blamed on the message; the attempt ceiling would then bury the queue")
 	}
 	if got.UpstreamGraceDays <= 0 {
@@ -285,8 +342,8 @@ func TestRunnerChargesAnUnparseableAnswerToTheMessage(t *testing.T) {
 	if len(store.failPolicies) != 1 {
 		t.Fatalf("recorded %d failures, want 1", len(store.failPolicies))
 	}
-	if got := store.failPolicies[0]; !got.MessageAtFault || got.MaxAttempts <= 0 {
-		t.Errorf("policy = %+v, want MessageAtFault with a positive ceiling", got)
+	if got := store.failPolicies[0]; !got.AtFault || got.MaxAttempts <= 0 {
+		t.Errorf("policy = %+v, want AtFault with a positive ceiling", got)
 	}
 }
 

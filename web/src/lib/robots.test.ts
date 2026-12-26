@@ -37,6 +37,11 @@ describe('robots.txt', () => {
     for (const path of DISALLOWED) expect(rules).toContain(path);
   });
 
+  // The buddies space is signed-in and private like /my, but sits outside it.
+  it('keeps every crawler out of the buddies space', () => {
+    expect(groups(BODY).get('*')).toContain('/buddies');
+  });
+
   it('takes /api/ from the search crawlers and only them', () => {
     const parsed = groups(BODY);
     expect(parsed.get('*')).not.toContain('/api/');
@@ -70,11 +75,23 @@ describe('robots.txt', () => {
     }
   });
 
+  it('keeps every crawler off the company Closed tab', () => {
+    for (const agent of ['*', ...SEARCH_CRAWLERS]) {
+      expect(groups(BODY).get(agent)).toContain('/companies/*/closed');
+    }
+  });
+
   // The API pointer is aimed at agents, which read the wildcard group — a crawler
   // that follows it is the cheap outcome the comment block argues for.
   it('still advertises the API and the sitemap', () => {
     expect(BODY).toContain('Sitemap: https://hiremetoday.ca/sitemap.xml');
     expect(BODY).toContain('https://hiremetoday.ca/api/v1/jobs/search?q=golang');
     expect(BODY).toContain('https://hiremetoday.ca/llms.txt');
+  });
+});
+
+describe('robots.txt outbound redirect', () => {
+  it.each(['*', ...SEARCH_CRAWLERS])('keeps %s off /api/v1/go/', (agent) => {
+    expect(groups(BODY).get(agent)).toContain('/api/v1/go/');
   });
 });

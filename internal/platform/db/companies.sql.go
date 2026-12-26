@@ -7,7 +7,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -38,6 +37,40 @@ func (q *Queries) CompanyJobCountBySlug(ctx context.Context, slug string) (int32
 	var job_count int32
 	err := row.Scan(&job_count)
 	return job_count, err
+}
+
+const companyNamesBySlugs = `-- name: CompanyNamesBySlugs :many
+SELECT slug, name
+FROM companies
+WHERE slug = ANY($1::text[])
+`
+
+type CompanyNamesBySlugsRow struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+// Display names for a bounded set of slugs, in one read. GET /jobs/facets names
+// the top companies of its company_slug distribution (at most 50) with it. A slug
+// with no row yet (the companies table trails ingest) is simply absent.
+func (q *Queries) CompanyNamesBySlugs(ctx context.Context, slugs []string) ([]CompanyNamesBySlugsRow, error) {
+	rows, err := q.db.Query(ctx, companyNamesBySlugs, slugs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CompanyNamesBySlugsRow{}
+	for rows.Next() {
+		var i CompanyNamesBySlugsRow
+		if err := rows.Scan(&i.Slug, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const companySubindustries = `-- name: CompanySubindustries :many
@@ -86,7 +119,7 @@ WHERE job_count > 0
   AND (coalesce(cardinality($4::text[]), 0) = 0 OR countries && $4::text[])
   AND (coalesce(cardinality($5::text[]), 0) = 0 OR domains && $5::text[])
   -- industries answers from EITHER source: ` + "`" + `industries` + "`" + ` is what an importer wrote,
-  -- ` + "`" + `industries_derived` + "`" + ` is RefreshCompanyFacets' materialized translation of the
+  -- ` + "`" + `industries_derived` + "`" + ` is the facet recount's materialized translation of the
   -- company's own domains — already empty for a company with a curated industry, or
   -- with more than two domains (a domains union that wide describes hiring range, not
   -- business; see the change design). Precedence and the domain-count threshold are
@@ -107,24 +140,30 @@ WHERE job_count > 0
   AND (coalesce(cardinality($13::text[]), 0) = 0 OR yc_flags && $13::text[])
   AND (coalesce(cardinality($14::text[]), 0) = 0 OR maturity = ANY($14::text[]))
   AND (coalesce(cardinality($15::text[]), 0) = 0 OR subindustry = ANY($15::text[]))
+  AND (coalesce(cardinality($16::text[]), 0) = 0 OR lower(hq_country) = ANY($16::text[]))
+  AND ($17::int IS NULL OR employee_count >= $17::int)
+  AND ($18::int IS NULL OR employee_count <= $18::int)
 `
 
 type CountCompaniesParams struct {
-	Search        string   `json:"search"`
-	Collections   []string `json:"collections"`
-	Regions       []string `json:"regions"`
-	Countries     []string `json:"countries"`
-	Domains       []string `json:"domains"`
-	Industries    []string `json:"industries"`
-	CompanyTypes  []string `json:"company_types"`
-	CompanySizes  []string `json:"company_sizes"`
-	RemoteRegions []string `json:"remote_regions"`
-	YcBatch       []string `json:"yc_batch"`
-	YcStatus      []string `json:"yc_status"`
-	YcStage       []string `json:"yc_stage"`
-	YcFlags       []string `json:"yc_flags"`
-	Maturity      []string `json:"maturity"`
-	Subindustries []string `json:"subindustries"`
+	Search           string      `json:"search"`
+	Collections      []string    `json:"collections"`
+	Regions          []string    `json:"regions"`
+	Countries        []string    `json:"countries"`
+	Domains          []string    `json:"domains"`
+	Industries       []string    `json:"industries"`
+	CompanyTypes     []string    `json:"company_types"`
+	CompanySizes     []string    `json:"company_sizes"`
+	RemoteRegions    []string    `json:"remote_regions"`
+	YcBatch          []string    `json:"yc_batch"`
+	YcStatus         []string    `json:"yc_status"`
+	YcStage          []string    `json:"yc_stage"`
+	YcFlags          []string    `json:"yc_flags"`
+	Maturity         []string    `json:"maturity"`
+	Subindustries    []string    `json:"subindustries"`
+	HqCountries      []string    `json:"hq_countries"`
+	EmployeeCountMin pgtype.Int4 `json:"employee_count_min"`
+	EmployeeCountMax pgtype.Int4 `json:"employee_count_max"`
 }
 
 // Total companies matching the same optional name + facet filters as ListCompanies,
@@ -147,24 +186,26 @@ func (q *Queries) CountCompanies(ctx context.Context, arg CountCompaniesParams) 
 		arg.YcFlags,
 		arg.Maturity,
 		arg.Subindustries,
+		arg.HqCountries,
+		arg.EmployeeCountMin,
+		arg.EmployeeCountMax,
 	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
-const deleteOrphanCompanies = `-- name: DeleteOrphanCompanies :execrows
+const deleteOrphanCompaniesForSlugs = `-- name: DeleteOrphanCompaniesForSlugs :execrows
 DELETE FROM companies c
-WHERE NOT c.is_reference
+WHERE c.slug = ANY($1::text[])
+  AND NOT c.is_reference
   AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.company_slug = c.slug)
 `
 
-// Drop companies no longer referenced by any job — the stale rows left behind
-// when a slug-builder change re-keys jobs onto new slugs. Reference rows imported
-// by the company-info backfill are preserved: they intentionally have no job, so
-// the NOT is_reference guard keeps the backfill directory from being swept away.
-func (q *Queries) DeleteOrphanCompanies(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOrphanCompanies)
+// DeleteOrphanCompanies narrowed to the given slugs: the other half of cmd/backfill-derive's
+// scoped reconcile, for the slugs its re-key moved jobs AWAY from. Reference rows stay.
+func (q *Queries) DeleteOrphanCompaniesForSlugs(ctx context.Context, slugs []string) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOrphanCompaniesForSlugs, slugs)
 	if err != nil {
 		return 0, err
 	}
@@ -187,69 +228,8 @@ func (q *Queries) EstimateHiringCompanies(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
-const fillCompanyDescriptionFromIngest = `-- name: FillCompanyDescriptionFromIngest :exec
-INSERT INTO companies (
-    slug, name, tagline, company_info, is_reference, company_info_at
-) VALUES (
-    $1, $2, $3, $4, false, now()
-)
-ON CONFLICT (slug) DO UPDATE SET
-    tagline         = COALESCE(NULLIF(companies.tagline, ''), EXCLUDED.tagline),
-    company_info    = EXCLUDED.company_info || companies.company_info,
-    company_info_at = now(),
-    updated_at      = now()
-`
-
-type FillCompanyDescriptionFromIngestParams struct {
-	Slug        string          `json:"slug"`
-	Name        string          `json:"name"`
-	Tagline     pgtype.Text     `json:"tagline"`
-	CompanyInfo json.RawMessage `json:"company_info"`
-}
-
-// Applies a company-level description an ATS adapter yielded alongside its board
-// crawl (see sources.CompanyDescriber — Greenhouse's board-metadata endpoint today).
-// Same fill-gap shape as UpsertYCCompany's non-owned columns: tagline fills only a
-// blank, company_info merges key-wise (existing keys win), touching nothing else —
-// this source has no industries/year_founded/etc. to assert. A slug with no existing
-// row is inserted with is_reference = false, since it is arriving with a real
-// crawled job, not as a reference-only row the way an unmatched YC entry is.
-func (q *Queries) FillCompanyDescriptionFromIngest(ctx context.Context, arg FillCompanyDescriptionFromIngestParams) error {
-	_, err := q.db.Exec(ctx, fillCompanyDescriptionFromIngest,
-		arg.Slug,
-		arg.Name,
-		arg.Tagline,
-		arg.CompanyInfo,
-	)
-	return err
-}
-
-const fillCompanyInfoFromWikipedia = `-- name: FillCompanyInfoFromWikipedia :exec
-UPDATE companies
-SET tagline          = COALESCE(NULLIF(tagline, ''), $1),
-    company_info     = $2 || company_info,
-    company_info_at  = now(),
-    company_info_wikipedia_checked_at = now(),
-    updated_at       = now()
-WHERE slug = $3
-`
-
-type FillCompanyInfoFromWikipediaParams struct {
-	Tagline     pgtype.Text     `json:"tagline"`
-	CompanyInfo json.RawMessage `json:"company_info"`
-	Slug        string          `json:"slug"`
-}
-
-// Applies a confident Wikipedia match: fills tagline only if blank, merges the
-// company_info keys (existing keys win on collision, matching UpsertYCCompany's
-// gap-fill rule), and marks the company checked so it is never looked up again.
-func (q *Queries) FillCompanyInfoFromWikipedia(ctx context.Context, arg FillCompanyInfoFromWikipediaParams) error {
-	_, err := q.db.Exec(ctx, fillCompanyInfoFromWikipedia, arg.Tagline, arg.CompanyInfo, arg.Slug)
-	return err
-}
-
 const getCompany = `-- name: GetCompany :one
-SELECT slug, name, created_at, updated_at, collections, job_count, regions, countries, domains, company_types, company_sizes, industries, year_founded, employee_count, hq_country, organization_type, tagline, company_info, is_reference, company_info_at, remote_regions, yc_batch, yc_status, yc_stage, yc_flags, maturity, subindustry, upvote_count, downvote_count, feedback_count, feedback_rating_avg, industries_derived, company_info_wikipedia_checked_at, ai_interview_reports
+SELECT slug, name, created_at, updated_at, collections, job_count, regions, countries, domains, company_types, company_sizes, industries, year_founded, employee_count, hq_country, organization_type, tagline, company_info, is_reference, company_info_at, remote_regions, yc_batch, yc_status, yc_stage, yc_flags, maturity, subindustry, upvote_count, downvote_count, feedback_count, feedback_rating_avg, industries_derived, company_info_wikipedia_checked_at, ai_interview_reports, company_description_checked_at
 FROM companies
 WHERE slug = $1
 `
@@ -295,13 +275,67 @@ func (q *Queries) GetCompany(ctx context.Context, slug string) (Company, error) 
 		&i.IndustriesDerived,
 		&i.CompanyInfoWikipediaCheckedAt,
 		&i.AiInterviewReports,
+		&i.CompanyDescriptionCheckedAt,
 	)
 	return i, err
 }
 
+const getCompanySite = `-- name: GetCompanySite :one
+SELECT COALESCE(NULLIF(regexp_replace(company_info ->> 'website', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''), NULLIF(regexp_replace(company_info ->> 'homepage', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''), '')::text AS website,
+       COALESCE(company_site_host(company_info), '')::text AS host
+FROM companies
+WHERE slug = $1
+`
+
+type GetCompanySiteRow struct {
+	Website string `json:"website"`
+	Host    string `json:"host"`
+}
+
+// A company's site as recorded (company_info website, else homepage, trimmed the way
+// ListCompaniesBySiteHost trims it) and that site's bare host; ” for either when none.
+// The job detail names the employer's site and logo from it.
+func (q *Queries) GetCompanySite(ctx context.Context, slug string) (GetCompanySiteRow, error) {
+	row := q.db.QueryRow(ctx, getCompanySite, slug)
+	var i GetCompanySiteRow
+	err := row.Scan(&i.Website, &i.Host)
+	return i, err
+}
+
+const insertMissingCompaniesForSlugs = `-- name: InsertMissingCompaniesForSlugs :execrows
+INSERT INTO companies (slug, name)
+SELECT DISTINCT ON (j.company_slug) j.company_slug, j.company
+FROM jobs j
+WHERE j.company_slug = ANY($1::text[])
+  AND NOT j.is_private
+  AND NOT EXISTS (SELECT 1 FROM companies c WHERE c.slug = j.company_slug)
+ORDER BY j.company_slug, j.created_at DESC, j.id DESC
+ON CONFLICT (slug) DO NOTHING
+`
+
+// A companies row for each of the given slugs that jobs carry and companies lacks: the
+// scoped half of the reconcile cmd/backfill-derive runs after it re-keys jobs onto new slugs.
+// The caller passes the slugs it moved, a bounded chunk at a time, so each statement is its
+// own short transaction. SyncCompaniesFromJobs did this for the whole table in ONE
+// transaction that ran about an hour, and a row it inserted stayed locked until it committed
+// — so every ingest UpsertJob for that company, which upserts the same row, queued behind it
+// (2026-10-28/29, up to 140 waiters).
+//
+// The name is the most recent public one, as ListCompaniesForMerge reads it; a JD one user
+// pasted in (is_private) must not name a public company.
+func (q *Queries) InsertMissingCompaniesForSlugs(ctx context.Context, slugs []string) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMissingCompaniesForSlugs, slugs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listCompanies = `-- name: ListCompanies :many
 SELECT slug, name, job_count, tagline, industries, hq_country, collections,
-       feedback_count, feedback_rating_avg, ai_interview_reports
+       feedback_count, feedback_rating_avg, ai_interview_reports, employee_count,
+       COALESCE(NULLIF(regexp_replace(company_info ->> 'website', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''), NULLIF(regexp_replace(company_info ->> 'homepage', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''), '')::text AS website,
+       COALESCE(regexp_replace(company_info ->> 'linkedin', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), '')::text AS linkedin
 FROM companies
 WHERE job_count > 0
   AND ($1::text = '' OR name ILIKE '%' || $1 || '%' OR slug ILIKE '%' || $1 || '%')
@@ -310,7 +344,7 @@ WHERE job_count > 0
   AND (coalesce(cardinality($4::text[]), 0) = 0 OR countries && $4::text[])
   AND (coalesce(cardinality($5::text[]), 0) = 0 OR domains && $5::text[])
   -- industries answers from EITHER source: ` + "`" + `industries` + "`" + ` is what an importer wrote,
-  -- ` + "`" + `industries_derived` + "`" + ` is RefreshCompanyFacets' materialized translation of the
+  -- ` + "`" + `industries_derived` + "`" + ` is the facet recount's materialized translation of the
   -- company's own domains — already empty for a company with a curated industry, or
   -- with more than two domains (a domains union that wide describes hiring range, not
   -- business; see the change design). Precedence and the domain-count threshold are
@@ -334,31 +368,42 @@ WHERE job_count > 0
   AND (coalesce(cardinality($14::text[]), 0) = 0 OR maturity = ANY($14::text[]))
   -- subindustry is likewise a NULLABLE SCALAR: membership, not overlap; NULL matches none.
   AND (coalesce(cardinality($15::text[]), 0) = 0 OR subindustry = ANY($15::text[]))
+  -- hq_country is where the company is headquartered (` + "`" + `countries` + "`" + ` is where its open jobs
+  -- are). A NULLABLE SCALAR stored in mixed case ("US", "us"): the handler lowercases the
+  -- requested codes and the column is lowered here; NULL matches none.
+  AND (coalesce(cardinality($16::text[]), 0) = 0 OR lower(hq_country) = ANY($16::text[]))
+  -- employee_count is the company's own headcount (` + "`" + `company_size` + "`" + ` is the size bands of its
+  -- postings). Both bounds are inclusive; a NULL headcount matches no range.
+  AND ($17::int IS NULL OR employee_count >= $17::int)
+  AND ($18::int IS NULL OR employee_count <= $18::int)
 ORDER BY
-  CASE WHEN $16::text = 'rating' THEN feedback_rating_avg END DESC NULLS LAST,
+  CASE WHEN $19::text = 'rating' THEN feedback_rating_avg END DESC NULLS LAST,
   job_count DESC, name
-LIMIT $18 OFFSET $17
+LIMIT $21 OFFSET $20
 `
 
 type ListCompaniesParams struct {
-	Search        string   `json:"search"`
-	Collections   []string `json:"collections"`
-	Regions       []string `json:"regions"`
-	Countries     []string `json:"countries"`
-	Domains       []string `json:"domains"`
-	Industries    []string `json:"industries"`
-	CompanyTypes  []string `json:"company_types"`
-	CompanySizes  []string `json:"company_sizes"`
-	RemoteRegions []string `json:"remote_regions"`
-	YcBatch       []string `json:"yc_batch"`
-	YcStatus      []string `json:"yc_status"`
-	YcStage       []string `json:"yc_stage"`
-	YcFlags       []string `json:"yc_flags"`
-	Maturity      []string `json:"maturity"`
-	Subindustries []string `json:"subindustries"`
-	Sort          string   `json:"sort"`
-	Offset        int32    `json:"offset"`
-	Limit         int32    `json:"limit"`
+	Search           string      `json:"search"`
+	Collections      []string    `json:"collections"`
+	Regions          []string    `json:"regions"`
+	Countries        []string    `json:"countries"`
+	Domains          []string    `json:"domains"`
+	Industries       []string    `json:"industries"`
+	CompanyTypes     []string    `json:"company_types"`
+	CompanySizes     []string    `json:"company_sizes"`
+	RemoteRegions    []string    `json:"remote_regions"`
+	YcBatch          []string    `json:"yc_batch"`
+	YcStatus         []string    `json:"yc_status"`
+	YcStage          []string    `json:"yc_stage"`
+	YcFlags          []string    `json:"yc_flags"`
+	Maturity         []string    `json:"maturity"`
+	Subindustries    []string    `json:"subindustries"`
+	HqCountries      []string    `json:"hq_countries"`
+	EmployeeCountMin pgtype.Int4 `json:"employee_count_min"`
+	EmployeeCountMax pgtype.Int4 `json:"employee_count_max"`
+	Sort             string      `json:"sort"`
+	Offset           int32       `json:"offset"`
+	Limit            int32       `json:"limit"`
 }
 
 type ListCompaniesRow struct {
@@ -372,6 +417,9 @@ type ListCompaniesRow struct {
 	FeedbackCount      int32         `json:"feedback_count"`
 	FeedbackRatingAvg  pgtype.Float4 `json:"feedback_rating_avg"`
 	AiInterviewReports int32         `json:"ai_interview_reports"`
+	EmployeeCount      pgtype.Int4   `json:"employee_count"`
+	Website            string        `json:"website"`
+	Linkedin           string        `json:"linkedin"`
 }
 
 // Catalog page: companies with their job counts, most active first. The job count
@@ -383,7 +431,7 @@ type ListCompaniesRow struct {
 // name). Each facet param is a text[] filtered by array overlap (&&): an empty
 // array short-circuits to no constraint, non-empty values are OR-ed within the
 // facet, and the facets AND together (and with the name search). `remote_regions`
-// is the job-derived facet scoped to remote jobs (see RefreshCompanyFacets), a
+// is the job-derived facet scoped to remote jobs (see the facet recount in company_facets.sql), a
 // subset of `regions`. The name search also matches the slug, so a hyphenated slug
 // query ("ge-vernova") finds the company even though its name has a space ("GE
 // Vernova"). CountCompanies MUST keep an identical WHERE so the filtered total
@@ -391,9 +439,13 @@ type ListCompaniesRow struct {
 // actually hiring, excluding the ~92k job-less reference rows imported by the YC
 // and company-info backfills; it also lets both reads ride companies_hiring_job_count_idx
 // (partial index) instead of scanning the full 2.3 GB heap. job_count counts the
-// postings the JOB SEARCH INDEX holds (see RefreshCompanyFacets), so the number here
+// postings the JOB SEARCH INDEX holds (see the facet recount in company_facets.sql), so the number here
 // is the number the company's own page shows — the two used to disagree, listing
 // Stripe at 570 against 444 on its page.
+//
+// website and linkedin are how a caller outside freehire recognises the company: the site
+// (company_info website, else homepage, trimmed the way ListCompaniesBySiteHost trims it)
+// and the LinkedIn page. ” when unknown; the handler serves that as null.
 // `sort = 'rating'` orders by the materialized feedback_rating_avg (unrated
 // companies sort last), falling through to the default job_count DESC, name
 // for the tiebreak. Any other value (including ”, the default) leaves the
@@ -419,6 +471,9 @@ func (q *Queries) ListCompanies(ctx context.Context, arg ListCompaniesParams) ([
 		arg.YcFlags,
 		arg.Maturity,
 		arg.Subindustries,
+		arg.HqCountries,
+		arg.EmployeeCountMin,
+		arg.EmployeeCountMax,
 		arg.Sort,
 		arg.Offset,
 		arg.Limit,
@@ -441,6 +496,54 @@ func (q *Queries) ListCompanies(ctx context.Context, arg ListCompaniesParams) ([
 			&i.FeedbackCount,
 			&i.FeedbackRatingAvg,
 			&i.AiInterviewReports,
+			&i.EmployeeCount,
+			&i.Website,
+			&i.Linkedin,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCompaniesBySiteHost = `-- name: ListCompaniesBySiteHost :many
+SELECT company_site_host(company_info)::text AS domain,
+       slug, name, job_count,
+       COALESCE(NULLIF(regexp_replace(company_info ->> 'website', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''), NULLIF(regexp_replace(company_info ->> 'homepage', '^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$', '', 'g'), ''))::text AS website
+FROM companies
+WHERE company_site_host(company_info) = ANY($1::text[])
+ORDER BY domain, job_count DESC, slug
+`
+
+type ListCompaniesBySiteHostRow struct {
+	Domain   string `json:"domain"`
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	JobCount int32  `json:"job_count"`
+	Website  string `json:"website"`
+}
+
+// Every company whose site (company_info website, else homepage) reduces to one of the
+// given hosts, job_count 0 included. Rides companies_site_host_idx.
+func (q *Queries) ListCompaniesBySiteHost(ctx context.Context, hosts []string) ([]ListCompaniesBySiteHostRow, error) {
+	rows, err := q.db.Query(ctx, listCompaniesBySiteHost, hosts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCompaniesBySiteHostRow{}
+	for rows.Next() {
+		var i ListCompaniesBySiteHostRow
+		if err := rows.Scan(
+			&i.Domain,
+			&i.Slug,
+			&i.Name,
+			&i.JobCount,
+			&i.Website,
 		); err != nil {
 			return nil, err
 		}
@@ -453,7 +556,7 @@ func (q *Queries) ListCompanies(ctx context.Context, arg ListCompaniesParams) ([
 }
 
 const listCompaniesForReindex = `-- name: ListCompaniesForReindex :many
-SELECT slug, name, created_at, updated_at, collections, job_count, regions, countries, domains, company_types, company_sizes, industries, year_founded, employee_count, hq_country, organization_type, tagline, company_info, is_reference, company_info_at, remote_regions, yc_batch, yc_status, yc_stage, yc_flags, maturity, subindustry, upvote_count, downvote_count, feedback_count, feedback_rating_avg, industries_derived, company_info_wikipedia_checked_at, ai_interview_reports
+SELECT slug, name, created_at, updated_at, collections, job_count, regions, countries, domains, company_types, company_sizes, industries, year_founded, employee_count, hq_country, organization_type, tagline, company_info, is_reference, company_info_at, remote_regions, yc_batch, yc_status, yc_stage, yc_flags, maturity, subindustry, upvote_count, downvote_count, feedback_count, feedback_rating_avg, industries_derived, company_info_wikipedia_checked_at, ai_interview_reports, company_description_checked_at
 FROM companies
 WHERE slug > $1 AND job_count > 0
 ORDER BY slug
@@ -515,6 +618,7 @@ func (q *Queries) ListCompaniesForReindex(ctx context.Context, arg ListCompanies
 			&i.IndustriesDerived,
 			&i.CompanyInfoWikipediaCheckedAt,
 			&i.AiInterviewReports,
+			&i.CompanyDescriptionCheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -526,52 +630,10 @@ func (q *Queries) ListCompaniesForReindex(ctx context.Context, arg ListCompanies
 	return items, nil
 }
 
-const listCompaniesMissingWikipediaInfo = `-- name: ListCompaniesMissingWikipediaInfo :many
-SELECT slug, name FROM companies
-WHERE (tagline IS NULL OR tagline = '')
-  AND company_info_wikipedia_checked_at IS NULL
-  AND slug > $1
-ORDER BY slug
-LIMIT $2
-`
-
-type ListCompaniesMissingWikipediaInfoParams struct {
-	AfterSlug string `json:"after_slug"`
-	RowLimit  int32  `json:"row_limit"`
-}
-
-type ListCompaniesMissingWikipediaInfoRow struct {
-	Slug string `json:"slug"`
-	Name string `json:"name"`
-}
-
-// Candidates for the Wikipedia company-info backfill: no tagline yet, and never
-// resolved by this backfill before (company_info_wikipedia_checked_at IS NULL —
-// set on every resolution, match or reject, so a company is looked up at most
-// once). Keyset-paginated by slug so one run can be bounded and a later run
-// resumes past what it already paged through.
-func (q *Queries) ListCompaniesMissingWikipediaInfo(ctx context.Context, arg ListCompaniesMissingWikipediaInfoParams) ([]ListCompaniesMissingWikipediaInfoRow, error) {
-	rows, err := q.db.Query(ctx, listCompaniesMissingWikipediaInfo, arg.AfterSlug, arg.RowLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListCompaniesMissingWikipediaInfoRow{}
-	for rows.Next() {
-		var i ListCompaniesMissingWikipediaInfoRow
-		if err := rows.Scan(&i.Slug, &i.Name); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listCompanyCollections = `-- name: ListCompanyCollections :many
-SELECT slug, collections, countries, hq_country
+SELECT slug, collections, countries, hq_country,
+       COALESCE(company_info ->> 'website', '')::text AS website,
+       job_count
 FROM companies
 ORDER BY slug
 `
@@ -581,6 +643,8 @@ type ListCompanyCollectionsRow struct {
 	Collections []string    `json:"collections"`
 	Countries   []string    `json:"countries"`
 	HqCountry   pgtype.Text `json:"hq_country"`
+	Website     string      `json:"website"`
+	JobCount    int32       `json:"job_count"`
 }
 
 // All companies with their current collection membership. cmd/import-collections
@@ -591,8 +655,14 @@ type ListCompanyCollectionsRow struct {
 // countries and hq_country ride along for the credential gates: a register entry is
 // only granted to a company demonstrably present in that register's country, and a
 // single-token name additionally needs its headquarters there. Both are already
-// maintained (countries by RefreshCompanyFacets, hq_country by cmd/import-yc), so
+// maintained (countries by the facet recount in company_facets.sql, hq_country by cmd/import-yc), so
 // this widens the read rather than adding a source of truth.
+//
+// website rides along for the same reason: a portfolio that publishes its members'
+// sites lets a same-named company with a DIFFERENT site be told apart from the member.
+//
+// job_count rides along for a source that publishes its members' headcount: a
+// two-person startup cannot be the same-named company holding hundreds of postings.
 func (q *Queries) ListCompanyCollections(ctx context.Context) ([]ListCompanyCollectionsRow, error) {
 	rows, err := q.db.Query(ctx, listCompanyCollections)
 	if err != nil {
@@ -607,49 +677,9 @@ func (q *Queries) ListCompanyCollections(ctx context.Context) ([]ListCompanyColl
 			&i.Collections,
 			&i.Countries,
 			&i.HqCountry,
+			&i.Website,
+			&i.JobCount,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listCompanyIndustriesPage = `-- name: ListCompanyIndustriesPage :many
-SELECT slug, industries
-FROM companies
-WHERE slug > $1
-ORDER BY slug
-LIMIT $2
-`
-
-type ListCompanyIndustriesPageParams struct {
-	AfterSlug string `json:"after_slug"`
-	PageLimit int32  `json:"page_limit"`
-}
-
-type ListCompanyIndustriesPageRow struct {
-	Slug       string   `json:"slug"`
-	Industries []string `json:"industries"`
-}
-
-// Keyset page over every company, ordered by slug so a run resumes from the last
-// slug it saw. Deliberately unfiltered: the normalization pass only cares about
-// rows that already hold industries, but the merge pass must also reach companies
-// with none, and one query serving both keeps the two walks identical.
-func (q *Queries) ListCompanyIndustriesPage(ctx context.Context, arg ListCompanyIndustriesPageParams) ([]ListCompanyIndustriesPageRow, error) {
-	rows, err := q.db.Query(ctx, listCompanyIndustriesPage, arg.AfterSlug, arg.PageLimit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListCompanyIndustriesPageRow{}
-	for rows.Next() {
-		var i ListCompanyIndustriesPageRow
-		if err := rows.Scan(&i.Slug, &i.Industries); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -688,53 +718,48 @@ func (q *Queries) ListCompanySlugs(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
-const listSlugLikeCompaniesForBackfill = `-- name: ListSlugLikeCompaniesForBackfill :many
-SELECT DISTINCT ON (company_slug)
-       company_slug AS slug,
-       company      AS name,
-       source,
-       url
-FROM jobs
-WHERE closed_at IS NULL
-  AND duplicate_of IS NULL
-  AND NOT is_private
-  AND company_slug <> ''
-  AND company ~ '^[a-z0-9._-]+$'
-ORDER BY company_slug, created_at DESC
+const listHiringCompaniesByFoldedSlug = `-- name: ListHiringCompaniesByFoldedSlug :many
+SELECT c.slug, c.countries
+FROM unnest($1::text[]) AS k(key)
+JOIN companies c ON replace(c.slug, '-', '') = k.key
+WHERE c.job_count > 0
+UNION
+SELECT c.slug, c.countries
+FROM companies c
+WHERE c.slug = ANY($2::text[])
+  AND c.job_count > 0
 `
 
-type ListSlugLikeCompaniesForBackfillRow struct {
-	Slug   string `json:"slug"`
-	Name   string `json:"name"`
-	Source string `json:"source"`
-	URL    string `json:"url"`
+type ListHiringCompaniesByFoldedSlugParams struct {
+	FoldedKeys []string `json:"folded_keys"`
+	Slugs      []string `json:"slugs"`
 }
 
-// Companies whose ingested name is still a squished slug (lowercase, no
-// whitespace or uppercase) and that have at least one open job, with a
-// representative open job's source and URL so the backfill worker can locate the
-// ATS board. Only boards with live jobs matter, so dead ones never appear. The Go
-// side re-validates slug-likeness authoritatively before touching anything.
+type ListHiringCompaniesByFoldedSlugRow struct {
+	Slug      string   `json:"slug"`
+	Countries []string `json:"countries"`
+}
+
+// The companies carrying searchable jobs whose slug folds to one of the given keys, or IS one
+// of the given slugs — the candidates the "Hiring again" filter (internal/job/formeremployer)
+// chooses among. Both halves are needed: a name resolves either through the alias registry,
+// whose canonical slug need not fold to the name's own key (a curated merge), or through the
+// fold itself, where EVERY slug sharing the key must come back so a key two companies share
+// can be refused rather than half-answered.
 //
-// AND NOT is_private excludes the jd-tailor-intake private-job path: the representative
-// row here supplies the URL the worker reads a real display name from, and the name it
-// reads is written to the PUBLIC companies row (RenameSlugCompany below). A JD one user
-// pasted in is not a board, and it must not be the source of an employer's public name.
-func (q *Queries) ListSlugLikeCompaniesForBackfill(ctx context.Context) ([]ListSlugLikeCompaniesForBackfillRow, error) {
-	rows, err := q.db.Query(ctx, listSlugLikeCompaniesForBackfill)
+// The keys are joined through unnest rather than compared with `= ANY`, so each key is one
+// probe of companies_folded_slug_idx (migration 0222) — see that file for why the `= ANY`
+// form over an expression is the shape that went wrong on jobs.
+func (q *Queries) ListHiringCompaniesByFoldedSlug(ctx context.Context, arg ListHiringCompaniesByFoldedSlugParams) ([]ListHiringCompaniesByFoldedSlugRow, error) {
+	rows, err := q.db.Query(ctx, listHiringCompaniesByFoldedSlug, arg.FoldedKeys, arg.Slugs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSlugLikeCompaniesForBackfillRow{}
+	items := []ListHiringCompaniesByFoldedSlugRow{}
 	for rows.Next() {
-		var i ListSlugLikeCompaniesForBackfillRow
-		if err := rows.Scan(
-			&i.Slug,
-			&i.Name,
-			&i.Source,
-			&i.URL,
-		); err != nil {
+		var i ListHiringCompaniesByFoldedSlugRow
+		if err := rows.Scan(&i.Slug, &i.Countries); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -743,283 +768,6 @@ func (q *Queries) ListSlugLikeCompaniesForBackfill(ctx context.Context) ([]ListS
 		return nil, err
 	}
 	return items, nil
-}
-
-const markCompanyWikipediaChecked = `-- name: MarkCompanyWikipediaChecked :exec
-UPDATE companies
-SET company_info_wikipedia_checked_at = now()
-WHERE slug = $1
-`
-
-// Records that the backfill looked this company up and found no confident match,
-// so it is never looked up again. Touches nothing else: an unmatched company's
-// tagline/company_info stay exactly as another source may have left them.
-func (q *Queries) MarkCompanyWikipediaChecked(ctx context.Context, slug string) error {
-	_, err := q.db.Exec(ctx, markCompanyWikipediaChecked, slug)
-	return err
-}
-
-const refreshCompanyFacets = `-- name: RefreshCompanyFacets :execrows
-WITH oj AS MATERIALIZED (
-    -- duplicate_of IS NULL counts one canonical job per role cluster, so the company
-    -- job_count matches the collapsed /jobs and company lists (reposts share facets, so
-    -- the DISTINCT region/country aggregates are unaffected — only the count changes).
-    SELECT company_slug, regions, countries, enrichment, work_mode, source
-    FROM jobs
-    WHERE closed_at IS NULL AND duplicate_of IS NULL AND company_slug <> ''
-      -- Visible only to its creator (the jd-tailor-intake path).
-      AND NOT is_private
-      -- search.DescriptionMissing strips the body to plain text first, which SQL
-      -- cannot reproduce, so a body that is only empty markup still counts here. That
-      -- residual is small and self-limiting: such a company reaches the sitemap, and
-      -- its page answers noindex off the same search that excluded the row.
-      AND description <> ''
-      -- search.CategoryUnresolved: the column answers, or the enrichment does, or
-      -- is_tech is confidently true (a confirmed-technical job — e.g. Profession's
-      -- dedicated itdev/itops boards, issue #2601 — is never the undifferentiated
-      -- bulk this predicate exists to keep out, even lacking a specific category) —
-      -- and "other" is the classifier declining, not an answer. This is the predicate
-      -- that excluded almost everything in the sample, the dictionaries being
-      -- deliberately dict-only: a Samara kindergarten's vacancy resolves to no tech
-      -- category and no is_tech, so nobody can find it and its employer is not a page
-      -- worth handing a crawler. Keep this in step with search.CategoryUnresolved
-      -- (internal/search/search/document.go) — a company whose only open jobs are
-      -- confirmed-technical-but-uncategorized would otherwise show 0 open jobs here
-      -- while those same jobs are live in search.
-      AND (category <> '' OR COALESCE(enrichment->>'category', '') NOT IN ('', 'other') OR is_tech IS TRUE)
-),
-counts AS (
-    SELECT company_slug, count(*) AS cnt FROM oj GROUP BY company_slug
-),
-reg AS (
-    SELECT company_slug, array_agg(DISTINCT r ORDER BY r) AS arr
-    FROM oj CROSS JOIN LATERAL unnest(oj.regions) AS r
-    GROUP BY company_slug
-),
-remote_reg AS (
-    SELECT company_slug, array_agg(DISTINCT r ORDER BY r) AS arr
-    FROM oj CROSS JOIN LATERAL unnest(oj.regions) AS r
-    WHERE oj.work_mode = 'remote'
-    GROUP BY company_slug
-),
-cty AS (
-    SELECT company_slug, array_agg(DISTINCT c ORDER BY c) AS arr
-    FROM oj CROSS JOIN LATERAL unnest(oj.countries) AS c
-    GROUP BY company_slug
-),
-dom AS (
-    SELECT company_slug, array_agg(DISTINCT d ORDER BY d) AS arr
-    FROM oj CROSS JOIN LATERAL jsonb_array_elements_text(
-        CASE WHEN jsonb_typeof(oj.enrichment->'domains') = 'array'
-             THEN oj.enrichment->'domains' ELSE '[]'::jsonb END) AS d
-    GROUP BY company_slug
-),
-ctype AS (
-    SELECT company_slug,
-           array_agg(DISTINCT (enrichment->>'company_type') ORDER BY (enrichment->>'company_type')) AS arr
-    FROM oj
-    WHERE COALESCE(enrichment->>'company_type', '') <> ''
-    GROUP BY company_slug
-),
-csize AS (
-    SELECT company_slug,
-           array_agg(DISTINCT (enrichment->>'company_size') ORDER BY (enrichment->>'company_size')) AS arr
-    FROM oj
-    WHERE COALESCE(enrichment->>'company_size', '') <> ''
-    GROUP BY company_slug
-),
-gov AS (
-    SELECT company_slug, bool_or(source IN ('usajobs', 'neogov')) AS is_gov
-    FROM oj
-    GROUP BY company_slug
-),
-mat AS (
-    SELECT co.slug AS company_slug,
-           CASE
-               WHEN COALESCE(g.is_gov, false) OR co.organization_type = 'Government' THEN 'government'
-               -- enterprise beats startup: a grown company is enterprise regardless of a
-               -- historical YC badge (YC alumni go Public/Acquired and scale to thousands).
-               WHEN co.employee_count >= 1000 THEN 'enterprise'
-               -- startup only for a still-ACTIVE YC company (not Public/Acquired/Inactive),
-               -- or an independently small-and-recent company.
-               WHEN co.yc_status && ARRAY['Active']
-                    OR (co.year_founded >= extract(year FROM now())::int - 7 AND co.employee_count <= 50) THEN 'startup'
-               WHEN co.employee_count BETWEEN 51 AND 999 THEN 'scaleup'
-               ELSE NULL
-           END AS val
-    FROM companies co
-    LEFT JOIN gov g ON g.company_slug = co.slug
-),
-csize_final AS (
-    SELECT co.slug AS company_slug,
-           CASE
-               WHEN co.employee_count IS NULL   THEN COALESCE(cs.arr, '{}')
-               WHEN co.employee_count <= 10     THEN ARRAY['1-10']
-               WHEN co.employee_count <= 50     THEN ARRAY['11-50']
-               WHEN co.employee_count <= 200    THEN ARRAY['51-200']
-               WHEN co.employee_count <= 500    THEN ARRAY['201-500']
-               WHEN co.employee_count <= 1000   THEN ARRAY['501-1000']
-               ELSE ARRAY['1000+']
-           END AS arr
-    FROM companies co
-    LEFT JOIN csize cs ON cs.company_slug = co.slug
-),
-derived_eligible AS (
-    SELECT co.slug AS company_slug, COALESCE(dom.arr, '{}') AS domains
-    FROM companies co
-    LEFT JOIN dom ON dom.company_slug = co.slug
-    WHERE cardinality(co.industries) = 0
-      AND cardinality(COALESCE(dom.arr, '{}')) <= 2
-),
-domain_industry_map AS (
-    SELECT d.domain, i.industry
-    FROM unnest($1::text[]) WITH ORDINALITY AS d(domain, ord)
-    JOIN unnest($2::text[]) WITH ORDINALITY AS i(industry, ord)
-      ON i.ord = d.ord
-),
-derived_ind AS (
-    SELECT de.company_slug,
-           array_agg(DISTINCT map.industry ORDER BY map.industry) AS arr
-    FROM derived_eligible de
-    CROSS JOIN LATERAL unnest(de.domains) AS d(domain)
-    JOIN domain_industry_map map ON map.domain = d.domain
-    GROUP BY de.company_slug
-)
-UPDATE companies c
-SET job_count          = COALESCE(counts.cnt, 0),
-    regions            = COALESCE(reg.arr, '{}'),
-    remote_regions     = COALESCE(remote_reg.arr, '{}'),
-    countries          = COALESCE(cty.arr, '{}'),
-    domains            = COALESCE(dom.arr, '{}'),
-    company_types      = COALESCE(ctype.arr, '{}'),
-    company_sizes      = csize_final.arr,
-    maturity           = mat.val,
-    industries_derived = COALESCE(derived_ind.arr, '{}')
-FROM companies c2
-LEFT JOIN counts      ON counts.company_slug     = c2.slug
-LEFT JOIN reg         ON reg.company_slug        = c2.slug
-LEFT JOIN remote_reg  ON remote_reg.company_slug = c2.slug
-LEFT JOIN cty         ON cty.company_slug        = c2.slug
-LEFT JOIN dom         ON dom.company_slug        = c2.slug
-LEFT JOIN ctype       ON ctype.company_slug      = c2.slug
-LEFT JOIN csize_final ON csize_final.company_slug = c2.slug
-LEFT JOIN mat         ON mat.company_slug        = c2.slug
-LEFT JOIN derived_ind ON derived_ind.company_slug = c2.slug
-WHERE c.slug = c2.slug
-  AND (c.job_count          IS DISTINCT FROM COALESCE(counts.cnt, 0)
-    OR c.regions            IS DISTINCT FROM COALESCE(reg.arr, '{}')
-    OR c.remote_regions     IS DISTINCT FROM COALESCE(remote_reg.arr, '{}')
-    OR c.countries          IS DISTINCT FROM COALESCE(cty.arr, '{}')
-    OR c.domains            IS DISTINCT FROM COALESCE(dom.arr, '{}')
-    OR c.company_types      IS DISTINCT FROM COALESCE(ctype.arr, '{}')
-    OR c.company_sizes      IS DISTINCT FROM csize_final.arr
-    OR c.maturity           IS DISTINCT FROM mat.val
-    OR c.industries_derived IS DISTINCT FROM COALESCE(derived_ind.arr, '{}'))
-`
-
-type RefreshCompanyFacetsParams struct {
-	MappingDomains    []string `json:"mapping_domains"`
-	MappingIndustries []string `json:"mapping_industries"`
-}
-
-// Recompute every company's denormalized state in one set-based pass: the open-job
-// count plus the facet arrays derived from those open jobs — regions/countries from
-// the jobs geography columns, remote_regions from those same regions but scoped to
-// remote jobs (work_mode='remote'), and domains/company_types/company_sizes from the
-// jobs.enrichment JSONB. Each array is the distinct union across the company's open
-// jobs (closed_at IS NULL), aggregated with a stable ORDER BY so the guard below
-// compares deterministically. A company with no open jobs (or no remote/enriched
-// jobs) is zeroed/emptied via COALESCE. The per-column `IS DISTINCT FROM` guard skips
-// rows already current, so re-running rewrites nothing and the affected-rows count
-// reports real churn. This is cmd/recount-companies' whole job; run periodically
-// (eventual consistency). The facet aggregates are each their own non-correlated
-// GROUP BY so the row-multiplying unnest of one array never distorts another's count.
-// oj is referenced by all eight aggregates, so it is pinned MATERIALIZED: without the
-// keyword the planner is free to inline it and re-scan the open-jobs set per aggregate.
-//
-// `oj` is scoped to the postings the JOB SEARCH INDEX will hold, which is what every
-// consumer of these columns actually means. job_count gates the companies index and so
-// the sitemap, the facet arrays are what the /companies filters offer, and a company
-// page's list is served by search — so a row search drops must not put a company in
-// the sitemap, under a filter, or behind a number its own page contradicts. Counting
-// the wider table scope did all three: 294,021 company URLs in the sitemap of which
-// most rendered "0 open jobs", `remote_regions` offering regions whose jobs the click
-// through could not find, and Stripe listed at 570 on /companies against 444 on its
-// own page. The three predicates below are the ones cmd/reindex's splitJobs applies
-// on top of closed/duplicate; keep the two in step.
-//
-// industries_derived (see derived_eligible/derived_ind below) is a SECOND-ORDER
-// derivation — computed from this pass's own `dom` and the company's curated
-// `industries`, not from `jobs` directly — so it is not one of the eight oj-scoped
-// aggregates above. `mapping_domains`/`mapping_industries` are
-// internal/dict/industrytag.DomainIndustryPairs(), passed as parameters so this query
-// has exactly one copy of the domain→industry table to read, not a second one typed
-// into SQL.
-// gov marks a company whose open jobs come from an exclusively-government source
-// (usajobs = US federal, neogov = US state/local gov ATS). Generic ATS (workday,
-// greenhouse, …) carry government jobs too, so they are deliberately NOT a signal.
-// mat is the deterministic single-valued maturity, computed per company from its own
-// signals plus the gov-source marker, in precedence order (government beats size).
-// NULL = unknown (an honest abstain when no signal fits). Computed once here so both
-// the SET and the IS DISTINCT FROM guard reference the same value.
-// csize_final is the employee_count-authoritative company_sizes hybrid: the company's
-// own recorded headcount (bucketed into the company_size vocabulary) is a single, more
-// accurate value than the LLM's per-posting guess, so it wins when present; otherwise
-// fall back to the distinct union of enrichment.company_size over open jobs (the csize
-// CTE). Computed once so the SET and the IS DISTINCT FROM guard share one value.
-// derived_eligible is the set of companies the industries_derived arm may speak for
-// at all: no curated industry of their own (co.industries empty — precedence, unless
-// from #2082) AND at most two distinct domains (the #2088 threshold — above that, the
-// domains union describes hiring range rather than business, see the change design).
-// A company outside this set gets industries_derived = '{}' by simply not appearing
-// in derived_ind below.
-// Zips the two parallel parameter arrays back into (domain, industry) rows by
-// position (WITH ORDINALITY), since this analyzer's catalog does not resolve the
-// two-array form of unnest(text[], text[]) the way a live Postgres does. The pairs
-// themselves are internal/dict/industrytag.DomainIndustryPairs(), passed in rather
-// than duplicated as a second copy of the table in SQL.
-// Translates each eligible company's domains to industries via the mapping above. A
-// company whose domains all fail to join (none of them map to an industry, e.g.
-// {other} or a retired vocabulary value) simply produces no rows here and reads as
-// '{}' below, with no special case.
-func (q *Queries) RefreshCompanyFacets(ctx context.Context, arg RefreshCompanyFacetsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, refreshCompanyFacets, arg.MappingDomains, arg.MappingIndustries)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const renameSlugCompany = `-- name: RenameSlugCompany :execrows
-UPDATE jobs
-SET company = $1,
-    company_slug = $2,
-    -- Kept in step with company_slug by hand, like every other write path that sets
-    -- it — see migrations/0109 for why the folded value is a stored column at all,
-    -- and internal/platform/db/folded_slug_rule_test.go for the test that catches a new write
-    -- path forgetting this line.
-    company_slug_folded = replace($2, '-', ''),
-    updated_at = now()
-WHERE company_slug = $3
-  AND company ~ '^[a-z0-9._-]+$'
-`
-
-type RenameSlugCompanyParams struct {
-	Name    string `json:"name"`
-	NewSlug string `json:"new_slug"`
-	OldSlug string `json:"old_slug"`
-}
-
-// Apply a resolved display name to every job under a slug-like company and
-// re-key its company_slug (computed by the caller via normalize.Slug), so the
-// derived catalogue re-keys through SyncCompaniesFromJobs + DeleteOrphanCompanies.
-// The name guard keeps a re-run from overwriting a name that is no longer a slug.
-func (q *Queries) RenameSlugCompany(ctx context.Context, arg RenameSlugCompanyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, renameSlugCompany, arg.Name, arg.NewSlug, arg.OldSlug)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
 }
 
 const seedCompanyAccountWebsite = `-- name: SeedCompanyAccountWebsite :exec
@@ -1129,173 +877,40 @@ func (q *Queries) SetCompanyCollections(ctx context.Context, arg SetCompanyColle
 	return err
 }
 
-const setCompanyIndustries = `-- name: SetCompanyIndustries :execrows
-UPDATE companies
-SET industries = $1,
-    industries_derived = CASE
-        WHEN cardinality($1::text[]) > 0 THEN '{}'::text[]
-        ELSE industries_derived
-    END,
-    updated_at = now()
-WHERE slug = $2 AND industries IS DISTINCT FROM $1
-`
-
-type SetCompanyIndustriesParams struct {
-	Industries []string `json:"industries"`
-	Slug       string   `json:"slug"`
-}
-
-// Replace one company's industries. The IS DISTINCT FROM guard keeps updated_at
-// honest — a row already holding the wanted value is not rewritten — and makes the
-// affected-row count real churn, so a second run reports zero.
-//
-// Setting a non-empty industries here immediately zeroes industries_derived rather
-// than waiting for the next RefreshCompanyFacets: that column answers only where
-// industries is empty, and leaving a stale non-empty value in place would let a
-// company just curated by cmd/import-company-industries keep matching through
-// domains it no longer speaks for — the #2082 bug, reopened for the gap between
-// this write and the next periodic recompute (hours). The reverse case (industries
-// becomes empty) is left for that recompute like every other job-derived facet: it
-// only widens reach, never produces a false match, so it can stay eventually
-// consistent.
-func (q *Queries) SetCompanyIndustries(ctx context.Context, arg SetCompanyIndustriesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setCompanyIndustries, arg.Industries, arg.Slug)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const syncCompaniesFromJobs = `-- name: SyncCompaniesFromJobs :exec
+const syncCompaniesForSlugs = `-- name: SyncCompaniesForSlugs :execrows
 INSERT INTO companies (slug, name)
-SELECT DISTINCT ON (company_slug) company_slug, company
-FROM jobs
-WHERE company_slug <> ''
-ORDER BY company_slug
+SELECT j.company_slug, j.company
+FROM (
+    SELECT DISTINCT ON (company_slug) company_slug, company
+    FROM jobs
+    WHERE company_slug = ANY($1::text[])
+      AND NOT is_private
+    ORDER BY company_slug, created_at DESC, id DESC
+) j
+WHERE NOT EXISTS (
+    SELECT 1 FROM companies c WHERE c.slug = j.company_slug AND c.name = j.company
+)
 ON CONFLICT (slug) DO UPDATE SET
     name       = EXCLUDED.name,
     updated_at = now()
 `
 
-// Rebuild the companies catalogue from jobs. The companies table is derivable
-// from jobs (slug = company_slug, name = company), so after a slug-builder change
-// re-keys jobs, this re-keys companies to match. DISTINCT ON collapses a slug's
-// name variants; ON CONFLICT folds collisions and refreshes existing rows.
-func (q *Queries) SyncCompaniesFromJobs(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, syncCompaniesFromJobs)
-	return err
-}
-
-const upsertYCCompany = `-- name: UpsertYCCompany :exec
-INSERT INTO companies (
-    slug, name, industries, subindustry, year_founded, employee_count, hq_country,
-    tagline, company_info, yc_batch, yc_status, yc_stage, yc_flags,
-    is_reference, company_info_at
-) VALUES (
-    $1, $2, $3, $4,
-    $5, $6, $7, $8,
-    $9, $10, $11,
-    $12, $13, true, now()
-)
-ON CONFLICT (slug) DO UPDATE SET
-    -- Union, sorted and de-duplicated, so two sources accumulate instead of
-    -- overwriting — UNLESS an active employer account exists, in which case the stored
-    -- value (the employer's own, curated list) wins outright, same as the four columns
-    -- below. Sorted because the stored order is compared for equality by the
-    -- normalization worker's no-op guard.
-    industries      = CASE WHEN EXISTS (
-                          SELECT 1 FROM company_accounts ca
-                          WHERE ca.company_slug = companies.slug AND ca.status = 'active'
-                      ) THEN companies.industries ELSE ARRAY(
-        SELECT DISTINCT x
-        FROM unnest(companies.industries || EXCLUDED.industries) AS x
-        WHERE x <> ''
-        ORDER BY x
-    ) END,
-    subindustry     = CASE WHEN EXISTS (
-                          SELECT 1 FROM company_accounts ca
-                          WHERE ca.company_slug = companies.slug AND ca.status = 'active'
-                      ) THEN companies.subindustry ELSE EXCLUDED.subindustry END,
-    year_founded    = CASE WHEN EXISTS (
-                          SELECT 1 FROM company_accounts ca
-                          WHERE ca.company_slug = companies.slug AND ca.status = 'active'
-                      ) THEN companies.year_founded ELSE EXCLUDED.year_founded END,
-    employee_count  = CASE WHEN EXISTS (
-                          SELECT 1 FROM company_accounts ca
-                          WHERE ca.company_slug = companies.slug AND ca.status = 'active'
-                      ) THEN companies.employee_count ELSE EXCLUDED.employee_count END,
-    hq_country      = CASE WHEN EXISTS (
-                          SELECT 1 FROM company_accounts ca
-                          WHERE ca.company_slug = companies.slug AND ca.status = 'active'
-                      ) THEN companies.hq_country ELSE EXCLUDED.hq_country END,
-    -- NULLIF folds '' into NULL so an empty string counts as absent, not as a value
-    -- worth protecting.
-    tagline         = COALESCE(NULLIF(companies.tagline, ''), EXCLUDED.tagline),
-    -- Operand order is load-bearing: a || b keeps b on key collision, so the YC keys
-    -- fill gaps while anything already stored wins. Reversed, this is the bug above.
-    company_info    = EXCLUDED.company_info || companies.company_info,
-    yc_batch        = EXCLUDED.yc_batch,
-    yc_status       = EXCLUDED.yc_status,
-    yc_stage        = EXCLUDED.yc_stage,
-    yc_flags        = EXCLUDED.yc_flags,
-    company_info_at = now(),
-    updated_at      = now()
-`
-
-type UpsertYCCompanyParams struct {
-	Slug          string          `json:"slug"`
-	Name          string          `json:"name"`
-	Industries    []string        `json:"industries"`
-	Subindustry   pgtype.Text     `json:"subindustry"`
-	YearFounded   pgtype.Int4     `json:"year_founded"`
-	EmployeeCount pgtype.Int4     `json:"employee_count"`
-	HqCountry     pgtype.Text     `json:"hq_country"`
-	Tagline       pgtype.Text     `json:"tagline"`
-	CompanyInfo   json.RawMessage `json:"company_info"`
-	YcBatch       []string        `json:"yc_batch"`
-	YcStatus      []string        `json:"yc_status"`
-	YcStage       []string        `json:"yc_stage"`
-	YcFlags       []string        `json:"yc_flags"`
-}
-
-// Apply one yc-oss directory entry, matched by slug. A new slug is inserted as a
-// reference row (is_reference = true) with no jobs; an existing slug (job-backed or a
-// prior reference) has the YC-owned columns refreshed — name, job_count, collections,
-// is_reference, and the job-derived facet arrays (regions/remote_regions/countries/
-// domains/company_types/company_sizes) are left untouched. Idempotent: re-running
-// the same entry rewrites the same values.
+// SyncCompaniesFromJobs narrowed to the given slugs: gives each a companies row and the
+// name its jobs now carry. cmd/backfill-company-names passes the slugs it renamed jobs onto,
+// a bounded chunk at a time, so each statement is its own short transaction. It used to run
+// the whole-table sync after every run — an hour in one transaction, holding a lock on
+// every row it wrote against ingest's UpsertJob and blocking any migration on jobs — even
+// on a run that renamed nothing (2026-10-29: every model call refused with 429, then the
+// sync held jobs for an hour and kept migration 0212 out).
 //
-// Three columns are NOT YC-owned, because this is no longer their only writer, and
-// replacing them would erase another source's work on the importer's next run:
-// tagline fills only a blank, company_info merges key-wise, and industries union —
-// guarded the same way the four below are, once an active employer account exists: an
-// employer who deliberately REMOVES a tag via their profile edit must not see this
-// importer silently re-add it from the YC entry on its next scheduled run.
-//
-// subindustry/year_founded/employee_count/hq_country are a FOURTH kind of not-owned:
-// unlike the three above, this importer WAS their only writer, right up until a verified
-// employer (internal/ingest/employer, migration 0174) became a second, more authoritative
-// one — the company speaking about itself outranks an imported directory entry. Since
-// there was never a second writer before, these four were never protected at all, so the
-// guard is a plain "leave them alone when an active company_accounts row exists for this
-// slug" rather than a merge: an employer's own edit is meant to win outright (see
-// add-employer-company-accounts' company-info spec delta), and this importer's job is
-// simply to not be the one that undoes it on its next scheduled run.
-func (q *Queries) UpsertYCCompany(ctx context.Context, arg UpsertYCCompanyParams) error {
-	_, err := q.db.Exec(ctx, upsertYCCompany,
-		arg.Slug,
-		arg.Name,
-		arg.Industries,
-		arg.Subindustry,
-		arg.YearFounded,
-		arg.EmployeeCount,
-		arg.HqCountry,
-		arg.Tagline,
-		arg.CompanyInfo,
-		arg.YcBatch,
-		arg.YcStatus,
-		arg.YcStage,
-		arg.YcFlags,
-	)
-	return err
+// Unlike InsertMissingCompaniesForSlugs this also rewrites the NAME of an existing row: a
+// rename that keeps its slug ("afcb" -> "AFCB") changes nothing else. The filter sits
+// outside the ON CONFLICT for the reason SyncCompaniesFromJobs gives. The name is the most
+// recent public one; a JD one user pasted in (is_private) must not name a public company.
+func (q *Queries) SyncCompaniesForSlugs(ctx context.Context, slugs []string) (int64, error) {
+	result, err := q.db.Exec(ctx, syncCompaniesForSlugs, slugs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

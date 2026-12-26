@@ -11,17 +11,17 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func TestMarketCoverageEndpoint(t *testing.T) {
@@ -46,8 +46,8 @@ func TestMarketCoverageEndpoint(t *testing.T) {
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
-	app.Post("/api/v1/me/api-keys", auth.RequireAuth(iss, testVersions), (&authHandlers{queries: queries}).CreateAPIKey)
-	app.Post("/api/v1/market/coverage", keyAuth, h.MarketCoverage)
+	app.Post("/api/v1/me/api-keys", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{authHandlers: &authHandlers{queries: queries}}))
+	app.Post("/api/v1/market/coverage", keyAuth, newContract(contractHandlers{resumeHandlers: h}))
 
 	const path = "/api/v1/market/coverage?category=backend"
 

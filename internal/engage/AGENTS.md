@@ -16,4 +16,4 @@ reports the whole graph at once, including imports that exist only in test files
 
 ## Packages
 
-`broadcast` `community` `companyfeedback` `discordlink` `emailnotify` `emailprefs` `limitnudge` `mailpreview` `mentorship` `notify` `nudge` `onboarding` `prowelcome` `pushnotify` `referral` `reminder` `report` `socialdigest` `subscription` `telegramnotify` `vote` `webhooknotify`
+`applicationdigest` `batchnotify` `bookinglink` `broadcast` `buddy` `changehook` `community` `companyfeedback` `companywatch` `cvlifecycle` `deliverywindow` `digest` `emailevents` `emailnotify` `emailprefs` `foundermail` `inboxdigest` `interviewscheduling` `limitnudge` `maildaily` `mailpreview` `mailtpl` `mentorship` `messaging` `notify` `nudge` `onboarding` `problemreport` `prowelcome` `pushnotify` `referral` `reminder` `report` `slots` `socialdigest` `sponsored` `subscription` `telegramnotify` `vote` `webhooknotify`

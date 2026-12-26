@@ -1,6 +1,6 @@
 # Security Policy
 
-hireme is a server-side application: a public HTTP API, a set of standalone
+freehire is a server-side application: a public HTTP API, a set of standalone
 crawl/enrichment workers, a PostgreSQL database, and a Meilisearch index. This
 document describes the trust boundaries and how to report a vulnerability.
 
@@ -9,7 +9,8 @@ document describes the trust boundaries and how to report a vulnerability.
 Please report suspected vulnerabilities **privately**, by either:
 
 - Opening a private report through **GitHub Security Advisories** for this
-  repository (Security → Report a vulnerability).
+  repository (Security → Report a vulnerability), or
+- Emailing **hello@freehire.me**.
 
 Please include:
 
@@ -23,7 +24,7 @@ coordinate disclosure as appropriate.
 
 ## In Scope
 
-The hosted service at `hiremetoday.ca` and the code in this repository, in
+The hosted service at `freehire.me` and the code in this repository, in
 particular:
 
 - **Authentication and session handling** — bypass of the JWT session cookie,
@@ -39,7 +40,7 @@ particular:
   URLs could be steered at internal addresses or used to exfiltrate metadata.
 - **Injection** reachable through the API or the ingest pipeline.
 - **Secret exposure** — credentials owned by the project or granting access to
-  `hiremetoday.ca` infrastructure.
+  `freehire.me` infrastructure.
 
 ## Out of Scope
 
@@ -48,7 +49,7 @@ particular:
   master key, etc.). Securely operating your own instance is your
   responsibility.
 - Denial of service that requires trusted local input or configuration, or that
-  is simple volumetric flooding without an amplification/asymmetry in hireme.
+  is simple volumetric flooding without an amplification/asymmetry in freehire.
 - **Prompt injection of the enrichment LLM.** Worker input is untrusted job
   text; the LLM only classifies it and its output is sanitized against a fixed
   controlled vocabulary before storage (`Enrichment.Sanitize`/`Validate`).
@@ -56,7 +57,7 @@ particular:
   vulnerability — unless you can show it crossing a real boundary (e.g.
   executing code, leaking secrets, or persisting an out-of-vocabulary value).
 - Vulnerabilities in third-party dependencies that are not reachable through
-  hireme. For dependency reports, include evidence the issue is reachable.
+  freehire. For dependency reports, include evidence the issue is reachable.
 - Reports about the content of aggregated job postings (the data is sourced from
   third parties and is not authored by the project).
 

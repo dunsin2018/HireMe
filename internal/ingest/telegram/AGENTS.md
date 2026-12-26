@@ -55,7 +55,7 @@ Public Telegram channels carry vacancies as free-form posts, so unlike the struc
   passes' inclusive `FROM`.
 - Telegram jobs have no close signal of their own: the ingest sweep does not reach them, there
   is no change feed, and `cmd/liveness` excludes them from the probe because the stored URL is
-  the post, which outlives the vacancy. They are closed by age instead — 45 days on
+  usually the post, which outlives the vacancy. They are closed by age instead — 45 days on
   `COALESCE(posted_at, created_at)`, `closed_reason = 'expired'`. That is a guess, not
   evidence: a vacancy still open at 46 days is closed anyway.
 
@@ -66,3 +66,54 @@ out to a vacancy a destination adapter resolves — is called by BOTH `CrawlRunn
 it, and the two disagreeing is not cosmetic: the backfill would requeue posts the next
 crawl refuses, or leave behind the ones it now admits. Add a marker and both readers move
 together. A nil matcher (no registry configured) means only the text can admit.
+
+## The judge: what the markers have no word for
+The markers are a hand-kept list, and measured 2026-10-21 they were losing more than they
+kept out: of 150 posts declined in the previous 30 days, a model reading each one called 90
+real vacancies — "RUST DEVELOPER | REMOTE", "B2B Marketing Director … Job description", a
+Farsi posting — with `forproducts`, `morejobs`, `jtbl_vacancy`, `seekingyourjobs` and
+`Remoteit` losing the most. So admission has a second half: a `VacancyJudge`, asked ONLY
+about what the markers refuse. `JevJudge` (TypeSafe's Jev, one yes/no question, ~0.2s)
+admitted all 90 of those and 3 non-vacancies beside them, and of 144 vacancies the markers
+did admit it would have declined one.
+
+- **The crawl asks it after the insert, never before**, because only the insert knows a post
+  is new — a channel's page is re-fetched every crawl, and judging first would re-ask about
+  every stored post each run. A rescued post is inserted as declined and then handed back
+  with `RequeueTelegramPost`, the backfill's own write.
+- **A judge that fails admits** (`judgeRescues`): the extractor is the real classifier and a
+  wasted model call is visible, while a post left declined is never looked at again.
+- **Both readers take the same judge**, for the same reason they share `AdmitsPost`. That
+  makes `cmd/backfill-telegram-prefilter` the way the posts declined BEFORE the judge
+  existed get rescued — and makes even its dry run ask Jev once per declined post it scans.
+- No `TYPESAFE_API_KEY` is today's behaviour exactly: `telegram.JudgeFromKey` returns no
+  judge and the markers alone decide.
+
+## A job's URL: the apply link, else the post
+An LLM-extracted job's identity is always the post (`<channel>/<msg>/<i>`), but its URL is
+where an applicant goes: `applyURL` picks the post's own apply link when the post yields
+exactly ONE vacancy and the post's layout says which link that is. Three readings, in order:
+
+1. **The link's text says apply** ("Apply Here", "Откликнуться", "ссылке", "тут"...). A link
+   whose text is a bare URL is refused by this reading — that is what footer and ad links
+   look like (wantapply.com would otherwise say "apply" by its own name) — and a worded link
+   saying anything else is not guessed at: measured, those are company homepages and adverts
+   as often as vacancies.
+2. **A label in front of a link says apply** — the last words before it on its line, or on
+   the nearest non-empty line above when it opens its line: "Link: https://jobs.ea.com/…",
+   "Apply here: …", "See full details and apply:". Only the label's END is read, and the bare
+   noun labels ("Link", "Ссылка") must be the label's only words, because "WhatsApp community
+   link:" ends in the same noun.
+3. **The post's only outbound link is a bare address on a line of its own** and names a page,
+   not a site. Measured 2026-10-29: 3,580 open single-job posts have that shape (STEMJobsCR
+   prints every vacancy so), and only 113 of their addresses recur in another post of the same
+   channel — mostly one vacancy posted twice. A footer prints its address beside words, so it
+   does not take this shape.
+
+Telegram hosts and hashtag searches never qualify. A multi-vacancy post keeps the post as
+every job's URL: nothing says which link is whose. The rule reaches NEW extractions only; a
+stored row keeps the URL it was written with, so a widened rule needs a one-off repair over
+`telegram_posts` (report #156 moved ~4.1k of 14.4k open t.me-URL rows this way). The
+identity stays the post's, so dedup and the 45-day age close (`cmd/liveness`, by SOURCE) are
+unaffected; a liveness probe of the external URLs would now be possible for the ATS-hosted
+ones, but not for the LinkedIn third of them (a login wall, not a verdict).

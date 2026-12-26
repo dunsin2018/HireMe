@@ -1,44 +1,39 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
   import { resolve } from '$app/paths';
-  import { env } from '$env/dynamic/public';
-  import { openWithinEnabled } from '$lib/features';
+  import { PUBLIC_OPEN_WITHIN } from '$app/env/public';
+  import { openWithinEnabled } from '#lib/features.js';
   import { Bell, Info, UserRound } from '@lucide/svelte';
-  import { Tooltip } from '$lib/ui';
-  import { EMPLOYER_CREDENTIALS, FACETS, JOB_COLLECTION } from '$lib/facets';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { promptSignIn } from '$lib/signin';
-  import { profileStore } from '$lib/profile.svelte';
-  import { notifications } from '$lib/notifications.svelte';
-  import { emptyFilters, type ClearanceFilter, type FilterStore, type JobFilters } from '$lib/filters';
-  import { StagedFilters } from '$lib/stagedFilters.svelte';
-  import { RAIL, RAIL_SECTIONS, type RailEntry, type RailSection } from '$lib/filterSections';
-  import type { FacetCounts } from '$lib/types';
-  import {
-    EXPERIENCE_PRESETS,
-    FRESHNESS_PRESETS,
-    SALARY_MAX,
-    SALARY_STEP,
-    experienceLabel,
-    freshnessLabel,
-    salaryLabel,
-  } from '$lib/filterControls';
+  import { Tooltip } from '#lib/ui/index.js';
+  import { FACETS, JOB_COLLECTION } from '#lib/facets.js';
+  import { companySearch } from '#lib/companySearch.js';
+  import { searchCities } from '#lib/facetOptions.js';
+  import { FILTER_SEARCH_MIN_QUERY, jobFilterSearchItems, type FilterSearchHit } from '#lib/filterSearch.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { promptSignIn } from '#lib/signin.js';
+  import { profileStore } from '#lib/profile.svelte.js';
+  import { notifications } from '#lib/notifications.svelte.js';
+  import { emptyFilters, queryNarrows, savedSearchQuery } from '#lib/filters.js';
+  import { StagedFilters } from '#lib/stagedFilters.svelte.js';
+  import { SHORT_APPLICATION_MAX } from '#lib/jobFacts.js';
+  import { RAIL, RAIL_SECTIONS, type RailEntry, type RailSection } from '#lib/filterSections.js';
+  import type { FacetCounts } from '#lib/types.js';
   import FacetSection from '../facets/FacetSection.svelte';
   import ChipFacet from './ChipFacet.svelte';
-  import RangeSlider from './RangeSlider.svelte';
   import CategoryPane from './CategoryPane.svelte';
+  import ExperiencePane from './ExperiencePane.svelte';
+  import SalaryPane from './SalaryPane.svelte';
+  import WorkPane from './WorkPane.svelte';
+  import PostedPane from './PostedPane.svelte';
+  import RelocationPane from './RelocationPane.svelte';
   import LocationPane from './LocationPane.svelte';
   import FilterModalShell from './FilterModalShell.svelte';
+  import { railEntryCount, selCount } from './railCounts';
+  import { searchHitSelection, splitAction } from './searchHitAction';
+  import type { FilterModalProps } from './FilterModal.props';
   import AiFilterButton from './AiFilterButton.svelte';
   import SavedSearches from '../SavedSearches.svelte';
 
-  // The job-search filter modal: a thin wrapper over FilterModalShell that supplies the
-  // job rail, the staged job filters, and the pane controls. The shell owns the chrome
-  // (rail, footer, deferred apply); this file owns only what's job-specific.
-  //
-  // Reusable beyond the standalone list: `railKeys` restricts which rail panes show
-  // (e.g. Specialization + Skills for a profile); `applyLabel`/`onApply` give the footer
-  // a custom label and action (e.g. "Save" → persist a profile); `canApply` gates it.
+  // The job-search filter modal (see FilterModalProps).
   let {
     store,
     seed,
@@ -51,48 +46,17 @@
     canApply,
     plain = false,
     savedSearches = false,
+    formerEmployersAvailable = false,
+    watchlistAvailable = false,
+    newHiringAvailable = false,
+    hideSeenAvailable = false,
     open = false,
     onClose,
     previewCount,
     stagedCounts,
     extra,
     matchAvailable = false,
-    minMatch = null,
-    onMinMatchChange,
-  }: {
-    store?: FilterStore;
-    seed?: JobFilters;
-    counts?: FacetCounts | null;
-    exclude?: string[];
-    railKeys?: string[];
-    // Show the "My filters" (saved searches) tab. Opt-in: the standalone job list enables
-    // it; reuse like the profile comparison modal leaves it off.
-    savedSearches?: boolean;
-    title?: string;
-    applyLabel?: string;
-    onApply?: (staged: StagedFilters) => void | Promise<void>;
-    canApply?: (f: JobFilters) => boolean;
-    // Plain-select reuse (e.g. the profile editor): drop the search-only exclude/match
-    // toggles so a facet value reads as a plain choice, not a filter.
-    plain?: boolean;
-    open?: boolean;
-    onClose: () => void;
-    previewCount?: (params: URLSearchParams) => Promise<number>;
-    // Live disjunctive facet counts for the staged selection — when supplied, every
-    // control shows counts that recompute as you pick (the job list). Absent for the
-    // analytics/swipe reuse, which keep the applied `counts` + total-only preview.
-    stagedCounts?: (params: URLSearchParams) => Promise<FacetCounts>;
-    // Extra content rendered above the pane, handed the staged store so it can edit it
-    // (e.g. the profile editor's "import skills from CV").
-    extra?: Snippet<[StagedFilters]>;
-    // The "Minimum skill match" slider atop the Skills pane: a client-only threshold
-    // over the viewer's own profile skills, not a JobFilters facet (the match percent
-    // depends on who's looking, so there's nothing to put in JobFilters/the URL — see
-    // JobsView's `minMatch`). Hidden unless the caller has a real percent to filter on.
-    matchAvailable?: boolean;
-    minMatch?: number | null;
-    onMinMatchChange?: (value: number | null) => void;
-  } = $props();
+  }: FilterModalProps = $props();
 
   const staged = new StagedFilters();
 
@@ -101,6 +65,19 @@
   // Gates the tab itself (visibleRail), its data warm-up, and the footer nudge that jumps
   // to it, so the jump never lands on a missing tab.
   const hasSavedTab = $derived(savedSearches && !railKeys);
+  const showHideSeen = $derived(hideSeenAvailable && !plain && isAuthenticated());
+  // The personal filters are applied by the search only: /jobs/facets ignores them, so a
+  // count or a facet distribution fetched with any staged would describe a wider set
+  // than "Show results" returns.
+  const personalStaged = $derived(
+    staged.value.formerEmployers ||
+      staged.value.watchlist ||
+      staged.value.newHiring ||
+      (showHideSeen && staged.value.hideSeen),
+  );
+  const showFormerEmployers = $derived(formerEmployersAvailable && !plain && isAuthenticated());
+  const showWatchlist = $derived(watchlistAvailable && !plain && isAuthenticated());
+  const showNewHiring = $derived(newHiringAvailable && !plain);
 
   // Warm the Telegram feature flag and the user's profile when the modal opens for a
   // signed-in user on the full job modal: the footer "save for TG alerts" nudge gates on
@@ -129,7 +106,9 @@
 
   // The footer nudge shows only when the My-filters tab exists (so the jump lands
   // somewhere), Telegram alerts are available, and there's a search worth saving.
-  const showSaveNudge = $derived(hasSavedTab && notifications.telegram.enabled && staged.active > 0);
+  const showSaveNudge = $derived(
+    hasSavedTab && notifications.telegram.enabled && queryNarrows(savedSearchQuery(staged.value)),
+  );
 
   // The "My filters" (saved searches) tab. It heads the rail on the full job modal, but
   // not when the caller restricts the rail to a facet subset (e.g. the profile modal),
@@ -141,66 +120,17 @@
   // and a 'facet' entry is hidden when its param is excluded (e.g. Company on a company page).
   const visibleRail = $derived([
     ...(hasSavedTab ? [SAVED_ENTRY] : []),
-    ...RAIL.filter(
-      (e) => (!railKeys || railKeys.includes(e.key)) && !(e.facetParam && exclude.includes(e.facetParam)),
-    ),
+    ...RAIL.filter((e) => (!railKeys || railKeys.includes(e.key)) && !(e.facetParam && exclude.includes(e.facetParam))),
   ]);
 
-  // The clearance control's three states. It is not a FACETS entry (it filters on a
-  // single boolean attribute, not a value vocabulary), so its options live here rather
-  // than in the facet registry.
-  const CLEARANCE_OPTIONS: { value: ClearanceFilter; label: string }[] = [
-    { value: 'any', label: 'Any' },
-    { value: 'hide', label: 'Hide' },
-    { value: 'only', label: 'Only' },
-  ];
-
-  const jobCollectionValues = JOB_COLLECTION.map((o) => o.value);
-  const employerCredentialValues = EMPLOYER_CREDENTIALS.map((o) => o.value);
-
-  // Values selected for one facet — included plus excluded — so the rail count reflects
-  // any staged selection regardless of sign. `values`, when passed, scopes the count to
-  // just that subset — for a param split across two panes (see ChipFacet's `options`
-  // override), so a badge doesn't count values shown under a different tab.
-  function selCount(f: JobFilters, param: string, values?: string[]): number {
-    const st = f.facets[param];
-    if (!st) return 0;
-    if (!values) return st.include.length + st.exclude.length;
-    const allowed = new Set(values);
-    return st.include.filter((v) => allowed.has(v)).length + st.exclude.filter((v) => allowed.has(v)).length;
-  }
-
   function entryCount(e: RailEntry): number {
-    const f = staged.value;
-    if (e.kind === 'category') return selCount(f, 'category') + selCount(f, 'ai_archetype');
-    if (e.kind === 'experience')
-      return selCount(f, 'seniority') + selCount(f, 'role_type') + (f.experienceYearsMax != null ? 1 : 0);
-    if (e.kind === 'location') return selCount(f, 'regions') + selCount(f, 'countries') + selCount(f, 'cities');
-    if (e.kind === 'salary')
-      return selCount(f, 'salary_currency') + (f.salaryMin != null || f.salaryMax != null ? 1 : 0);
-    if (e.kind === 'work') return selCount(f, 'work_mode') + selCount(f, 'employment_type');
-    if (e.kind === 'industry')
-      return selCount(f, 'domains') + selCount(f, 'company_type') + selCount(f, 'collections', jobCollectionValues);
-    if (e.kind === 'language') return selCount(f, 'english_level') + selCount(f, 'posting_language');
-    if (e.kind === 'relocation')
-      return (
-        selCount(f, 'relocation') +
-        (f.visa ? 1 : 0) +
-        (f.hideAIInterview ? 1 : 0) +
-        (f.autoApplyAvailable ? 1 : 0) +
-        (f.clearance !== 'any' ? 1 : 0) +
-        selCount(f, 'collections', employerCredentialValues)
-      );
-    if (e.kind === 'posted')
-      return (
-        (f.postedWithinDays != null ? 1 : 0) +
-        (f.openWithinDays != null ? 1 : 0) +
-        selCount(f, 'reality')
-      );
-    // The Minimum skill match threshold lives at the top of the Skills pane, so it
-    // counts toward that tab's badge alongside the skills facet selections.
-    if (e.key === 'skills') return selCount(f, 'skills') + (minMatch != null ? 1 : 0);
-    return selCount(f, e.facetParam ?? e.key);
+    return railEntryCount(e, staged.value, {
+      showHideSeen,
+      matchAvailable,
+      showFormerEmployers,
+      showWatchlist,
+      showNewHiring,
+    });
   }
 
   const englishDef = FACETS.find((d) => d.param === 'english_level');
@@ -219,49 +149,146 @@
   async function apply() {
     if (onApply) {
       await onApply(staged);
-      return;
+    } else if (store) {
+      staged.commit(store);
     }
-    if (store) staged.commit(store);
   }
 
   const applyDisabled = $derived(canApply ? !canApply(staged.value) : false);
+  // Read straight from the runtime env rather than threaded through a prop: five callers
+  // mount this modal and none of them has an opinion about the flag.
+  const openWithinAvailable = openWithinEnabled({ PUBLIC_OPEN_WITHIN });
+
+  let filterQuery = $state('');
+  const specializationHint = $derived.by(() => {
+    const q = filterQuery.trim().toLowerCase();
+    return q.length >= 2 && ('specialization'.startsWith(q) || 'specializations'.startsWith(q));
+  });
+  let remoteHits = $state<FilterSearchHit[]>([]);
+  const searchItems = $derived<FilterSearchHit[]>([
+    ...(hasSavedTab
+      ? [
+          {
+            id: 'jump:saved:My filters',
+            label: 'My filters',
+            group: 'My filters',
+            railKey: 'saved',
+            railLabel: 'My filters',
+            aliases: ['saved searches'],
+          },
+        ]
+      : []),
+    ...jobFilterSearchItems({
+      exclude,
+      railKeys,
+      openWithin: openWithinAvailable,
+      formerEmployers: showFormerEmployers,
+      watchlist: showWatchlist,
+      hideSeen: showHideSeen,
+    }),
+    ...remoteHits,
+  ]);
+
+  $effect(() => {
+    const q = filterQuery.trim();
+    const wantCompany =
+      open &&
+      q.length >= FILTER_SEARCH_MIN_QUERY &&
+      !exclude.includes('company_slug') &&
+      (!railKeys || railKeys.includes('company_slug'));
+    const wantCities =
+      open &&
+      q.length >= FILTER_SEARCH_MIN_QUERY &&
+      !exclude.includes('cities') &&
+      (!railKeys || railKeys.includes('location'));
+    if (!wantCompany && !wantCities) {
+      if (remoteHits.length > 0) remoteHits = [];
+      return;
+    }
+    if (remoteHits.length > 0) remoteHits = [];
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void Promise.all([
+        wantCompany ? companySearch(q).catch(() => []) : Promise.resolve([]),
+        wantCities ? searchCities(q).catch(() => []) : Promise.resolve([]),
+      ]).then(([companies, cities]) => {
+        if (cancelled) return;
+        remoteHits = [
+          ...companies.slice(0, 8).map((company) => ({
+            id: `company_slug:company_slug:${company.value}`,
+            label: company.label,
+            group: 'Company',
+            railKey: 'company_slug',
+            railLabel: 'Company',
+            param: 'company_slug',
+            value: company.value,
+          })),
+          ...cities.slice(0, 8).map((city) => ({
+            id: `location:cities:${city.value}`,
+            label: city.label,
+            group: 'City',
+            railKey: 'location',
+            railLabel: 'Location',
+            param: 'cities',
+            value: city.value,
+          })),
+        ];
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  });
+
+  const searchSelection = (hit: FilterSearchHit) => searchHitSelection(hit, staged.value, plain);
+
+  function onSearchToggle(hit: FilterSearchHit) {
+    const action = splitAction(hit.action);
+    switch (action?.kind) {
+      case 'former-employers':
+        if (showFormerEmployers) staged.setFormerEmployers(!staged.value.formerEmployers);
+        return;
+      case 'watchlist':
+        if (showWatchlist) staged.setWatchlist(!staged.value.watchlist);
+        return;
+      case 'hide-seen':
+        if (showHideSeen) staged.setHideSeen(!staged.value.hideSeen);
+        return;
+      case 'visa':
+        staged.setVisa(!staged.value.visa);
+        return;
+      case 'hide-ai':
+        staged.setHideAIInterview(!staged.value.hideAIInterview);
+        return;
+      case 'auto-apply':
+        staged.setAutoApplyAvailable(!staged.value.autoApplyAvailable);
+        return;
+      case 'short-apply':
+        staged.setApplyQuestionsMax(staged.value.applyQuestionsMax != null ? null : SHORT_APPLICATION_MAX);
+        return;
+      case 'posted':
+        staged.setPostedWithinDays(staged.value.postedWithinDays === Number(action.rest) ? null : Number(action.rest));
+        return;
+      case 'open':
+        staged.setOpenWithinDays(staged.value.openWithinDays === Number(action.rest) ? null : Number(action.rest));
+        return;
+      case 'experience':
+        staged.setExperienceYearsMax(
+          staged.value.experienceYearsMax === Number(action.rest) ? null : Number(action.rest),
+        );
+        return;
+    }
+    if (!hit.param || hit.value == null) return;
+    const excludable = !plain && (FACETS.find((d) => d.param === hit.param)?.excludable ?? false);
+    if (excludable) staged.cycle(hit.param, hit.value);
+    else staged.pick(hit.param, hit.value);
+  }
 
   // Whether this modal offers the "describe your filters in words" entry point. It needs
   // a live store to write into, and it makes no sense in `plain` reuse (the profile
   // editor), where a facet value is a plain choice rather than a search.
   const showAiEntry = $derived(Boolean(store) && !plain);
-
-  // A non-preset value (hand-edited URL) has no exact stop, so it reads as "Any"
-  // (the rightmost stop) rather than snapping to "Today".
-  const freshnessIndex = $derived.by(() => {
-    const i = FRESHNESS_PRESETS.findIndex((p) => p.days === staged.value.postedWithinDays);
-    return i < 0 ? FRESHNESS_PRESETS.length - 1 : i;
-  });
-
-  // The first-seen bound rides the same stops and the same snap-to-Any rule. Read
-  // straight from the runtime env rather than threaded through a prop: five callers
-  // mount this modal and none of them has an opinion about the flag.
-  const openWithinAvailable = openWithinEnabled(env);
-  const openIndex = $derived.by(() => {
-    const i = FRESHNESS_PRESETS.findIndex((p) => p.days === staged.value.openWithinDays);
-    return i < 0 ? FRESHNESS_PRESETS.length - 1 : i;
-  });
-
-  // Same snap-to-Any rule as freshness above: an off-preset bound (hand-edited or
-  // shared URL) has no exact stop, so the handle rests on the rightmost one. The
-  // LABEL still reports the real bound — see experienceLabel — so the two do not
-  // agree here on purpose: the handle says "no stop matches", the text says what
-  // is actually filtering.
-  const experienceIndex = $derived.by(() => {
-    const i = EXPERIENCE_PRESETS.findIndex((p) => p.years === staged.value.experienceYearsMax);
-    return i < 0 ? EXPERIENCE_PRESETS.length - 1 : i;
-  });
-
-  // "No ceiling" is a stop of its own, one step past the highest real bound — the
-  // shape of the "Any" stop on the experience and freshness sliders. Letting
-  // SALARY_MAX double as it would make SALARY_MAX unreachable as a ceiling, and,
-  // since the thumbs stop a step apart, as a floor too.
-  const SALARY_NO_CEILING = SALARY_MAX + SALARY_STEP;
 </script>
 
 <FilterModalShell
@@ -278,12 +305,16 @@
   {applyDisabled}
   {applyLabel}
   {previewCount}
-  countsFetch={stagedCounts}
+  countsFetch={personalStaged ? undefined : stagedCounts}
   {pane}
   headerAction={showProfileAction ? profileAction : undefined}
   {titleHint}
   extra={extra || showAiEntry ? aboveThePane : undefined}
   {footerNote}
+  {searchItems}
+  {onSearchToggle}
+  {searchSelection}
+  bind:filterQuery
 />
 
 <!-- Most facets are three-state (off / include / exclude); one quiet hint in the
@@ -298,7 +329,7 @@
     <button
       type="button"
       aria-label="How filters work"
-      class="flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground"
+      class="relative flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-1 hover:text-foreground"
     >
       <Info class="size-3.5" aria-hidden="true" />
     </button>
@@ -319,7 +350,7 @@
     <button
       type="button"
       onclick={applyProfileOrSignIn}
-      class="flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-brand-foreground transition-opacity hover:opacity-90"
+      class="flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-brand-foreground transition-opacity hover:opacity-90 shadow-sm"
     >
       <UserRound class="size-4 shrink-0" aria-hidden="true" />
       Apply my profile
@@ -370,113 +401,136 @@
   {/if}
 {/snippet}
 
+<!-- A specialization or skill search that matches nothing hands the term to /dictionary, where
+     a signed-in visitor can ask for it to be added; the link under each pane opens the same
+     page empty. -->
+{#snippet unrecognized(noun: string, param: 'specialization' | 'skill', term: string)}
+  <p class="py-1 text-sm text-muted-foreground">
+    No {noun} matches “{term}”.
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d /dictionary plus a query string -->
+    <a
+      href={`${resolve('/dictionary')}?${new URLSearchParams({ [param]: term })}`}
+      class="font-medium text-foreground underline underline-offset-4">Help us recognize it</a
+    ><!-- eslint-enable svelte/no-navigation-without-resolve -->
+  </p>
+{/snippet}
+{#snippet unrecognizedRole(term: string)}{@render unrecognized('specialization', 'specialization', term)}{/snippet}
+{#snippet unrecognizedSkill(term: string)}{@render unrecognized('skill', 'skill', term)}{/snippet}
+
+{#snippet recognizeLink(noun: string, query: string)}
+  <!-- eslint-disable svelte/no-navigation-without-resolve -- resolve()d /dictionary plus a query string -->
+  <a
+    href={`${resolve('/dictionary')}${query}`}
+    class="mt-6 inline-block text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+  >
+    Can't find your {noun}? Help us recognize it →
+  </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
+{/snippet}
+
 {#snippet pane(entry: RailEntry, live: FacetCounts | null)}
-  {@const c = live ?? counts}
+  {@const c = personalStaged ? null : (live ?? counts)}
   {#if entry.kind === 'saved'}
     <SavedSearches store={staged} />
   {:else if entry.kind === 'category'}
-    <CategoryPane store={staged} {plain} counts={c} />
+    <CategoryPane store={staged} {plain} counts={c} empty={unrecognizedRole} hintSearch={specializationHint} />
     {#if !exclude.includes('ai_archetype')}
       {@const aiArchetypeDef = facetDefFor('ai_archetype')}
       {#if aiArchetypeDef}
         <div class="mt-6"><FacetSection def={aiArchetypeDef} store={staged} counts={c} expand /></div>
       {/if}
     {/if}
+    {@render recognizeLink('role', '')}
   {:else if entry.kind === 'location'}
     <LocationPane store={staged} counts={c} />
   {:else if entry.kind === 'facet'}
     {@const def = facetDefFor(entry.facetParam)}
+    {#if entry.key === 'company_slug' && showFormerEmployers}
+      <div class="mb-6">
+        <label class="flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            class="size-4 rounded border-border"
+            checked={staged.value.formerEmployers}
+            onchange={(e) => staged.setFormerEmployers(e.currentTarget.checked)}
+          />
+          <span>Hiring again</span>
+        </label>
+        <p class="mt-1 text-xs text-muted-foreground">Only jobs at companies you have worked at and left.</p>
+      </div>
+    {/if}
+    {#if entry.key === 'company_slug' && showNewHiring}
+      <div class="mb-6">
+        <label class="flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            class="size-4 rounded border-border"
+            checked={staged.value.newHiring}
+            onchange={(e) => staged.setNewHiring(e.currentTarget.checked)}
+          />
+          <span>Just started hiring</span>
+        </label>
+        <p class="mt-1 text-xs text-muted-foreground">
+          Only jobs at companies that had nothing open for 90 days and began hiring this month.
+        </p>
+      </div>
+    {/if}
+    {#if entry.key === 'company_slug' && showWatchlist}
+      <div class="mb-6">
+        <label class="flex cursor-pointer items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            class="size-4 rounded border-border"
+            checked={staged.value.watchlist}
+            onchange={(e) => staged.setWatchlist(e.currentTarget.checked)}
+          />
+          <span>Your watchlist</span>
+        </label>
+        <p class="mt-1 text-xs text-muted-foreground">Only jobs at the companies you follow.</p>
+      </div>
+    {/if}
     {#if entry.key === 'skills' && matchAvailable}
-      <!-- Client-only post-filter (see `minMatch`/`onMinMatchChange` props): re-filters
-           the already-fetched page in memory, so it applies immediately, no debounce. -->
+      <!-- Under best match the server applies `minSkillMatch` across the catalogue; under any
+           other ordering it narrows the fetched page in memory, so the footer's count does not move. -->
       <div class="mb-2 flex items-center justify-between">
         <h3 class="text-sm font-semibold tracking-tight">Minimum skill match</h3>
-        <span class="text-xs font-medium text-muted-foreground">{minMatch != null ? `${minMatch}%+` : 'Any'}</span>
+        <span class="text-xs font-medium text-muted-foreground"
+          >{staged.value.minSkillMatch != null ? `${staged.value.minSkillMatch}%+` : 'Any'}</span
+        >
       </div>
       <input
         type="range"
         min="0"
         max="100"
         step="5"
-        value={minMatch ?? 0}
-        oninput={(e) => onMinMatchChange?.(Number(e.currentTarget.value) || null)}
+        value={staged.value.minSkillMatch ?? 0}
+        oninput={(e) => staged.setMinSkillMatch(Number(e.currentTarget.value) || null)}
         aria-label="Minimum skill match"
-        class="mb-6 w-full accent-primary"
+        aria-valuetext={staged.value.minSkillMatch != null ? `${staged.value.minSkillMatch}% or more` : 'Any'}
+        class="mb-6 h-6 w-full accent-primary"
       />
     {/if}
-    {#if def}<FacetSection {def} store={staged} counts={c} expand />{/if}
+    {#if entry.key === 'source'}
+      <!-- The kind of source sits above the source picker: "everything but aggregators"
+           is one pill here, where it would be a hundred source exclusions below. -->
+      <div class="mb-6"><ChipFacet store={staged} param="source_type" label="Source type" counts={c} /></div>
+    {/if}
+    {#if def}<FacetSection
+        {def}
+        store={staged}
+        counts={c}
+        expand
+        empty={entry.key === 'skills' ? unrecognizedSkill : undefined}
+      />{/if}
+    {#if entry.key === 'skills'}{@render recognizeLink('skill', '?tab=skill')}{/if}
+    {#if entry.key === 'perks'}
+      <p class="mt-2 text-xs text-muted-foreground">Based on job descriptions — not every employer lists every perk.</p>
+    {/if}
   {:else if entry.kind === 'salary'}
-    <ChipFacet store={staged} param="salary_currency" label="Currency" counts={c} />
-    <div class="mb-2 mt-6 flex items-center justify-between">
-      <h3 class="text-sm font-semibold tracking-tight">Salary range</h3>
-      <span class="text-xs font-medium text-muted-foreground"
-        >{salaryLabel(staged.value.salaryMin, staged.value.salaryMax)}</span
-      >
-    </div>
-    <!-- Each end of the track is "no bound", so a thumb parked there writes nothing. -->
-    <RangeSlider
-      min={0}
-      max={SALARY_NO_CEILING}
-      step={SALARY_STEP}
-      lo={staged.value.salaryMin ?? 0}
-      hi={staged.value.salaryMax ?? SALARY_NO_CEILING}
-      loLabel="Minimum salary"
-      hiLabel="Maximum salary"
-      onLo={(n) => staged.setSalaryMin(n > 0 ? n : null)}
-      onHi={(n) => staged.setSalaryMax(n < SALARY_NO_CEILING ? n : null)}
-    />
-    <!-- The API bounds each end of a posting's own range (its minimum from below, its
-         maximum from above), so a posting paying 90,000–160,000 is outside a
-         100,000–150,000 search. Said up front, for the same reason as the experience
-         note: a count that drops without explanation reads as a broken filter. -->
-    <p class="mt-2 text-xs text-muted-foreground">
-      Matches postings whose stated salary range falls entirely within these bounds.
-    </p>
+    <SalaryPane store={staged} counts={c} />
   {:else if entry.kind === 'experience'}
-    {@const showSeniority = !exclude.includes('seniority')}
-    {@const showRoleType = !exclude.includes('role_type')}
-    {#if showSeniority}
-      <ChipFacet store={staged} param="seniority" label="Seniority" counts={c} />
-    {/if}
-    <!-- Directly beneath seniority on purpose: the two are the axes users conflate.
-         "Lead" reads to many as a management grade, while in this catalogue it names
-         the IC ladder — of the 116,893 postings at seniority=lead, only 3,303 carry
-         any management marker. Adjacency is what makes them read as two questions. -->
-    {#if showRoleType}
-      <div class:mt-6={showSeniority}>
-        <ChipFacet store={staged} param="role_type" label="Role type" counts={c} />
-      </div>
-    {/if}
-    <div class:mt-6={showSeniority || showRoleType}>
-      <div class="mb-2 flex items-center justify-between">
-        <h3 class="text-sm font-semibold tracking-tight">Years of experience</h3>
-        <span class="text-xs font-medium text-muted-foreground"
-          >{experienceLabel(staged.value.experienceYearsMax)}</span
-        >
-      </div>
-      <input
-        type="range"
-        min="0"
-        max={EXPERIENCE_PRESETS.length - 1}
-        step="1"
-        value={experienceIndex}
-        oninput={(e) => staged.setExperienceYearsMax(EXPERIENCE_PRESETS[Number(e.currentTarget.value)]?.years ?? null)}
-        aria-label="Maximum years of experience"
-        class="w-full accent-primary"
-      />
-      <!-- Roughly half the catalogue states no experience requirement at all, and a
-           bound excludes every one of those postings. Shown permanently rather than
-           only once bounded: a result count that collapses without explanation is
-           read as a broken filter, and by then the user has already been misled. The
-           sentence is therefore about what SETTING a bound does, so it stays true at
-           the unbounded "Any" stop instead of describing a filter that is not on. -->
-      <p class="mt-2 text-xs text-muted-foreground">
-        Setting a limit matches only postings that state an experience requirement — about half of them.
-      </p>
-    </div>
+    <ExperiencePane store={staged} counts={c} {exclude} />
   {:else if entry.kind === 'work'}
-    <ChipFacet store={staged} param="work_mode" label="Work format" counts={c} />
-    <div class="mt-6"><ChipFacet store={staged} param="employment_type" label="Employment type" counts={c} /></div>
+    <WorkPane store={staged} counts={c} />
   {:else if entry.kind === 'industry'}
     <ChipFacet store={staged} param="domains" label="Industry" counts={c} />
     <div class="mt-6"><ChipFacet store={staged} param="company_type" label="Company type" counts={c} /></div>
@@ -485,119 +539,12 @@
     </div>
   {:else if entry.kind === 'language'}
     {#if englishDef}<FacetSection def={englishDef} store={staged} counts={c} expand />{/if}
-    <div class="mt-4">{#if postingDef}<FacetSection def={postingDef} store={staged} counts={c} expand />{/if}</div>
+    <div class="mt-4">
+      {#if postingDef}<FacetSection def={postingDef} store={staged} counts={c} expand />{/if}
+    </div>
   {:else if entry.kind === 'relocation'}
-    <ChipFacet store={staged} param="relocation" label="Relocation" counts={c} />
-    <div class="mt-6">
-      <ChipFacet
-        store={staged}
-        param="collections"
-        label="Employer credentials"
-        counts={c}
-        options={EMPLOYER_CREDENTIALS}
-      />
-    </div>
-    <h3 class="mb-2 mt-6 text-sm font-semibold tracking-tight">Visa</h3>
-    <label class="flex cursor-pointer items-center gap-2 text-sm">
-      <input
-        type="checkbox"
-        class="size-4 rounded border-border"
-        checked={staged.value.visa}
-        onchange={(e) => staged.setVisa(e.currentTarget.checked)}
-      />
-      <span>Offers visa sponsorship</span>
-    </label>
-    <!-- Stated as what it hides, not as a judgement. The badge names the practice and
-         its report count; this is only the way to act on it. -->
-    <label class="flex cursor-pointer items-center gap-2 text-sm">
-      <input
-        type="checkbox"
-        class="size-4 rounded border-border"
-        checked={staged.value.hideAIInterview}
-        onchange={(e) => staged.setHideAIInterview(e.currentTarget.checked)}
-      />
-      <span>Hide employers reported to interview with AI</span>
-    </label>
-    <h3 class="mb-2 mt-6 text-sm font-semibold tracking-tight">Auto-apply</h3>
-    <label class="flex cursor-pointer items-center gap-2 text-sm">
-      <input
-        type="checkbox"
-        class="size-4 rounded border-border"
-        checked={staged.value.autoApplyAvailable}
-        onchange={(e) => staged.setAutoApplyAvailable(e.currentTarget.checked)}
-      />
-      <span>Auto-apply available</span>
-    </label>
-    <p class="mt-1 text-xs text-muted-foreground">
-      Best-effort — successful submission isn't guaranteed.
-    </p>
-    <h3 class="mb-2 mt-6 text-sm font-semibold tracking-tight">Security clearance</h3>
-    <div class="inline-flex overflow-hidden rounded-md border border-border" role="group">
-      {#each CLEARANCE_OPTIONS as opt (opt.value)}
-        <button
-          type="button"
-          class="px-3 py-1.5 text-sm transition-colors {staged.value.clearance === opt.value
-            ? 'bg-primary text-primary-foreground'
-            : 'bg-background hover:bg-muted'}"
-          aria-pressed={staged.value.clearance === opt.value}
-          onclick={() => staged.setClearance(opt.value)}
-        >
-          {opt.label}
-        </button>
-      {/each}
-    </div>
-    <p class="mt-2 text-xs text-muted-foreground">
-      Government vetting — UK SC/DV, US Secret/TS-SCI, AU NV1. Only is for candidates who
-      already hold one.
-    </p>
+    <RelocationPane store={staged} counts={c} clearancePicked={selCount(staged.value, 'clearance_levels')} />
   {:else if entry.kind === 'posted'}
-    <!-- Two bounds over one set of stops, each labelled for WHOSE date it reads. They
-         agree on most postings, which is exactly why the labels matter: where they
-         disagree is where a board has restated its posting date, and that is the case
-         the second bound was added for. `Open within` leads because it is the one no
-         source can rewrite. -->
-    {#if openWithinAvailable}
-      <div class="mb-2 flex items-center justify-between">
-        <h3 class="text-sm font-semibold tracking-tight">Open within</h3>
-        <span class="text-xs font-medium text-muted-foreground">{freshnessLabel(staged.value.openWithinDays)}</span>
-      </div>
-      <input
-        type="range"
-        min="0"
-        max={FRESHNESS_PRESETS.length - 1}
-        step="1"
-        value={openIndex}
-        oninput={(e) => staged.setOpenWithinDays(FRESHNESS_PRESETS[Number(e.currentTarget.value)]?.days ?? null)}
-        aria-label="Open within"
-        class="w-full accent-primary"
-      />
-      <p class="mt-2 text-xs text-muted-foreground">How long the posting has been here.</p>
-    {/if}
-    <div class="mb-2 flex items-center justify-between" class:mt-6={openWithinAvailable}>
-      <h3 class="text-sm font-semibold tracking-tight">Posted within</h3>
-      <span class="text-xs font-medium text-muted-foreground">{freshnessLabel(staged.value.postedWithinDays)}</span>
-    </div>
-    <input
-      type="range"
-      min="0"
-      max={FRESHNESS_PRESETS.length - 1}
-      step="1"
-      value={freshnessIndex}
-      oninput={(e) => staged.setPostedWithinDays(FRESHNESS_PRESETS[Number(e.currentTarget.value)]?.days ?? null)}
-      aria-label="Posted within"
-      class="w-full accent-primary"
-    />
-    {#if openWithinAvailable}
-      <p class="mt-2 text-xs text-muted-foreground">
-        The date the board states. Some boards restate it on every crawl.
-      </p>
-    {/if}
-    <!-- Under the age bound, not in a pane of its own: the reality classes answer the
-         same question the slider does, and the age is most of what makes a posting read
-         as evergreen. -->
-    <div class="mt-6"><ChipFacet store={staged} param="reality" label="Posting reality" counts={c} /></div>
-    <p class="mt-2 text-xs text-muted-foreground">
-      Evergreen postings sit open permanently rather than for one opening.
-    </p>
+    <PostedPane store={staged} counts={c} {showHideSeen} {openWithinAvailable} />
   {/if}
 {/snippet}

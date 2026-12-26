@@ -13,16 +13,16 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func buildCVAppearanceDefaultsApp(h *cvHandlers, iss *auth.Issuer) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	saved := auth.RequireAuth(iss, testVersions)
-	app.Get("/api/v1/me/cv-appearance-defaults", saved, h.GetCVAppearanceDefaults)
-	app.Put("/api/v1/me/cv-appearance-defaults", saved, h.SetCVAppearanceDefaults)
+	app.Get("/api/v1/me/cv-appearance-defaults", saved, cvContract(h))
+	app.Put("/api/v1/me/cv-appearance-defaults", saved, cvContract(h))
 	return app
 }
 

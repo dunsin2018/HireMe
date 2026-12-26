@@ -1,13 +1,12 @@
 package normalize
 
 import (
+	"slices"
 	"strings"
-	"unicode"
 )
 
 // legalSuffixes are the corporate-form words dropped from the tail of a company name before
-// two names are compared. This is the module's ONLY such list — three packages used to keep
-// their own and disagreed, silently, in both directions.
+// two names are compared. This is the module's ONLY such list.
 //
 // Matched as whole trailing WORDS reduced to their ASCII letters, so one entry covers every
 // spelling of a form: "bv" catches "BV", "B.V." and "b.v.". That is also why there is no entry
@@ -17,12 +16,35 @@ import (
 // A TOKEN EARNS ITS PLACE IN THE DATA, not by looking safe. The test is not whether a word
 // seems dangerous but whether stripping it lands on a DIFFERENT existing employer:
 //
-//   - "co" was once excluded for colliding with ordinary words. All 297 catalogue companies
-//     whose slug ends in it are "& Co." forms, and of the 25 largest merges the wider tokens
-//     produce, every one lands on the right employer (Accenture GmbH → Accenture, Goldman
-//     Sachs & Co. → Goldman Sachs).
-//   - "pte" is small — 7 companies — and earns its place on one of them: without it,
-//     "epam systems pte. ltd." keys apart from the EPAM Systems that holds 1,172 open jobs.
+//   - "co" is listed: every catalogue slug ending in it is an "& Co." form, and the wider
+//     tokens' merges land on the right employer (Accenture GmbH → Accenture, Goldman Sachs &
+//     Co. → Goldman Sachs).
+//   - "pte" is listed: without it "epam systems pte. ltd." keys apart from EPAM Systems.
+//   - "pvt" is the South-Asian private-company form and nothing else; without it "Zoho
+//     Corporation Pvt" keys apart from Zoho.
+//   - The European and Latin-American forms on the second line each keyed apart from their
+//     own employer (Microsoft s.r.o., Accenture Kft., JYSK d.o.o., Airbus S.A.S., Accenture
+//     LTDA, Davita SAS). The wrong merges they produce are the generic-name kind every form
+//     risks ("Hit d.d." onto HIT Inc), not a word the form shares with ordinary names. LEFT
+//     OUT for exactly that: "ad" (the Serbian a.d., but "Canopy A&D" reads as it — the dotted
+//     "a.d." alone is a form, in [spelledForms]), "sc" (Mexican S.C., and the South Carolina
+//     at the end of a US place name), "pt" (Indonesian PT, and physical therapy), "sia" (a
+//     name).
+//     "oo" is the tail of the Polish "Sp. z o.o." — see [formQualifiers] for the rest of it.
+//   - The German forms on the last lines were measured on prod (2026-12-09) the same way:
+//     "gGmbH", the written-out "mbH" ("Gesellschaft für … mbH"), "KGaA", "OHG", "GbR" and the
+//     "(haftungsbeschränkt)" after "UG" each kept an employer apart from its own board
+//     (UnternehmerTUM gGmbH, Henkel AG & Co. KGaA, Computacenter AG & Co. oHG). The wrong
+//     merges are again the generic-name kind ("Integral gGmbH" onto Integral Ltd.). The
+//     umlaut is spelled three ways because letters drops it: "haftungsbeschrnkt".
+//     The cooperative "eG" is NOT here: in capitals it is Egypt ("Orange EG") — see [casedForms].
+//
+// A form whose letters alone are not distinctive is listed in [spelledForms] instead, matched
+// only as written: the Estonian "OÜ" reads "o" here, and the Serbian "a.d." reads "ad".
+//
+// "Private" is the same form written out, and it is NOT listed, because unlike "pvt" it is an
+// ordinary word: "Julius Baer Private" and "Private Equity Partners" are names, not forms. It
+// is stripped only as half of the compound "Private Limited" — see [formQualifiers].
 //
 // Two tails that look like they belong here and deliberately do not — they live in
 // [boardNameTails] instead, where over-trimming costs a lookup rather than an employer:
@@ -40,12 +62,19 @@ import (
 var legalSuffixes = map[string]struct{}{
 	"corporation": {}, "limited": {}, "gmbh": {}, "corp": {}, "llc": {}, "ltd": {},
 	"inc": {}, "incorporated": {}, "plc": {}, "llp": {}, "lp": {}, "cic": {}, "cio": {},
-	"srl": {}, "pty": {}, "pte": {}, "bv": {}, "nv": {}, "aps": {},
+	"srl": {}, "pty": {}, "pte": {}, "pvt": {}, "bv": {}, "nv": {}, "aps": {},
 	"ab": {}, "ag": {}, "kg": {}, "oy": {}, "sa": {}, "as": {}, "se": {}, "co": {},
+	"doo": {}, "jdoo": {}, "dd": {}, "sro": {}, "kft": {}, "zrt": {}, "nyrt": {}, "ood": {},
+	"eood": {}, "ead": {}, "shpk": {}, "oyj": {}, "asa": {}, "uab": {}, "ou": {}, "ehf": {},
+	"sl": {}, "ltda": {}, "lda": {}, "sas": {}, "sarl": {}, "sagl": {}, "bvba": {}, "ug": {},
+	"bhd": {}, "oo": {}, "ggmbh": {}, "mbh": {}, "kgaa": {}, "ohg": {}, "gbr": {},
+	"haftungsbeschrnkt": {}, "haftungsbeschraenkt": {}, "haftungsbeschrankt": {},
 }
 
 // CompanySlug is [Slug] with any trailing corporate forms removed: "Arch Capital Group Ltd."
-// becomes "arch-capital-group". An empty or untransliterable name yields "".
+// becomes "arch-capital-group". A Japanese form is the exception — it is moved to the tail as a
+// Latin mark rather than removed, "株式会社Speee" becoming "speee-kk"; [japaneseForms] argues
+// why. An empty or untransliterable name yields "".
 //
 // Stripping repeats rather than stopping at one match: compound forms are ordinary ("Acme
 // GmbH & Co. KG", "Atlassian Pty Ltd"), and a single pass would leave half the form behind.
@@ -56,7 +85,63 @@ var legalSuffixes = map[string]struct{}{
 //
 // A single-word name is never stripped: "Limited" stays "limited", because an empty slug
 // silently matches nothing while a visibly odd company row can be found and fixed.
-func CompanySlug(name string) string { return trimTail(name, IsLegalForm) }
+func CompanySlug(name string) string { return trimTail(name, IsLegalFormBefore, true) }
+
+// formQualifiers are the words that are a corporate form only as the first half of a compound,
+// directly before the form it qualifies: the Indian and Sri Lankan "Private Limited", and its
+// abbreviation "(P) Ltd".
+//
+// They cannot join [legalSuffixes], which strips a word wherever it ends a name, because both
+// are ordinary words in their own right. "Private" ends real names — "Julius Baer Private",
+// "William Blair - Private" — and stripping it there would fold a private bank onto its parent;
+// "(P)" alone ends "Milton Roy India (P)", where nothing says it is a form at all. Before a
+// stripped "Limited" neither reading is open: "Acme Private Limited" is a common company
+// form, and keying it at `acme-private` would split each one from its unsuffixed spelling.
+//
+// The qualified form must itself have been STRIPPED, not merely be the next word, so "Private
+// Bank" and "Private Limited Partners" keep their "Private".
+//
+// The same rule carries the other multi-word forms, each word keyed to the one it may precede:
+// the Malaysian "Sdn Bhd", and the Polish "Sp. z o.o." with its spelled-out "Spółka z o.o."
+// and the half-glued "Sp.z o.o.", and the German "gemeinnützige GmbH" — "gemeinnützig" alone
+// is an adjective ("Gemeinnützige Wohnungsgesellschaft"). Since each word needs the next one
+// already stripped, the walk takes "o.o.", then "z", then "Sp." — and "Generation Z" keeps its "Z". The spaced "o. o." is
+// closed up before the walk (see [CloseSpacedForms]). "Sp. z.o.o." and "Sp. zo.o." qualify
+// through their letters "zoo", but only once the dotted word has been stripped as a
+// [spelledForms] entry — a bare "Zoo" is never stripped, so "Sp zoo" is not reached.
+var formQualifiers = map[string]map[string]struct{}{
+	"private":        {"limited": {}, "ltd": {}},
+	"p":              {"limited": {}, "ltd": {}},
+	"sdn":            {"bhd": {}},
+	"z":              {"oo": {}},
+	"sp":             {"z": {}, "zoo": {}},
+	"spka":           {"z": {}, "zoo": {}}, // "Spółka", whose "ó" and "ł" the letters-only comparison drops
+	"spolka":         {"z": {}, "zoo": {}}, // the same word as sources write it in ASCII
+	"spz":            {"oo": {}},
+	"gemeinntzige":   {"gmbh": {}}, // "gemeinnützige", whose "ü" the letters-only comparison drops
+	"gemeinnuetzige": {"gmbh": {}},
+	"gemeinnutzige":  {"gmbh": {}},
+}
+
+// IsLegalFormBefore is [IsLegalForm] for a word read in its place: next is the word right after
+// it, which the caller has ALREADY stripped as a form ("" when word is the last word, or the
+// word after it was kept). It answers yes for everything IsLegalForm does, and for a
+// [formQualifiers] word standing directly before a form it qualifies.
+//
+// It is exported for the callers that walk a name's tail with their own word breaks and must
+// stay on the company key's vocabulary (merge-companies' nameWords, mailmatch's stripLegalForm,
+// collections' significantFields) — each after [CloseSpacedForms]:
+// a walk that asked IsLegalForm alone would leave "Private" behind where the key drops it.
+func IsLegalFormBefore(word, next string) bool {
+	if IsLegalForm(word) {
+		return true
+	}
+	if next == "" {
+		return false
+	}
+	_, qualified := formQualifiers[letters(word)][letters(next)]
+	return qualified
+}
 
 // boardNameTails are the tails an ATS board id drops that the company key must keep. They are
 // a SECOND vocabulary rather than entries in [legalSuffixes] because they are not corporate
@@ -94,41 +179,97 @@ func IsBoardNameTail(word string) bool {
 // live evidence — a slug that happens to be another employer's board is rejected by the probe
 // and the name gate, not accepted on the resemblance. It must never key a company.
 func BoardNameSlug(name string) string {
-	return trimTail(name, func(word string) bool { return IsLegalForm(word) || IsBoardNameTail(word) })
+	return trimTail(name, func(word, next string) bool {
+		return IsLegalFormBefore(word, next) || IsBoardNameTail(word)
+	}, false)
 }
 
 // trimTail is the shared walk under [CompanySlug] and [BoardNameSlug]: drop trailing words the
 // caller's vocabulary recognises, then slug what is left. The two differ only in that
 // vocabulary, and sharing the walk is what keeps their single-word and repeat rules identical.
-func trimTail(name string, isTail func(word string) bool) string {
-	words := strings.FieldsFunc(dropApostrophes(name), isWordBreak)
-	for len(words) > 1 && isTail(words[len(words)-1]) {
+//
+// keepJapaneseMark decides what becomes of a Japanese form cut from either end: the company key
+// keeps it as one Latin mark at the tail (see [japaneseForms]), a board-id guess drops it.
+//
+// isTail is asked about each word together with the word after it that the walk has just
+// dropped ("" for the last word), which is what lets a compound form like "Private Limited"
+// be recognised without either half being a form on its own.
+func trimTail(name string, isTail func(word, next string) bool, keepJapaneseMark bool) string {
+	rest, mark := trimJapaneseForms(name)
+	rest = CloseSpacedForms(rest)
+	words := strings.FieldsFunc(dropApostrophes(rest), isWordBreak)
+	next := ""
+	for len(words) > 1 && isTail(words[len(words)-1], next) {
+		next = words[len(words)-1]
 		words = words[:len(words)-1]
+	}
+	if keepJapaneseMark && mark != "" {
+		words = append(words, mark)
 	}
 	return Slug(strings.Join(words, " "))
 }
 
-// dropApostrophes removes the possessive/elision marks a name carries so they cannot become
-// word breaks in the key. "Kohl's" is one word and belongs at `kohls`, which is also what a
-// person types; [Slug] alone renders it `kohl-s`.
+// japaneseForms are the Japanese corporate forms, written out and abbreviated, each with the
+// Latin mark it becomes in the company key. They are a separate list from [legalSuffixes]
+// because they cannot be matched the same way: the letters-only comparison reduces a kanji
+// word to nothing, and Japanese writes no space between the form and the name, so
+// "株式会社サイバーエージェント" is a single word to the tail walk. They are matched as a
+// literal PREFIX or SUFFIX of the name — Japanese puts the form on either side
+// ("株式会社リクルート", "トヨタ自動車株式会社") — and both sides key alike.
 //
-// It matters more than it looks. Once the canonical slug is DERIVED from a name rather than
-// chosen among stored slugs, that artefact can no longer lose to the clean sibling spelling —
-// it elected `kohl-s` over `kohls` across 2,939 postings. Both the ASCII and the typographic
-// mark are covered, since sources use either.
-func dropApostrophes(name string) string {
-	return strings.NewReplacer("'", "", "\u2019", "", "\u02bc", "").Replace(name)
+// Without this list the form reached [Slug] whole and was romanised as Chinese (株式会社
+// became "zhu-shi-hui-she"), and one employer written with the form before and after its name
+// keyed as two.
+//
+// THE FORM IS KEPT AS A MARK, NOT DROPPED, unlike every Latin form — and the data is why. A
+// token earns its place by whether stripping it lands on a DIFFERENT employer, and these fail
+// that test where the Latin ones pass it: once the form is gone, a small Japanese firm's name
+// romanises into a short Latin word some unrelated company already owns. Dropping it put
+// Japanese companies on someone else's key — 株式会社タケダ on Takeda's, 株式会社COMPASS on
+// Compass's, 株式会社Walk on a Danish ApS. `takeda-kk` keeps the variants of one Japanese
+// employer together and every foreign namesake apart.
+//
+// One mark per form, because the forms are different legal entities: 有限会社Foo and
+// 株式会社Foo are not one company spelled two ways.
+//
+// Only the business forms. The non-profit and institutional ones (医療法人, 学校法人,
+// 一般社団法人) are deliberately absent: they compound ("社会医療法人社団") in ways a literal
+// list does not cover.
+var japaneseForms = []struct{ form, mark string }{
+	{"株式会社", "kk"}, {"(株)", "kk"}, {"（株）", "kk"}, {"㈱", "kk"},
+	{"有限会社", "yk"}, {"(有)", "yk"}, {"（有）", "yk"}, {"㈲", "yk"},
+	{"合同会社", "gk"}, {"(同)", "gk"}, {"（同）", "gk"},
+	{"合名会社", "gmk"}, {"合資会社", "gsk"},
 }
 
-// isWordBreak reports whether a rune separates two words of a company name. Everything [Slug]
-// would drop separates, EXCEPT "." and "/" — those two live inside the very forms this is
-// looking for ("B.V.", "A/S"), so splitting on them would hide the form instead of finding it.
+// trimJapaneseForms cuts [japaneseForms] from either end of a name, repeatedly, with the spaces
+// around them — half-width and the full-width U+3000 that Japanese text uses — and returns
+// what is left with the mark of the first form it cut ("" when it cut none).
 //
-// Whitespace alone is not enough: "Sun Technologies,Inc." is how aggregators routinely write
-// the name, and 13,730 companies in the catalogue carry a form with no space before it.
-// Splitting here rather than on Slug's output is also what keeps "Foo.com" one word.
-func isWordBreak(r rune) bool {
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '/'
+// Like the tail walk, it never empties a name: "株式会社" alone is returned as it is, unmarked,
+// because an empty slug silently matches nothing while a visibly odd row can be found and fixed.
+func trimJapaneseForms(name string) (rest, mark string) {
+	const spaces = " \t\u3000"
+	name = strings.Trim(name, spaces)
+	for {
+		trimmed, cut := name, ""
+		for _, f := range japaneseForms {
+			if r, ok := strings.CutPrefix(trimmed, f.form); ok {
+				trimmed, cut = r, f.mark
+			}
+			if r, ok := strings.CutSuffix(trimmed, f.form); ok {
+				trimmed, cut = r, f.mark
+			}
+		}
+		trimmed = strings.Trim(trimmed, spaces)
+		if trimmed == name || trimmed == "" {
+			return name, mark
+		}
+		if mark == "" {
+			mark = cut
+		}
+		name = trimmed
+	}
 }
 
 // IsLegalForm reports whether a single word of a company name is a corporate form ("Ltd.",
@@ -139,8 +280,20 @@ func isWordBreak(r rune) bool {
 // and must not use [CompanySlug]'s word breaks, which split "T-Mobile" in two and would make
 // a single-token name look specific enough to skip its headquarters check.
 func IsLegalForm(word string) bool {
-	_, ok := legalSuffixes[letters(word)]
-	return ok
+	if slices.ContainsFunc(japaneseForms, func(f struct{ form, mark string }) bool { return f.form == word }) {
+		return true
+	}
+	if _, ok := legalSuffixes[letters(word)]; ok {
+		return true
+	}
+	bare := strings.TrimFunc(word, notLetter)
+	if _, ok := spelledForms[strings.ToLower(bare)]; ok {
+		return true
+	}
+	if _, ok := casedForms[bare]; ok {
+		return true
+	}
+	return isGluedForms(word)
 }
 
 // letters lowercases a word down to its ASCII letters, so the punctuated and bare spellings

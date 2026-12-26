@@ -15,10 +15,13 @@ import {
   Bell,
   Briefcase,
   Building2,
+  CalendarDays,
   ChartColumn,
   Compass,
+  GalleryHorizontal,
   Info,
   Layers,
+  ListChecks,
   MessagesSquare,
   Radar,
   TrendingUp,
@@ -26,7 +29,7 @@ import {
   Wand,
 } from '@lucide/svelte';
 import type { LucideIcon } from '@lucide/svelte';
-import type { Pathname } from '$app/types';
+import type { Pathname } from '#lib/pathname.js';
 
 export type SiteNavItem = {
   /** SvelteKit's own union of this app's route paths, not a string — so a destination
@@ -38,12 +41,21 @@ export type SiteNavItem = {
   icon: LucideIcon;
 };
 
+// Matches has its own gated entry points and is excluded from the public sitemap.
+export const MATCHES_LINK = {
+  href: '/matches',
+  label: 'Matches',
+  icon: GalleryHorizontal,
+} as const satisfies SiteNavItem;
+
 export const NAV = {
   // The catalogue itself — what a visitor came to walk. Talent is the one that reads
   // the other way round: the anonymous candidate catalogue, for whoever is hiring.
   jobs: { href: '/jobs', label: 'Jobs', icon: Briefcase },
   companies: { href: '/companies', label: 'Companies', icon: Building2 },
   collections: { href: '/collections', label: 'Collections', icon: Layers },
+  // Hackathons, conferences, CTFs and contests — a catalogue beside the jobs one.
+  events: { href: '/events', label: 'Events', icon: CalendarDays },
   talent: { href: '/talent', label: 'Talent Network', icon: Radar },
 
   // What this is and how it works — what a first-time visitor reads.
@@ -54,6 +66,7 @@ export const NAV = {
   open: { href: '/open', label: 'Open', icon: Unlock },
 
   // What the product does beyond listing jobs.
+  tools: { href: '/tools', label: 'Job search tools', icon: ListChecks },
   cvTailoring: { href: '/features/tailor', label: 'CV tailoring', icon: Wand },
   jobNotifications: { href: '/features/notifications', label: 'Job notifications', icon: Bell },
 

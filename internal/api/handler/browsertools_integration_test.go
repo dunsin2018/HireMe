@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"testing"
@@ -10,9 +9,10 @@ import (
 
 	ws "github.com/fasthttp/websocket"
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/browsertools"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ai/browsertools"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // arrivalBudget bounds the waits for a frame that must arrive. It is far longer than the relay

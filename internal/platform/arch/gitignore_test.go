@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 // TestEveryCmdBinaryIsGitignored keeps .gitignore in step with cmd/.

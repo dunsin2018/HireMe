@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // getmatch adapts getmatch.ru, a curated Russian IT job marketplace. Its public, keyless feed
@@ -39,10 +39,10 @@ func NewGetmatch(c JSONGetter) Source { return getmatch{http: c} }
 func (getmatch) Provider() string { return "getmatch" }
 
 // getmatch is a marketplace with one global feed, so its config entries carry no board.
-func (getmatch) boardless() {}
+func (getmatch) Boardless() {}
 
 // getmatch aggregates postings from many companies, so it stays in the source facet.
-func (getmatch) aggregator() {}
+func (getmatch) Aggregator() {}
 
 // getmatchListResponse is the /api/offers page: Meta.Total is the catalogue size used to stop
 // pagination; Offers is the page.
@@ -153,7 +153,7 @@ func (g getmatch) detail(ctx context.Context, id int) (getmatchOffer, bool) {
 	return detail, true
 }
 
-// getmatchSeniority maps a getmatch grade to hireme's seniority vocabulary. getmatch's grades
+// getmatchSeniority maps a getmatch grade to HireMeToday's seniority vocabulary. getmatch's grades
 // (junior/middle/senior/lead/c_level) are a subset of vocab.SeniorityValues with identical
 // spelling, so vocabulary membership IS the map: a recognized grade passes through, anything
 // else is dropped (never guessed).
@@ -165,7 +165,7 @@ func getmatchSeniority(grade string) string {
 	return ""
 }
 
-// getmatchSpecializationCategory maps getmatch specialization codes to hireme's category
+// getmatchSpecializationCategory maps getmatch specialization codes to HireMeToday's category
 // vocabulary. The keys are the real codes getmatch emits (sampled from the live API); only
 // high-confidence, unambiguous codes are mapped. Codes with no clean single equivalent —
 // analyst roles (business_analyst, system_analyst, product_analyst), architect, generic C/C++
@@ -199,10 +199,13 @@ var getmatchSpecializationCategory = map[string]string{
 	"product_design":                      "design",
 	"product_management":                  "product",
 	"project_management":                  "project_management",
-	"engineering_management":              "management",
-	"sales":                               "sales",
-	"marketing":                           "marketing",
-	"support_engineer":                    "support",
+	// An engineering manager on this board leads a software team: the craft the title
+	// dictionary files "Engineering Manager" under. The people-management half is the
+	// role_type facet's, read from the title.
+	"engineering_management": "software_engineering",
+	"sales":                  "sales",
+	"marketing":              "marketing",
+	"support_engineer":       "it_support",
 }
 
 // getmatchCategory resolves an offer's specializations to a single category, mirroring

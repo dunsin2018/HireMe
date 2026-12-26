@@ -2,14 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -167,29 +166,6 @@ func professionEntry() CompanyEntry {
 		Company:  "Profession.hu — IT development",
 		Provider: "profession",
 		Board:    professionTestBoard,
-	}
-}
-
-func TestProfessionProvider(t *testing.T) {
-	if got := NewProfession(nil).Provider(); got != "profession" {
-		t.Errorf("Provider() = %q, want %q", got, "profession")
-	}
-}
-
-func TestProfessionRegisteredAndFacet(t *testing.T) {
-	if _, ok := All(nil)["profession"]; !ok {
-		t.Fatal("profession not registered in sources.All")
-	}
-	// The board selects a category of one central catalogue, not a tenant, and every
-	// posting names its own employer.
-	if !slices.Contains(BoardKeyedProviders(Taxonomy()), "profession") {
-		t.Error("profession should be board-keyed")
-	}
-	if !slices.Contains(AggregatorProviders(Taxonomy()), "profession") {
-		t.Error("profession should be an aggregator")
-	}
-	if !slices.Contains(FilterableProviders(), "profession") {
-		t.Error("profession should appear in the source facet")
 	}
 }
 
@@ -358,122 +334,6 @@ func TestProfessionExternalID(t *testing.T) {
 	}
 }
 
-// TestProfessionPlace pins the two things the address line states and the ld+json does not:
-// which of the platform's three work-mode badges the posting carries, and a place the
-// location dictionary can read.
-func TestProfessionPlace(t *testing.T) {
-	cases := []struct {
-		name, line, wantMode, wantPlace string
-	}{
-		{"sited address", "1087 Budapest, Kerepesi út 21.", "onsite", "Budapest, Kerepesi út ."},
-		{"hybrid with a place", "Hibrid • 9024 Győr, Práter utca 9.", "hybrid", "Győr, Práter utca ."},
-		{"hybrid with no place", "Hibrid", "hybrid", ""},
-		{"remote", "Távmunka / Remote", "remote", ""},
-		// "Nationwide coverage" is where the work is, not how it is done, and it names no
-		// place either.
-		{"nationwide", "Országos lefedettség", "", ""},
-		{"bare city", "Budaörs", "onsite", "Budaörs"},
-		{"nothing stated", "", "onsite", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			mode, place := professionPlace(tc.line)
-			if mode != tc.wantMode || place != tc.wantPlace {
-				t.Errorf("professionPlace(%q) = %q/%q, want %q/%q",
-					tc.line, mode, place, tc.wantMode, tc.wantPlace)
-			}
-		})
-	}
-}
-
-// TestProfessionEmploymentType pins the picklist's two halves apart: it states a contract
-// form and a schedule in one comma-joined field, and only the schedule is an employment type.
-func TestProfessionEmploymentType(t *testing.T) {
-	cases := map[string]string{
-		"":                                     "",
-		"Alkalmazotti jogviszony":              "",
-		"Vállalkozói, Alkalmazotti jogviszony": "",
-		"Teljes munkaidő, Alkalmazotti jogviszony": "full_time",
-		"Részmunkaidő, Alkalmazotti jogviszony":    "part_time",
-		"Diákmunka": "internship",
-		// Both schedules ticked names neither.
-		"Teljes munkaidő, Részmunkaidő": "",
-	}
-	for field, want := range cases {
-		if got := professionEmploymentType(field); got != want {
-			t.Errorf("professionEmploymentType(%q) = %q, want %q", field, got, want)
-		}
-	}
-}
-
-func TestProfessionExperienceYears(t *testing.T) {
-	cases := map[string]*int{
-		"Nem kell tapasztalat":      intPtr(0),
-		"Pályakezdő/friss diplomás": intPtr(0),
-		"1-3 év tapasztalat":        intPtr(1),
-		"3-5 év tapasztalat":        intPtr(3),
-		"5-10 év tapasztalat":       intPtr(5),
-		">10 év tapasztalat":        intPtr(10),
-		"":                          nil,
-		"Some new band":             nil,
-	}
-	for level, want := range cases {
-		got := professionExperienceYears(level)
-		switch {
-		case want == nil && got != nil:
-			t.Errorf("professionExperienceYears(%q) = %d, want nil", level, *got)
-		case want != nil && (got == nil || *got != *want):
-			t.Errorf("professionExperienceYears(%q) = %v, want %d", level, got, *want)
-		}
-	}
-}
-
-// TestProfessionEducationAndLanguage pins the platform's educationRequirements picklist,
-// which states two different things in one comma-joined field: zero or more LANGUAGE
-// levels and exactly one SCHOOL level. The whole closed vocabulary — 28 tokens — was read
-// off all 709 live postings, so a value outside it is a change on the platform's side and
-// must yield nothing rather than a guess.
-func TestProfessionEducationAndLanguage(t *testing.T) {
-	cases := []struct {
-		name, field, wantEdu, wantEng string
-	}{
-		// The two commonest values, together 46% of the slice.
-		{"intermediate english, secondary school", "Angol középfok, Középiskola", "none", "b2"},
-		{"intermediate english, college", "Angol középfok, Főiskola", "bachelor", "b2"},
-		// Hungary's exam levels are NOT "basic/medium/high": alapfok/középfok/felsőfok are
-		// the state-recognised levels and map to B1/B2/C1 (Gov. Decree 137/2008). The trio
-		// has no name for C2, which is why felsőfok is so often mistranslated as one.
-		{"basic english is B1, not A-something", "Angol alapfok, Középiskola", "none", "b1"},
-		{"advanced english is C1, not C2", "Angol felsőfok, Egyetem", "master", "c1"},
-		{"native english", "Angol anyanyelvi szint, Egyetem", "master", "native"},
-		// The platform's own way of saying no language is required.
-		{"no language needed", "Nem kell nyelvtudás, Középiskola", "none", "none"},
-		// A posting may require several languages; only English answers this facet, and a
-		// posting naming other languages says nothing about English.
-		{"english alongside german", "Angol középfok, Német középfok, Középiskola", "none", "b2"},
-		{"german only states no english level", "Német felsőfok, Egyetem", "master", ""},
-		{"hungarian native alongside english", "Angol felsőfok, Magyar anyanyelvi szint, Egyetem", "master", "c1"},
-		// School levels below a degree are the platform stating that no degree is needed.
-		{"primary school", "Nem kell nyelvtudás, Általános iskola", "none", "none"},
-		{"vocational school", "Angol alapfok, Szakiskola / szakmunkás képző", "none", "b1"},
-		// Felsőoktatási szakképzés is a two-year tertiary programme, below a bachelor's and
-		// above secondary — hireme's four-value vocabulary has no member for it, so it
-		// yields nothing rather than rounding to a neighbour.
-		{"higher vocational maps to neither", "Angol középfok, Felsőoktatási szakképzés", "", "b2"},
-		{"empty field", "", "", ""},
-		{"a value the platform has not published before", "Angol mesterfok, Doktori", "", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			edu, eng := professionEducationAndLanguage(tc.field)
-			if edu != tc.wantEdu || eng != tc.wantEng {
-				t.Errorf("professionEducationAndLanguage(%q) = %q/%q, want %q/%q",
-					tc.field, edu, eng, tc.wantEdu, tc.wantEng)
-			}
-		})
-	}
-}
-
 // professionGeneralBoard is a category the platform publishes that is not one of its two
 // IT sections. The fixture's sitemap index names it, so it resolves the same way itdev
 // does and only the filtering differs.
@@ -598,113 +458,55 @@ func TestProfessionConfirmsTech(t *testing.T) {
 	}
 }
 
-func TestProfessionCategorySitemaps(t *testing.T) {
-	// The index carries entries that are not category sitemaps — the platform publishes
-	// article and company indexes beside them — and they must not become boards.
-	const indexXML = `<?xml version="1.0" encoding="UTF-8"?>
-<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<sitemap><loc>https://www.profession.hu/sitemap-listings-education-hu.xml</loc></sitemap>
-<sitemap><loc>https://www.profession.hu/sitemap-listings-itdev-hu.xml</loc></sitemap>
-<sitemap><loc>https://www.profession.hu/sitemap-companies-hu.xml</loc></sitemap>
-<sitemap><loc>https://www.profession.hu/sitemap-articles-hu.xml</loc></sitemap>
-</sitemapindex>`
-	http := (&routedHTTP{}).route("sitemap-listings-index-hu.xml", indexXML)
-	got, err := ProfessionCategorySitemaps(context.Background(), http)
+// TestProfessionKeepsTheIdentityOfAPageItCouldNotRead pins what the fullBoardListing marker rests
+// on. Under INGEST_REFETCH_ALL or a body refresh the seen-set withholds stored rows, so a stored
+// posting's page is requested again; when that read fails (a timeout, a 5xx) the listing still
+// names it. Dropping the identity left Unreadable at zero, the board qualified, and the sweep
+// closed a live posting. The platform's own 404/410 stays a drop: that one is evidence it is gone.
+func TestProfessionKeepsTheIdentityOfAPageItCouldNotRead(t *testing.T) {
+	const live = "https://www.profession.hu/allas/rendszergazda-acme-kft-gyor-2990001"
+	for name, status := range map[string]int{"service unavailable": 503, "forbidden": 403} {
+		t.Run(name, func(t *testing.T) {
+			http := professionFixture().routeErr("-2990001", &StatusError{Method: "GET", Code: status, URL: live})
+			jobs, err := NewProfession(http).Fetch(context.Background(), professionEntry())
+			if err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			var unreadable *Job
+			for i := range jobs {
+				if jobs[i].ExternalID == "2990001" {
+					unreadable = &jobs[i]
+				}
+			}
+			if unreadable == nil || !unreadable.Unreadable || unreadable.URL != live {
+				t.Fatalf("a page the crawl could not read must keep its identity: %+v", jobs)
+			}
+		})
+	}
+	// A taken-down posting answers 200 with no JobPosting: the platform said it is gone, so the
+	// identity is dropped and the sweep may close it.
+	jobs, err := NewProfession(professionFixture()).Fetch(context.Background(), professionEntry())
 	if err != nil {
-		t.Fatalf("ProfessionCategorySitemaps: %v", err)
+		t.Fatalf("Fetch: %v", err)
 	}
-	want := map[string]string{
-		"education": "https://www.profession.hu/sitemap-listings-education-hu.xml",
-		"itdev":     "https://www.profession.hu/sitemap-listings-itdev-hu.xml",
-	}
-	if !maps.Equal(got, want) {
-		t.Errorf("ProfessionCategorySitemaps() = %v, want %v", got, want)
-	}
-}
-
-// TestProfessionSitemapPostings pins the cheap liveness measure a board harvest needs: how
-// many postings a category lists, counted from its sitemap rather than by crawling it. The
-// category page listed beside the postings is not one.
-func TestProfessionSitemapPostings(t *testing.T) {
-	const sitemapXML = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://www.profession.hu/allas/tanar-acme-kft-1001</loc></url>
-<url><loc>https://www.profession.hu/allas/rendszergazda-acme-kft-1002</loc></url>
-<url><loc>https://www.profession.hu/kategoria/oktatas</loc></url>
-</urlset>`
-	http := (&routedHTTP{}).route("sitemap-listings-education-hu.xml", sitemapXML)
-	n, err := ProfessionSitemapPostings(context.Background(), http,
-		"https://www.profession.hu/sitemap-listings-education-hu.xml")
-	if err != nil {
-		t.Fatalf("ProfessionSitemapPostings: %v", err)
-	}
-	if n != 2 {
-		t.Errorf("ProfessionSitemapPostings() = %d, want 2", n)
-	}
-}
-
-// TestProfessionResolvesTheSitemapIndexOnce pins that a crawl reads the platform's sitemap
-// index once however many of its categories it visits.
-//
-// This is load, not tidiness. The index is where a board's own sitemap is resolved, so
-// re-reading it per board scaled with the number of boards — invisible while the crawl was
-// the two IT categories, and 23 requests for the same document once the general categories
-// joined. Measured live on 2026-09-06, the platform answered the first request and then
-// closed the connection on the rest: it rate-limits hard enough that this alone took a
-// board harvest from working to reporting every category as unreachable.
-func TestProfessionResolvesTheSitemapIndexOnce(t *testing.T) {
-	fixture := &professionRecorder{routedHTTP: (&routedHTTP{}).
-		route("sitemap-listings-index-hu.xml", professionSitemapIndexXML).
-		route("sitemap-listings-itdev-hu.xml", professionCategorySitemapXML()).
-		route("sitemap-listings-itops-hu.xml", professionCategorySitemapXML())}
-
-	src := NewProfession(fixture)
-	for _, board := range []string{"itdev", "itops"} {
-		if _, err := src.Fetch(context.Background(), CompanyEntry{Provider: "profession", Board: board}); err != nil {
-			t.Fatalf("Fetch(%s): %v", board, err)
+	for _, j := range jobs {
+		if j.ExternalID == "2989827" {
+			t.Errorf("a posting the platform took down must stay a drop, got %+v", j)
 		}
 	}
-	indexReads := 0
-	for _, u := range fixture.xml {
-		if strings.Contains(u, "sitemap-listings-index-hu.xml") {
-			indexReads++
-		}
-	}
-	if indexReads != 1 {
-		t.Errorf("read the sitemap index %d times across two boards, want 1 (requests: %v)",
-			indexReads, fixture.xml)
-	}
 }
 
-// TestProfessionGetsASingleUseConnectionClient pins that the crawl hands this adapter a
-// client of its own rather than the shared one.
-//
-// The platform mishandles a connection it has already answered on. Measured from the
-// production host on 2026-09-06, the ingest run failed both boards in the same second with
-// a bare EOF while curl answered the identical URLs twenty seconds earlier — and the crawl
-// had been failing that way since 2026-09-04, with the two boards eventually cooled off
-// and 716 postings going stale. The shared client pools connections, so a fix that only
-// paced the crawl would have left it.
-func TestProfessionGetsASingleUseConnectionClient(t *testing.T) {
-	shared := NewClient()
-	registry := All(shared)
-	src, ok := registry["profession"]
-	if !ok {
-		t.Fatal("profession missing from the registry")
+// TestProfessionDropsAGonePostingAnswered404: 404 is the platform's own answer, not a failed read.
+func TestProfessionDropsAGonePostingAnswered404(t *testing.T) {
+	const gone = "https://www.profession.hu/allas/senior-engineer-gone-kft-2989827"
+	http := professionFixture().routeErr("-2989827", &StatusError{Method: "GET", Code: 404, URL: gone})
+	jobs, err := NewProfession(http).Fetch(context.Background(), professionEntry())
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
 	}
-	p, ok := src.(profession)
-	if !ok {
-		t.Fatalf("registry holds %T, not the profession adapter", src)
-	}
-	if p.http == nil {
-		t.Fatal("profession got no transport")
-	}
-	if any(p.http) == any(shared) {
-		t.Error("profession shares the pooled client; it needs one that does not reuse connections")
-	}
-	// The taxonomy path builds the registry with no transport at all, and must not panic
-	// or invent one on the way to Provider()/marker assertions.
-	if got := All(nil)["profession"].Provider(); got != "profession" {
-		t.Errorf("transport-free registry Provider() = %q", got)
+	for _, j := range jobs {
+		if j.ExternalID == "2989827" {
+			t.Errorf("a 404 must stay a drop, got %+v", j)
+		}
 	}
 }

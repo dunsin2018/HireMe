@@ -1,5 +1,5 @@
 // Package ingestsched decides when each provider's crawl is due, claims a due run exactly
-// once, and hands it to a launcher. It replaces hireme-ops' provision/host2/gen-ingest-timers.sh, which
+// once, and hands it to a launcher. It replaces freehire-ops' provision/host2/gen-ingest-timers.sh, which
 // materialised one static systemd timer per provider from a script nothing on the host
 // invoked — so between its manual runs the schedule was a photograph of a catalog that had
 // since moved, and every divergence was silent.
@@ -23,7 +23,7 @@ const (
 	// the fleet actually runs on — not an independent opinion about how fresh a listing
 	// should be. It was time.Hour, because that was true when this package was written.
 	//
-	// It stopped being true on 2026-09-15, when the tail moved to 2h (hireme#2862) for a
+	// It stopped being true on 2026-09-15, when the tail moved to 2h (HireMe#2862) for a
 	// reason that applies here unchanged: ~230 tail providers at ~150s of real crawl each
 	// is ~9.6 slot-hours per sweep against the 5 slots their pool has, so an hourly ask is
 	// 190% of capacity and ingest-slot.sh threw away what would not fit — 837 of 1482
@@ -136,7 +136,7 @@ func Effective(provider string, o *Override) Settings {
 func (s Settings) Schedulable() bool { return s.Enabled && s.Managed }
 
 // IsHeavy reports whether a provider belongs in the fleet's reserved heavy pool: the
-// concurrency reservation hireme-ops' scripts/host2/ingest-slot.sh's HEAVY_SLOTS split already makes for
+// concurrency reservation freehire-ops' scripts/host2/ingest-slot.sh's HEAVY_SLOTS split already makes for
 // the flock semaphore this package replaces, so a burst of long crawls can never starve the
 // short tail the way the pre-split semaphore measured happening.
 //

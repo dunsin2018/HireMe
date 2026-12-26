@@ -5,20 +5,18 @@ import (
 	"context"
 	"html/template"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/mailtpl"
 )
 
-// AuthMailer renders and sends the transactional account mails: the sign-up
-// verification code, the password-reset code, and a company-account claim's work-email
-// verification code. It is the sibling of Notifier — same Sender transport, different
-// content — and satisfies both accounts.CodeMailer and internal/ingest/employer's own tiny
-// claim-mailer port structurally (no explicit declaration needed), so neither of those
-// packages needs the AWS dependency graph.
+// AuthMailer renders and sends the transactional account mails: sign-up
+// verification, password reset, and a company-account claim's work-email code.
+// It is Notifier's sibling over the same Sender and satisfies accounts.CodeMailer
+// and internal/ingest/employer's claim-mailer port structurally, so neither
+// package needs the AWS dependency graph.
 //
-// The code is never embedded in a link. A mail client, security scanner, or link
-// prefetcher that follows URLs would otherwise consume a single-use credential before
-// the human ever read it.
+// The code is never embedded in a link: a mail client or link prefetcher that
+// followed it would consume the single-use credential before the human read it.
 type AuthMailer struct {
 	sender Sender
 	from   string
@@ -38,35 +36,56 @@ type codeMail struct {
 	Minutes int
 }
 
-// codeTTLMinutes mirrors accounts.codeTTL. It is duplicated rather than imported to keep
-// the dependency pointing one way (handler wires accounts → mailer, never the reverse);
-// the copy is a display string, not the enforced deadline.
+// codeTTLMinutes mirrors accounts.codeTTL, duplicated to keep the dependency
+// one-way; it is a display string, not the enforced deadline.
 const codeTTLMinutes = 15
 
 var verificationHTML = template.Must(mailtpl.Partials().New("verify").Parse(`
-{{template "p" "Welcome to hireme. Confirm your email address with this code:"}}
+{{template "p" "Welcome to HireMeToday. Confirm your email address with this code:"}}
 {{template "code" .Code}}
 {{template "muted" (printf "The code expires in %d minutes." .Minutes)}}
 `))
 
 var resetHTML = template.Must(mailtpl.Partials().New("reset").Parse(`
-{{template "p" "Someone asked to reset the password on this hireme account. Use this code to set a new one:"}}
+{{template "p" "Someone asked to reset the password on this HireMeToday account. Use this code to set a new one:"}}
+{{template "code" .Code}}
+{{template "muted" (printf "The code expires in %d minutes." .Minutes)}}
+`))
+
+var emailChangeHTML = template.Must(mailtpl.Partials().New("email-change").Parse(`
+{{template "p" "Someone asked to move a HireMeToday account to this address. Confirm it with this code:"}}
+{{template "code" .Code}}
+{{template "muted" (printf "The code expires in %d minutes." .Minutes)}}
+`))
+
+// emailChangedHTML carries no code and never names the new address: the old mailbox may
+// no longer be the member's, and telling it where the account went would hand that over.
+var emailChangedHTML = template.Must(mailtpl.Partials().New("email-changed").Parse(`
+{{template "p" "The email address on your HireMeToday account was just changed, so we will no longer write to this one."}}
+{{template "p" "If you did this, there is nothing else to do."}}
+{{template "muted" "If you did not, write to team@hiremetoday.ca from this address and we will help you get the account back."}}
+`))
+
+// signInHTML is the same mail for a new and an existing account: the request must not tell
+// whether the address is registered, and neither may what arrives in the mailbox.
+var signInHTML = template.Must(mailtpl.Partials().New("sign-in").Parse(`
+{{template "p" "Use this code to sign in to HireMeToday:"}}
 {{template "code" .Code}}
 {{template "muted" (printf "The code expires in %d minutes." .Minutes)}}
 `))
 
 var employerClaimHTML = template.Must(mailtpl.Partials().New("employer-claim").Parse(`
-{{template "p" "Confirm this work email to manage your company's profile and publish vacancies on hireme:"}}
+{{template "p" "Confirm this work email to manage your company's profile and publish vacancies on HireMeToday:"}}
 {{template "code" .Code}}
 {{template "muted" (printf "The code expires in %d minutes." .Minutes)}}
 `))
 
 // SendVerificationCode mails a sign-up verification code.
 func (m *AuthMailer) SendVerificationCode(ctx context.Context, email, code string) error {
-	return m.send(ctx, email, "Confirm your hireme email", verificationHTML, code, mailtpl.Body{
-		Preheader: "Your hireme confirmation code",
+	return m.send(ctx, email, "Confirm your HireMeToday email", verificationHTML, code, mailtpl.Body{
+		Preheader: "Your HireMeToday confirmation code",
 		Heading:   "Confirm your email address",
-		Footer:    "If you did not create a hireme account, ignore this message — an account is never created without the code.",
+		Footer:    "If you did not create a HireMeToday account, ignore this message — an account is never created without the code.",
 	},
 		"Confirm your email address with this code: "+code+
 			"\nIt expires in 15 minutes. If you did not create an account, ignore this message.")
@@ -74,8 +93,8 @@ func (m *AuthMailer) SendVerificationCode(ctx context.Context, email, code strin
 
 // SendPasswordResetCode mails a password-reset code.
 func (m *AuthMailer) SendPasswordResetCode(ctx context.Context, email, code string) error {
-	return m.send(ctx, email, "Reset your hireme password", resetHTML, code, mailtpl.Body{
-		Preheader: "Your hireme password-reset code",
+	return m.send(ctx, email, "Reset your HireMeToday password", resetHTML, code, mailtpl.Body{
+		Preheader: "Your HireMeToday password-reset code",
 		Heading:   "Reset your password",
 		Footer:    "If this was not you, ignore this message — your password has not changed.",
 	},
@@ -83,16 +102,48 @@ func (m *AuthMailer) SendPasswordResetCode(ctx context.Context, email, code stri
 			"\nIt expires in 15 minutes. If this was not you, ignore this message — your password has not changed.")
 }
 
+// SendSignInCode mails a passwordless sign-in code.
+func (m *AuthMailer) SendSignInCode(ctx context.Context, email, code string) error {
+	return m.send(ctx, email, "Your HireMeToday sign-in code", signInHTML, code, mailtpl.Body{
+		Preheader: "Your HireMeToday sign-in code",
+		Heading:   "Sign in to HireMeToday",
+		Footer:    "If this was not you, ignore this message — nobody can sign in without the code.",
+	},
+		"Use this code to sign in to HireMeToday: "+code+
+			"\nIt expires in 15 minutes. If this was not you, ignore this message.")
+}
+
+// SendEmailChangeCode mails the code that confirms a NEW account address.
+func (m *AuthMailer) SendEmailChangeCode(ctx context.Context, email, code string) error {
+	return m.send(ctx, email, "Confirm your new HireMeToday email", emailChangeHTML, code, mailtpl.Body{
+		Preheader: "Your HireMeToday email-change code",
+		Heading:   "Confirm your new email address",
+		Footer:    "If this was not you, ignore this message — the account does not move without the code.",
+	},
+		"Confirm this address for your HireMeToday account with this code: "+code+
+			"\nIt expires in 15 minutes. If this was not you, ignore this message.")
+}
+
+// SendEmailChangedNotice tells the account's PREVIOUS address that it was replaced.
+func (m *AuthMailer) SendEmailChangedNotice(ctx context.Context, email string) error {
+	return m.send(ctx, email, "Your HireMeToday email was changed", emailChangedHTML, "", mailtpl.Body{
+		Preheader: "The email on your HireMeToday account was changed",
+		Heading:   "Your email address was changed",
+	},
+		"The email address on your HireMeToday account was just changed, so we will no longer write to this one."+
+			"\nIf you did not do this, write to team@hiremetoday.ca from this address and we will help you get the account back.")
+}
+
 // SendClaimVerificationCode mails a company-account claim's work-email verification code —
 // distinct copy from SendVerificationCode's account-signup wording, since the two confirm
 // different things (the account's own email vs. a claimed company's work email).
 func (m *AuthMailer) SendClaimVerificationCode(ctx context.Context, email, code string) error {
-	return m.send(ctx, email, "Confirm your work email for hireme", employerClaimHTML, code, mailtpl.Body{
-		Preheader: "Your hireme employer verification code",
+	return m.send(ctx, email, "Confirm your work email for HireMeToday", employerClaimHTML, code, mailtpl.Body{
+		Preheader: "Your HireMeToday employer verification code",
 		Heading:   "Confirm your work email",
 		Footer:    "If you did not request this, ignore this message — no company claim is completed without the code.",
 	},
-		"Confirm this work email to manage your company's profile and publish vacancies on hireme: "+code+
+		"Confirm this work email to manage your company's profile and publish vacancies on HireMeToday: "+code+
 			"\nIt expires in 15 minutes. If you did not request this, ignore this message.")
 }
 
@@ -104,9 +155,8 @@ func (m *AuthMailer) send(ctx context.Context, email, subject string, tpl *templ
 		return err
 	}
 	body.Content = template.HTML(content.String()) //nolint:gosec // rendered by the trusted template above, which escaped the code in context
-	// GroupEssential and no unsubscribe URL, and the transport enforces the pair: a
-	// code somebody asked for thirty seconds ago has no setting that would stop it,
-	// and offering one invites a click that changes nothing.
+	// GroupEssential and no unsubscribe URL (the transport enforces the pair): a
+	// code requested seconds ago has no setting that would stop it.
 	return m.sender.Send(ctx, Message{
 		From:    m.from,
 		To:      email,

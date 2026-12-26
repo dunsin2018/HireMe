@@ -35,34 +35,40 @@ describe('notificationTarget', () => {
   });
 
   it('sends a digest with neither a slug nor a jobs snapshot nowhere (defensive)', () => {
-    expect(notificationTarget({ id: 42, kind: 'subscription_digest', public_slug: null, jobs: null })).toEqual({
+    expect(notificationTarget({ id: 42, kind: 'subscription_digest', public_slug: null })).toEqual({
       kind: 'none',
     });
   });
 
-  // The two nudge kinds the tracking board itself is about — even though the row
-  // still carries the job's slug (design.md decision 5), web links to the board.
   it('sends a follow-up nudge to the tracking board, not the job', () => {
     expect(notificationTarget({ kind: 'nudge_follow_up', public_slug: 'acme-go-engineer' })).toEqual({
       kind: 'tracking',
     });
   });
 
-  it('sends an interview-prep nudge to the tracking board, not the job', () => {
+  it('opens the application drawer from an interview-prep notification', () => {
     expect(notificationTarget({ kind: 'nudge_interview_prep', public_slug: 'acme-go-engineer' })).toEqual({
       kind: 'tracking',
+      slug: 'acme-go-engineer',
     });
   });
 
   // The three auto-apply outcome kinds now deep-link to the specific application's
-  // drawer, like auto_apply_ready_for_review already does — unlike follow-up/
-  // interview-prep above, which stay on the bare board.
-  it.each(['nudge_auto_apply_submitted', 'nudge_auto_apply_blocked', 'nudge_auto_apply_failed'] as const)(
-    'sends a %s nudge to the specific application',
+  // drawer, like auto_apply_ready_for_review already does.
+  it('sends a nudge_auto_apply_submitted nudge to the specific application', () => {
+    expect(notificationTarget({ kind: 'nudge_auto_apply_submitted', public_slug: 'acme-go-engineer' })).toEqual({
+      kind: 'tracking',
+      slug: 'acme-go-engineer',
+    });
+  });
+
+  it.each(['nudge_auto_apply_blocked', 'nudge_auto_apply_failed'] as const)(
+    'sends a %s nudge to the application chat',
     (kind) => {
       expect(notificationTarget({ kind, public_slug: 'acme-go-engineer' })).toEqual({
         kind: 'tracking',
         slug: 'acme-go-engineer',
+        chat: true,
       });
     },
   );
@@ -86,5 +92,25 @@ describe('notificationTarget', () => {
       kind: 'tracking',
       slug: 'acme-go-engineer',
     });
+  });
+
+  // A mock notice carries no slug: it opens the member's own mock interviews, the page its
+  // email links to as well.
+  it('sends every buddy mock notice to the mock interviews page', () => {
+    for (const kind of ['buddy_mock_booked', 'buddy_mock_cancelled', 'buddy_mock_reminder'] as const) {
+      expect(notificationTarget({ kind, public_slug: null })).toEqual({ kind: 'mocks' });
+    }
+  });
+
+  it('sends a recruiter cancellation to the interviews page', () => {
+    expect(notificationTarget({ kind: 'booking_link_cancelled', public_slug: null })).toEqual({ kind: 'interviews' });
+  });
+
+  // A reaction opens the feed it was given in; a buddy message or invitation opens the chats.
+  it('sends a buddy reaction to the feed and a buddy message to the chats', () => {
+    expect(notificationTarget({ kind: 'buddy_reaction', public_slug: null })).toEqual({ kind: 'buddies' });
+    for (const kind of ['buddy_message', 'buddy_invitation'] as const) {
+      expect(notificationTarget({ kind, public_slug: null })).toEqual({ kind: 'buddy_chats' });
+    }
   });
 });

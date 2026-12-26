@@ -1,4 +1,4 @@
-// SSR page performance suite for hireme's most important pages:
+// SSR page performance suite for freehire's most important pages:
 //   - the homepage job feed (jobview), plain and under a heavy filter
 //   - the companies catalogue
 //   - a single company card (streamed job list)

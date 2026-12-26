@@ -1,7 +1,7 @@
-// Runtime feature flags, read from `$env/dynamic/public` so flipping one is an env
+// Runtime feature flags, read from `$app/env/public` so flipping one is an env
 // change plus a restart — never a rebuild. The predicates take the env map as an
 // argument rather than importing it, which keeps this module free of SvelteKit
-// runtime imports and unit-testable; callers pass `env` from `$env/dynamic/public`.
+// runtime imports and unit-testable; callers pass the value from `$app/env/public`.
 
 // Only the ON spellings are listed. Everything else — unset, empty, "0", "false", a
 // typo — is off, so there is no third state to reason about and no way for an
@@ -31,4 +31,17 @@ const TRUTHY = new Set(['1', 'true', 'on', 'yes']);
  *  the bound gets verified against production before anyone can click it. */
 export function openWithinEnabled(env: Record<string, string | undefined>): boolean {
   return TRUTHY.has((env.PUBLIC_OPEN_WITHIN ?? '').trim().toLowerCase());
+}
+
+/** Whether /matches, the profile match feed, exists. Dark until it ships; the API route
+ *  behind it (GET /me/feed) has its own switch, ME_FEED_ENABLED. */
+export function matchesEnabled(env: Record<string, string | undefined>): boolean {
+  return TRUTHY.has((env.PUBLIC_MATCHES ?? '').trim().toLowerCase());
+}
+
+/** HireMeToday feature gates, off by default (docs/hireme-feature-gates.md).
+ *  The server gates are authoritative; these only hide the UI entry points
+ *  so a gated feature is not advertised. */
+export function hiremeFeatureEnabled(env: Record<string, string | undefined>, name: string): boolean {
+  return TRUTHY.has((env[`PUBLIC_HIREME_FEATURE_${name}`] ?? '').trim().toLowerCase());
 }

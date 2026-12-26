@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -15,8 +15,9 @@ import (
 // "gigacloud"), forming the host "<board>.peopleforce.io". The tenant's listing is
 // server-rendered HTML paginated via ?page=N, each job card linking to a
 // /careers/v/<id>-<slug> detail page. The detail page carries no schema.org JobPosting, so
-// its fields are read from the DOM: the description is the Bootstrap col-lg-8 column and a
-// <dl> sidebar holds Work type / Location. The title comes from the listing anchor (the
+// its fields are read from the DOM: the description is the Bootstrap col-lg-8 column and the
+// vacancy_meta row under the heading holds Work type / Location (an older theme put them in a
+// <dl> sidebar, still read as a fallback). The title comes from the listing anchor (the
 // detail <h1> is the generic "Work at <Company>").
 type peopleforce struct {
 	http HTMLGetter
@@ -30,22 +31,19 @@ func (peopleforce) Provider() string { return "peopleforce" }
 // fullBoardListing: Fetch proves completeness by paginating until the listing's own nav stops
 // naming a page after this one, and treats a page failure or reaching peopleforceMaxPages as a
 // hard Fetch failure. See the fullBoardListing interface (source.go) for the bar.
-func (peopleforce) fullBoardListing() {}
+func (peopleforce) FullBoardListing() {}
 
 // peopleforceMaxPages caps the ?page=N walk so a listing whose nav never stops naming a next
-// page cannot loop forever (the largest boards seen are a few pages; this is ample headroom).
-//
-// It is a backstop, not the end signal, and the difference is what hireme#3046 was about:
-// while the walk waited for an EMPTY page — which this source does not serve, clamping an
-// out-of-range ?page=N to the last real one instead — this cap was reached on every crawl of
-// 85 of the provider's 93 boards, and reaching it discards the whole board.
+// page cannot loop forever. It is a backstop, not the end signal: this source clamps an
+// out-of-range ?page=N to the last real page instead of serving an empty one, so waiting for
+// an empty page would reach the cap on every crawl, and reaching it discards the whole board.
 const peopleforceMaxPages = 100
 
 // peopleforceDetailWorkers throttles the per-board detail fan-out below the shared
 // defaultDetailWorkers (8): peopleforce.io rate-limits by request volume (429), and a wide
-// burst across 61 boards poisons the egress IP — starving later boards whose listing then
-// 429s. A narrow pool keeps each board's burst small; the crawl also egresses through the
-// proxy (see proxiedProviders) so the volume never lands on the prod IP.
+// burst poisons the egress IP, starving later boards whose listing then 429s. A narrow pool
+// keeps each board's burst small; the crawl also egresses through the proxy (see
+// proxiedProviders) so the volume never lands on the prod IP.
 const peopleforceDetailWorkers = 3
 
 // peopleforceListing is one job card read from a listing page: its canonical detail URL and
@@ -84,19 +82,12 @@ func (s peopleforce) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 		}
 		// The source's own pagination nav says whether there is another page, and it is the only
 		// thing that can: an out-of-range ?page=N is CLAMPED to the last real page rather than
-		// answered empty, so waiting for an empty page waits forever. Measured 2026-09-21 against
-		// akvelon.peopleforce.io — 30 postings on 3 pages, and pages 4, 5, 20 and 5000 each return
-		// page 3 byte for byte. A board that fits on one page renders no nav at all, which is the
-		// same answer.
+		// answered empty, so waiting for an empty page waits forever. A board that fits on one page
+		// renders no nav at all, which is the same answer.
 		//
-		// The old rule was "stop on a page with no cards", chosen over "stop on a page that adds
-		// nothing new" because a duplicate-only page is not proof of the end. That reasoning is
-		// still correct, and is why the fix is not to relax it: the nav is a direct statement from
-		// the source, so a duplicate-only page mid-listing is still walked through.
-		//
-		// Kept alongside it: a genuinely empty page also ends the walk. The live site does not
-		// serve one, but a board whose every posting closed between two crawls plausibly would,
-		// and there is nothing left to page through either way.
+		// A duplicate-only page is not proof of the end, so one mid-listing is still walked through.
+		// A genuinely empty page also ends the walk: the live site does not serve one, but a board
+		// whose every posting closed between two crawls plausibly would.
 		if len(pageCards) == 0 || !peopleforceHasPageAfter(root, page) {
 			done = true
 			break
@@ -132,7 +123,10 @@ func (s peopleforce) detail(ctx context.Context, e CompanyEntry, c peopleforceLi
 		return Job{}, false
 	}
 
-	fields := peopleforceDefList(root)
+	fields := peopleforceVacancyMeta(root)
+	if len(fields) == 0 {
+		fields = peopleforceDefList(root)
+	}
 	location := fields["Location"]
 	description := ""
 	col := firstByClass(root, "col-lg-8")
@@ -228,6 +222,49 @@ func peopleforceListings(base *url.URL, root *html.Node) []peopleforceListing {
 	return out
 }
 
+// peopleforceMetaIcons names the vacancy_meta items by the Font Awesome icon that is their only
+// label. The other two the row carries are deliberately absent: fa-briefcase is the department
+// and fa-sitemap the tenant's division or legal entity ("Autenti S.A.", "Europe") — neither
+// is where the work happens.
+var peopleforceMetaIcons = map[string]string{
+	"fa-map-marker-alt": "Location",
+	"fa-clock":          "Work type",
+}
+
+// peopleforceVacancyMeta reads the detail page's vacancy_meta row — the layout every tenant
+// serves now that the <dl> sidebar is gone — into the same
+// label→value map peopleforceDefList builds. Each item is an icon followed by its value as bare
+// text; an item the posting leaves blank is simply not rendered, so a posting naming no place
+// has no Location key. Returns an empty map for a page without the row.
+func peopleforceVacancyMeta(root *html.Node) map[string]string {
+	out := map[string]string{}
+	meta := firstByAttr(root, "data-cy", "vacancy_meta")
+	if meta == nil {
+		return out
+	}
+	walk(meta, func(n *html.Node) bool {
+		if n.Type != html.ElementNode || n.Data != "i" {
+			return true
+		}
+		for icon, label := range peopleforceMetaIcons {
+			if !HasClass(n, icon) {
+				continue
+			}
+			var value strings.Builder
+			for s := n.NextSibling; s != nil; s = s.NextSibling {
+				if s.Type == html.TextNode {
+					value.WriteString(s.Data)
+				}
+			}
+			if v := strings.TrimSpace(value.String()); v != "" {
+				out[label] = v
+			}
+		}
+		return false
+	})
+	return out
+}
+
 // peopleforceDefList reads the detail page's <dl> sidebar into a label→value map, pairing each
 // <dd> with its preceding <dt> (e.g. "Work type"→"Full-time", "Location"→"Kyiv").
 func peopleforceDefList(root *html.Node) map[string]string {
@@ -256,7 +293,7 @@ func peopleforceDefList(root *html.Node) map[string]string {
 	return out
 }
 
-// peopleforceEmploymentType maps PeopleForce's "Work type" label onto the hireme vocabulary,
+// peopleforceEmploymentType maps PeopleForce's "Work type" label onto the HireMeToday vocabulary,
 // returning "" for an unknown or absent value so the description parser decides.
 func peopleforceEmploymentType(workType string) string {
 	switch strings.ToLower(strings.TrimSpace(workType)) {

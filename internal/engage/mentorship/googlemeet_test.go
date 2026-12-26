@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/gmailsync"
-	"github.com/dunsin2018/HireMe/internal/platform/tokencrypt"
+	"github.com/strelov1/freehire/internal/application/gmailsync"
+	"github.com/strelov1/freehire/internal/platform/tokencrypt"
 )
 
 // fakeGrantReader stands in for the mentorship Repository's slice GoogleCalendarLinker
@@ -120,7 +120,7 @@ func TestMeetAPICreateEventParsesTheCanonicalResponse(t *testing.T) {
 		StartsAt:    time.Date(2026, 9, 10, 15, 0, 0, 0, time.UTC),
 		EndsAt:      time.Date(2026, 9, 10, 15, 30, 0, 0, time.UTC),
 		SeekerEmail: "seeker@example.com",
-		Summary:     "hireme mentorship session",
+		Summary:     "HireMeToday mentorship session",
 	})
 	if err != nil {
 		t.Fatalf("createEvent: %v", err)

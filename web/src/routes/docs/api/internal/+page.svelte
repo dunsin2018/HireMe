@@ -6,16 +6,16 @@
   // never call anything documented here), but not secret either — noindex only,
   // via Seo's `robots` prop, so it stays reachable by direct link without
   // competing with /docs/api in search results.
-  import ScalarReference from '$lib/components/ScalarReference.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { scalarConfigFromUrl, SCALAR_INTERNAL_SPEC_URL } from '$lib/docs/scalarConfig';
+  import ScalarReference from '#lib/components/ScalarReference.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { scalarConfigFromUrl, SCALAR_INTERNAL_SPEC_URL } from '#lib/docs/scalarConfig.js';
 
   let { data } = $props();
 </script>
 
 <Seo
-  title="hireme API — internal reference"
-  description="The hireme endpoints that require a signed-in browser session: saved searches, notifications, moderator tools, and the browser extension. For the endpoints an API key can call, see the public API reference."
+  title="HireMeToday API — internal reference"
+  description="The HireMeToday endpoints that require a signed-in browser session: saved searches, notifications, moderator tools, and the browser extension. For the endpoints an API key can call, see the public API reference."
   robots="noindex"
 />
 

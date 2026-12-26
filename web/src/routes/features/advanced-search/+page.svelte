@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import AdvancedSearchLandingView from '$lib/components/AdvancedSearchLandingView.svelte';
-  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '$lib/seo';
-  import { ADVANCED_SEARCH_FAQ } from '$lib/advancedSearchFaq';
+  import Seo from '#lib/components/Seo.svelte';
+  import AdvancedSearchLandingView from '#lib/components/AdvancedSearchLandingView.svelte';
+  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { ADVANCED_SEARCH_FAQ } from '#lib/advancedSearchFaq.js';
 
   const origin = $derived(page.url.origin);
   const canonical = $derived(`${origin}/features/advanced-search`);
@@ -11,15 +11,15 @@
     jsonLdScript([
       faqPageJsonLd(ADVANCED_SEARCH_FAQ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Advanced search', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="Advanced job search — filters, exclusions and saved alerts | hireme"
+  title="Advanced job search — filters, exclusions and saved alerts | HireMeToday"
   description="Twenty filterable facets — role, skills, seniority, region, company, salary and more — each one includable or excludable, and saved to your profile as an alert. The same filters work from the API and the CLI."
   {canonical}
 />

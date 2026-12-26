@@ -2,12 +2,16 @@ package pipeline
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"golang.org/x/time/rate"
 )
 
 // TestRunReportsQualifyingBoardOnASuccessfulCrawl is the ordinary case the sweep's board
@@ -22,7 +26,7 @@ func TestRunReportsQualifyingBoardOnASuccessfulCrawl(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got := stats["greenhouse"].QualifyingBoards; !slices.Contains(got, "acme") {
+	if got := boardNames(stats["greenhouse"].QualifyingBoards); !slices.Contains(got, "acme") {
 		t.Errorf("QualifyingBoards = %v, want it to contain %q", got, "acme")
 	}
 }
@@ -47,7 +51,7 @@ func TestRunExcludesABoardNameSharedAcrossRegions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got := stats["lever"].QualifyingBoards; slices.Contains(got, "acme") {
+	if got := boardNames(stats["lever"].QualifyingBoards); slices.Contains(got, "acme") {
 		t.Errorf("QualifyingBoards = %v, must not contain %q — its region is ambiguous this run", got, "acme")
 	}
 }
@@ -103,29 +107,6 @@ func TestRunReportsNoBoardForABoardlessEntry(t *testing.T) {
 	}
 }
 
-// TestRunReportsQualifyingBoardWhenEveryPostingWasRejected: the crawl reached these postings
-// and the catalogue filter turned them away — that is still proof the board was listed, and
-// refusing it would spare exactly the non-tech-heavy boards where stale rows accumulate.
-func TestRunReportsQualifyingBoardWhenEveryPostingWasRejected(t *testing.T) {
-	src := fakeSource{provider: "greenhouse", jobs: []sources.Job{
-		{ExternalID: "1", Title: "Line Cook", Company: "Acme"},
-	}}
-	r := Runner{Registry: registry(src), Store: &fakeStore{}}
-
-	stats, err := r.Run(context.Background(), []sources.CompanyEntry{
-		{Company: "Acme", Provider: "greenhouse", Board: "acme"},
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got := stats["greenhouse"]; got.Rejected != 1 {
-		t.Fatalf("stats = %+v, want Rejected=1 (fixture assumption)", got)
-	}
-	if got := stats["greenhouse"].QualifyingBoards; !slices.Contains(got, "acme") {
-		t.Errorf("QualifyingBoards = %v, want it to contain %q despite every posting being rejected", got, "acme")
-	}
-}
-
 // TestRunReportsOnlyBoardsItActuallyCrawled: a run that only entered a subset of a
 // provider's boards (a targeted run, a shard) reports only those as qualifying — a board
 // simply absent from the run's entries can never appear, by construction of RunStats being
@@ -142,7 +123,7 @@ func TestRunReportsOnlyBoardsItActuallyCrawled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	got := stats["greenhouse"].QualifyingBoards
+	got := boardNames(stats["greenhouse"].QualifyingBoards)
 	if !slices.Contains(got, "acme") {
 		t.Errorf("QualifyingBoards = %v, want it to contain the crawled board %q", got, "acme")
 	}
@@ -212,7 +193,7 @@ func TestRunStillReportsABoardWhoseUnreadShareIsScattered(t *testing.T) {
 	if got.Unreadable != 1 {
 		t.Fatalf("stats = %+v, want Unreadable=1 (fixture assumption)", got)
 	}
-	if !slices.Contains(got.QualifyingBoards, "acme") {
+	if !slices.Contains(boardNames(got.QualifyingBoards), "acme") {
 		t.Errorf("QualifyingBoards = %v, want it to contain %q — one posting in a hundred is not a broken crawl",
 			got.QualifyingBoards, "acme")
 	}
@@ -249,7 +230,7 @@ func TestUnreadShareBoundary(t *testing.T) {
 			if got.Unreadable != tc.unread {
 				t.Fatalf("stats = %+v, want Unreadable=%d (fixture assumption)", got, tc.unread)
 			}
-			if has := slices.Contains(got.QualifyingBoards, "acme"); has != tc.qualifos {
+			if has := slices.Contains(boardNames(got.QualifyingBoards), "acme"); has != tc.qualifos {
 				t.Errorf("board qualifies = %v with %d of 100 unread, want %v — maxUnreadablePercent is %d",
 					has, tc.unread, tc.qualifos, maxUnreadablePercent)
 			}
@@ -310,7 +291,7 @@ func TestAmbiguousBoardNamesReportsBoardNameAlone(t *testing.T) {
 		{Company: "Acme EU", Provider: "workday", Board: "acme", Region: "eu"},
 		{Company: "Globex", Provider: "workday", Board: "globex", Region: "us"},
 	}
-	got := AmbiguousBoardNames(entries)
+	got := AmbiguousBoardNames(entries, nil)
 	if !got["acme"] {
 		t.Errorf("AmbiguousBoardNames(%v) = %v, want it to contain %q", entries, got, "acme")
 	}
@@ -320,7 +301,7 @@ func TestAmbiguousBoardNamesReportsBoardNameAlone(t *testing.T) {
 }
 
 // TestRunReportsNoBoardWhenAStreamDiedMidCrawl is the regression this board scope exists to
-// avoid (see design.md's "the Failed>0 refinement is load-bearing", hireme#725): a streaming
+// avoid (see design.md's "the Failed>0 refinement is load-bearing", HireMe#725): a streaming
 // board that fails partway through after partial progress is deliberately treated as HEALTHY
 // by BoardHealth (a rate-limited stream must not cool a working board down), but its returned
 // Stats.Failed still carries the failure — and qualification must refuse it on that basis
@@ -352,5 +333,194 @@ func TestRunReportsNoBoardWhenAStreamDiedMidCrawl(t *testing.T) {
 	}
 	if got := stats["eightfold"].QualifyingBoards; len(got) != 0 {
 		t.Errorf("QualifyingBoards = %v, want none — a board caught mid-crawl must not qualify even though BoardHealth treats it as healthy", got)
+	}
+}
+
+func (s deadlineSource) Provider() string { return s.provider }
+
+// deadlineErrSource fails its fetch with the context's error once the run's context has ended
+// — an adapter whose last request was refused for want of time. started is closed when the
+// fetch begins, so the test ends the context under a fetch that is surely in flight.
+type deadlineErrSource struct {
+	provider string
+	started  chan struct{}
+}
+
+func (s deadlineErrSource) Provider() string { return s.provider }
+
+func (s deadlineErrSource) Fetch(ctx context.Context, _ sources.CompanyEntry) ([]sources.Job, error) {
+	close(s.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// limiterRefusedSource fails its fetch the way a paced adapter does when its rate limiter can
+// already tell that no slot opens before the run's deadline: with the limiter's own error,
+// returned at once while the run's context is still alive.
+type limiterRefusedSource struct{ provider string }
+
+func (s limiterRefusedSource) Provider() string { return s.provider }
+
+func (s limiterRefusedSource) Fetch(ctx context.Context, e sources.CompanyEntry) ([]sources.Job, error) {
+	l := rate.NewLimiter(rate.Every(time.Hour), 1)
+	l.Allow() // spend the only token: the next one is an hour away, past any test deadline
+	if err := l.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("%s: list board %s: %w", s.provider, e.Board, err)
+	}
+	return nil, errors.New("limiter admitted a request an hour early")
+}
+
+// deadlineStreamingSource emits one posting, then holds the stream open until the run's context
+// ends and returns cleanly — a stream that would have gone on emitting had it been given time.
+type deadlineStreamingSource struct{ provider string }
+
+func (s deadlineStreamingSource) Provider() string { return s.provider }
+
+func (s deadlineStreamingSource) Fetch(context.Context, sources.CompanyEntry) ([]sources.Job, error) {
+	return nil, nil
+}
+
+func (s deadlineStreamingSource) FetchStream(ctx context.Context, e sources.CompanyEntry, emit func(sources.Job)) error {
+	emit(sources.Job{ExternalID: "1", Title: "Backend Engineer", Company: e.Company})
+	<-ctx.Done()
+	return nil
+}
+
+// emptyDeadlineSource lists nothing, and for every board but "fast" only once the run's context
+// has ended — an empty answer the deadline may have cut short.
+type emptyDeadlineSource struct{ provider string }
+
+func (s emptyDeadlineSource) Provider() string { return s.provider }
+
+func (s emptyDeadlineSource) Fetch(ctx context.Context, e sources.CompanyEntry) ([]sources.Job, error) {
+	if e.Board != "fast" {
+		<-ctx.Done()
+	}
+	return nil, nil
+}
+
+// TestRunReportsAFinishedEmptyBoard: a board whose crawl finished and whose listing named nothing
+// is the shape of an employer that took every posting down. It never qualifies (an empty answer
+// may be a broken crawl on most adapters), but it is reported apart, so cmd/ingest can admit it
+// to the board scope for an adapter registered as proving an empty answer.
+func TestRunReportsAFinishedEmptyBoard(t *testing.T) {
+	r := Runner{Registry: registry(fakeSource{provider: "greenhouse"}), Store: &fakeStore{}}
+	stats, err := r.Run(context.Background(), []sources.CompanyEntry{{Company: "Acme", Provider: "greenhouse", Board: "acme"}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := stats["greenhouse"]
+	if !slices.Equal(boardNames(got.EmptyBoards), []string{"acme"}) {
+		t.Errorf("EmptyBoards = %v, want [acme]", got.EmptyBoards)
+	}
+	if len(got.QualifyingBoards) != 0 {
+		t.Errorf("QualifyingBoards = %v, want none — an empty board is reported apart", got.QualifyingBoards)
+	}
+}
+
+// A board whose listing NAMED postings is not empty, whatever became of them: one whose every
+// posting went unread or failed to save proves nothing at all.
+func TestRunDoesNotReportABoardThatListedSomethingAsEmpty(t *testing.T) {
+	cases := map[string]Runner{
+		"unreadable": {Registry: registry(fakeSource{provider: "greenhouse", jobs: unreadableBoard("Acme", 3, 3)}), Store: &fakeStore{}},
+		"save fails": {Registry: registry(fakeSource{provider: "greenhouse", jobs: []sources.Job{{ExternalID: "1", Title: "Backend Engineer"}}}), Store: &fakeStore{err: errors.New("db down")}},
+	}
+	for name, r := range cases {
+		t.Run(name, func(t *testing.T) {
+			stats, err := r.Run(context.Background(), []sources.CompanyEntry{{Company: "Acme", Provider: "greenhouse", Board: "acme"}})
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if got := stats["greenhouse"]; len(got.EmptyBoards) != 0 || len(got.QualifyingBoards) != 0 {
+				t.Errorf("EmptyBoards = %v, QualifyingBoards = %v; want neither", got.EmptyBoards, got.QualifyingBoards)
+			}
+		})
+	}
+}
+
+// A failed crawl, a quiet-paused board, a boardless entry and a region-ambiguous board name are
+// not empty boards: none of them is a finished listing of one board that came back with nothing.
+func TestRunReportsNoEmptyBoardWithoutAFinishedCrawl(t *testing.T) {
+	quiet := &fakeHealth{cooldowns: map[string]time.Time{}, quiet: map[string]time.Time{"greenhouse/acme/": time.Now().Add(time.Hour)}}
+	one := []sources.CompanyEntry{{Company: "Acme", Provider: "greenhouse", Board: "acme"}}
+	cases := []struct {
+		name    string
+		runner  Runner
+		entries []sources.CompanyEntry
+	}{
+		{"failed", Runner{Registry: registry(fakeSource{provider: "greenhouse", err: errors.New("503")}), Store: &fakeStore{}}, one},
+		{"quiet", Runner{Registry: registry(fakeSource{provider: "greenhouse"}), Store: &fakeStore{}, BoardHealth: quiet}, one},
+		{"boardless", Runner{Registry: registry(fakeSource{provider: "greenhouse"}), Store: &fakeStore{}}, []sources.CompanyEntry{{Company: "Acme", Provider: "greenhouse"}}},
+		{"ambiguous region", Runner{Registry: registry(fakeSource{provider: "greenhouse"}), Store: &fakeStore{}}, []sources.CompanyEntry{
+			{Company: "Acme", Provider: "greenhouse", Board: "acme", Region: "us"},
+			{Company: "Acme", Provider: "greenhouse", Board: "acme", Region: "eu"},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stats, err := tc.runner.Run(context.Background(), tc.entries)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if got := stats["greenhouse"].EmptyBoards; len(got) != 0 {
+				t.Errorf("EmptyBoards = %v, want none", got)
+			}
+		})
+	}
+}
+
+// An empty answer that arrived after the run's deadline may be the deadline cutting the listing
+// short, so only the board that finished in time is reported empty.
+func TestRunReportsNoEmptyBoardTheDeadlineCutShort(t *testing.T) {
+	r := Runner{Registry: registry(emptyDeadlineSource{provider: "greenhouse"}), Store: &fakeStore{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	stats, _ := r.Run(ctx, []sources.CompanyEntry{
+		{Company: "Fast Co", Provider: "greenhouse", Board: "fast"},
+		{Company: "Slow Co", Provider: "greenhouse", Board: "slow"},
+	})
+	if got := boardNames(stats["greenhouse"].EmptyBoards); !slices.Equal(got, []string{"fast"}) {
+		t.Errorf("EmptyBoards = %v, want [fast]", got)
+	}
+}
+
+// boardNames is refs' board ids, for assertions that do not care about the region.
+func boardNames(refs []BoardRef) []string {
+	names := make([]string, len(refs))
+	for i, r := range refs {
+		names[i] = r.Board
+	}
+	return names
+}
+
+// regionScopedSource is a fake adapter that narrows its boards to a region by posting URL.
+type regionScopedSource struct{ fakeSource }
+
+func (regionScopedSource) BoardURLPrefix(region string) (string, bool) {
+	return "https://" + region + ".example.com/job/", true
+}
+
+// A board id repeated across regions is ambiguous for an ordinary provider — the close cannot
+// tell which region proved coverage — but not for one whose close narrows each board to its
+// region: there every region's finished crawl qualifies its own (board, region).
+func TestRunQualifiesEachRegionOfARegionScopedBoard(t *testing.T) {
+	src := regionScopedSource{fakeSource{provider: "market-board", jobs: []sources.Job{{ExternalID: "1", Title: "Backend Engineer"}}}}
+	r := Runner{Registry: registry(src), Store: &fakeStore{}}
+	entries := []sources.CompanyEntry{
+		{Company: "Market SG", Provider: "market-board", Board: "6290", Region: "sg"},
+		{Company: "Market MY", Provider: "market-board", Board: "6290", Region: "my"},
+	}
+	stats, err := r.Run(context.Background(), entries)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := stats["market-board"].QualifyingBoards
+	for _, want := range []BoardRef{{"6290", "sg"}, {"6290", "my"}} {
+		if !slices.Contains(got, want) {
+			t.Errorf("QualifyingBoards = %v, want it to contain %v", got, want)
+		}
+	}
+	if names := AmbiguousBoardNames(entries, registry(src)); len(names) != 0 {
+		t.Errorf("AmbiguousBoardNames = %v, want none for a region-scoped provider", names)
 	}
 }

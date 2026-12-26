@@ -1,81 +1,69 @@
 # wantapply-source Specification
 
 ## Purpose
-TBD - created by archiving change add-wantapply-source. Update Purpose after archive.
+
+Collect WantApply vacancies from its partner job feed, within the terms the feed sets.
+
 ## Requirements
-### Requirement: Wantapply sitemap crawl
 
-The system SHALL provide a `wantapply` source adapter that crawls the Wantapply site over its
-WAF-free mirror host `https://wantapply.cy`. The adapter is boardless and an aggregator (it stays
-in the source facet and takes each posting's company from the posting). It SHALL discover vacancies
-from `https://wantapply.cy/sitemap.xml`, treating a `<loc>` as a vacancy candidate only when its
-path has exactly one segment and that segment is not a reserved page. Reserved (non-vacancy) paths
-are the static set (`/`, `/create`, `/sign-in`, `/sign-up`, `/privacy-policy`, `/terms-of-service`)
-and any multi-segment path (notably `/company/*` and `/jobs/*`). The vacancy slug SHALL be the
-posting's `ExternalID` and the stored URL SHALL be `https://wantapply.cy/<slug>`.
+### Requirement: Partner feed only
 
-#### Scenario: Vacancy slug becomes a candidate
+The `wantapply` source SHALL read `https://api.wantapply.com/api/v1/integrations/jobs` with the
+key from `WANTAPPLY_API_KEY` in the `x-api-key` header, and SHALL NOT request WantApply's
+websites. It SHALL be registered for crawling only when the key is set. The feed covers the global
+and Cyprus sites, so no separate Cyprus source exists.
 
-- **WHEN** the sitemap contains `<loc>https://wantapply.cy/android-team-lead-at-tradingview-3</loc>`
-- **THEN** the adapter treats it as a vacancy candidate with `ExternalID` `android-team-lead-at-tradingview-3` and URL `https://wantapply.cy/android-team-lead-at-tradingview-3`
+#### Scenario: No key
 
-#### Scenario: Non-vacancy paths are filtered out
+- **WHEN** `WANTAPPLY_API_KEY` is unset
+- **THEN** the crawl registry omits `wantapply` and the taxonomy registry still classifies it as an aggregator
 
-- **WHEN** the sitemap contains `/company/tradingview`, `/jobs/data-analyst`, `/sign-in`, and the root `/`
-- **THEN** the adapter yields none of them as vacancy candidates
+### Requirement: Complete feed or failure
 
-### Requirement: Wantapply hydrates only unseen vacancies
+A crawl SHALL succeed only after reading pages of schema version 1 up to a null `nextCursor`, with
+job ids rising across the whole walk and every cursor equal to the last id of its page. Any other
+answer, a missing `nextCursor`, a redirect, a failed request, an unusable job or a repeated posting SHALL fail the crawl without
+returning a partial feed.
 
-The adapter SHALL implement the hydrating crawl: it receives a `seen(externalID)` predicate and
-fetches a vacancy's detail page only for a slug the catalogue does not already have, so a
-steady-state crawl issues detail requests only for new vacancies. For an unseen slug it SHALL GET
-`https://wantapply.cy/<slug>`, extract the page's `JobPosting` JSON-LD, and map it into a `Job`:
-title from `title`; company from `hiringOrganization.name`; description from the sanitized
-`description` HTML; posted-at from `datePosted`; location from the `jobLocation[].address`
-components; work mode `remote` (and the `Remote` flag) when `jobLocationType` is `TELECOMMUTE`;
-and employment type mapped from the first `employmentType` entry into freehire's employment-type
-vocabulary (`FULL_TIME` → `full-time`), left empty when it does not map. For a seen slug the adapter
-SHALL yield a liveness-refresh `Job` (marked, no detail request) so the pipeline refreshes the row's
-last-seen and open state WITHOUT rewriting its already-hydrated content. A vacancy whose detail page
-has no `JobPosting` JSON-LD or no company SHALL be dropped (it cannot be normalized). Detail requests
-SHALL be bounded (a single crawl SHALL NOT issue unbounded concurrent detail requests), and one
-vacancy's detail failure SHALL be isolated: the adapter logs and skips that vacancy rather than
-aborting the crawl.
+#### Scenario: A later page fails
 
-#### Scenario: New vacancy is hydrated from JobPosting
+- **WHEN** a later request fails after an earlier page was read
+- **THEN** Fetch returns an error and no jobs
 
-- **WHEN** the crawl encounters a slug whose `ExternalID` is not in the seen set and its detail page carries a `JobPosting` with `title`, `hiringOrganization.name`, `description`, and `datePosted`
-- **THEN** the adapter fetches that page and yields a `Job` with title, company, sanitized description, posted-at, and location taken from the JSON-LD
+### Requirement: Published identity
 
-#### Scenario: Remote vacancy sets the work mode
+A posting SHALL be identified by the slug of its `wantapplyUrl`, and Apply SHALL open that exact
+URL without added parameters.
 
-- **WHEN** an unseen vacancy's `JobPosting` has `jobLocationType` equal to `TELECOMMUTE`
-- **THEN** the yielded `Job` has `Remote` true and `WorkMode` `remote`
+#### Scenario: A posting stored before the feed
 
-#### Scenario: Already-ingested vacancy skips the detail request and preserves content
+- **WHEN** the feed lists `https://wantapply.com/backend-at-acme`
+- **THEN** its `ExternalID` is `backend-at-acme`, the identity the site crawl stored it under
 
-- **WHEN** the crawl encounters a slug whose `ExternalID` is already in the seen set
-- **THEN** the adapter yields a liveness-refresh `Job` (marked, no detail request), and the pipeline only refreshes the row's last-seen/open state — its stored description and facets are not overwritten
+### Requirement: Summary instead of a description
 
-#### Scenario: A vacancy with no JobPosting is dropped
+The body SHALL be the feed's `summary` and salary text, escaped as plain text. A posting without a
+summary SHALL carry a pointer to WantApply rather than an empty body, so that no stored full
+description survives.
 
-- **WHEN** an unseen vacancy's detail page has no `JobPosting` JSON-LD (e.g. a closed posting returning an empty page)
-- **THEN** the adapter drops that vacancy and continues crawling the rest
+#### Scenario: No summary
 
-#### Scenario: A single detail failure does not abort the crawl
+- **WHEN** the feed answers `summary: null` for a stored posting
+- **THEN** the stored description is replaced by the pointer and the posting stays visible
 
-- **WHEN** the detail request for one unseen vacancy fails
-- **THEN** the adapter logs and skips that vacancy and continues crawling the remaining vacancies
+### Requirement: Removal and staleness
 
-### Requirement: Wantapply closes via the unseen-sweep
+A posting absent from a complete refresh SHALL close in that run. When no refresh has succeeded for
+30 minutes, the next run SHALL close every posting of the source even if it failed, so that nothing
+is shown past the hour the feed allows. A posting the feed lists again SHALL reopen.
+An unchanged feed SHALL NOT put the source on the quiet-board pause, which would outlast that limit.
 
-The `wantapply` adapter SHALL NOT be self-closing: it re-lists every current vacancy each crawl
-(hydrating new ones and liveness-refreshing seen ones), so the pipeline's post-run unseen-sweep is
-the authoritative close signal. A vacancy that drops out of the sitemap is no longer listed or
-refreshed and SHALL be closed by the sweep after its unseen window.
+#### Scenario: The feed is down
 
-#### Scenario: Vanished vacancy is closed by the sweep
+- **WHEN** crawls keep failing for an hour
+- **THEN** the source's open postings are closed, and the next successful crawl reopens them
 
-- **WHEN** a vacancy previously ingested from `wantapply` no longer appears in the sitemap across the sweep's unseen window
-- **THEN** the post-run unseen-sweep closes that vacancy (it is not excluded as a self-closing source)
+#### Scenario: The feed does not change
 
+- **WHEN** consecutive crawls read the same postings
+- **THEN** every scheduled run still refreshes them and none is closed

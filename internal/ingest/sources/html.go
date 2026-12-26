@@ -14,41 +14,6 @@ import (
 // is server-rendered HTML (successfactors, vk, …) and by jsonld.go. They carry no
 // platform-specific logic; an adapter selects the elements it needs by tag/attr/itemprop.
 
-// walk visits nodes depth-first, descending into a node's children only while visit
-// returns true for it.
-func walk(n *html.Node, visit func(*html.Node) bool) {
-	if !visit(n) {
-		return
-	}
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		walk(c, visit)
-	}
-}
-
-// Attr returns the value of the named attribute, or "". Exported for sibling ingest
-// packages (internal/ingest/telegram, internal/ingest/applyform) that parse
-// server-rendered HTML the same way this package's adapters do.
-func Attr(n *html.Node, name string) string {
-	for _, a := range n.Attr {
-		if a.Key == name {
-			return a.Val
-		}
-	}
-	return ""
-}
-
-// textContent returns the concatenated text of n's descendants, trimmed.
-func textContent(n *html.Node) string {
-	var b strings.Builder
-	walk(n, func(c *html.Node) bool {
-		if c.Type == html.TextNode {
-			b.WriteString(c.Data)
-		}
-		return true
-	})
-	return strings.TrimSpace(b.String())
-}
-
 // scriptTextByID returns the text of the first <script> element with the given id, or "".
 func scriptTextByID(root *html.Node, id string) string {
 	var found *html.Node
@@ -288,19 +253,21 @@ func crawlAllPagedLinks(ctx context.Context, get HTMLGetter, maxPages int, pageU
 	return pagedLinks(ctx, get, maxPages, pageURL, links, true)
 }
 
+// limiterRefused reports x/time/rate's refusal to wait past the context's deadline, which it
+// answers while ctx.Err() is still nil (the pipeline matches the same text, limiterOutOfRun).
+func limiterRefused(err error) bool {
+	return strings.Contains(err.Error(), "would exceed context deadline")
+}
+
 // pagedLinks is the shared paging loop. failOnGap makes a later-page fetch failure fail the whole
 // crawl (crawlAllPagedLinks) instead of ending the walk with what was gathered (crawlPagedLinks).
 //
-// The loop has three exits: a page erroring, a page adding no new link (the natural end — the
-// tail, or a board clamping ?page=N past its last page), or maxPages running out while pages are
-// still yielding new links. Only the first two are a genuine end of the listing; the third means
-// the walk stopped short of one, and — unlike a page error, which is always surfaced (failOnGap)
-// or documented as a partial-result contract (crawlPagedLinks) — used to return (out, nil)
-// indistinguishable from a genuinely small catalogue. For crawlAllPagedLinks (failOnGap), whose
-// caller relies on exactly that distinction to keep a fullCatalog source-scoped sweep from
-// mass-closing everything past the cap (see sources.fullCatalog), this now errors instead of
-// succeeding silently; for crawlPagedLinks it is logged, since that caller already accepts a
-// partial listing by design.
+// The loop has three exits: a page erroring, a page adding no new link (the natural end: the tail,
+// or a board clamping ?page=N past its last page), or maxPages running out while pages still yield
+// new links. Only the first two are a genuine end of the listing. The third is an error under
+// failOnGap, whose caller (a fullCatalog source-scoped sweep, see sources.fullCatalog) must not
+// mass-close everything past the cap; for crawlPagedLinks it is logged, since that caller accepts
+// a partial listing by design.
 func pagedLinks(ctx context.Context, get HTMLGetter, maxPages int, pageURL func(page int) string, links func(*html.Node) []string, failOnGap bool) ([]string, error) {
 	var out []string
 	seen := make(map[string]bool)
@@ -308,7 +275,9 @@ func pagedLinks(ctx context.Context, get HTMLGetter, maxPages int, pageURL func(
 	for page := 1; page <= maxPages; page++ {
 		root, err := get.GetHTML(ctx, pageURL(page))
 		if err != nil {
-			if page == 1 || failOnGap {
+			// A rate limiter refusing ahead of the run's deadline is the run running out, not the
+			// listing ending: it must reach the pipeline, which reads it as an interruption.
+			if page == 1 || failOnGap || limiterRefused(err) {
 				return nil, err
 			}
 			reachedNaturalEnd = true

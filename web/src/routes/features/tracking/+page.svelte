@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import TrackingLandingView from '$lib/components/TrackingLandingView.svelte';
-  import { faqPageJsonLd, jsonLdScript } from '$lib/seo';
-  import { TRACKING_FAQ } from '$lib/trackingFaq';
+  import Seo from '#lib/components/Seo.svelte';
+  import TrackingLandingView from '#lib/components/TrackingLandingView.svelte';
+  import { faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { TRACKING_FAQ } from '#lib/trackingFaq.js';
 
   const canonical = $derived(`${page.url.origin}/features/tracking`);
   // The FAQ block and this payload render from the same TRACKING_FAQ array, so the
@@ -12,7 +12,7 @@
 </script>
 
 <Seo
-  title="Job application tracking — one board, from Preparing to Offer | hireme"
+  title="Job application tracking — one board, from Preparing to Offer | HireMeToday"
   description="Track every application on one board — Preparing, Applied, Interview, Offer — with a day-counter when an employer goes quiet, notes on every card, and recruiter replies that attach and advance it themselves. Also a List, a Pipeline funnel, and a Calendar. Drive it from the browser or the CLI."
   {canonical}
 />

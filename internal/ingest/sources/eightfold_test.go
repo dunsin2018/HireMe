@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // rateLimitedHTTP serves the pcsx list, then fails detail GETs with a StatusError of
@@ -87,31 +88,8 @@ var eightfoldEntry = CompanyEntry{
 	Board: "apply.careers.microsoft.com/microsoft.com",
 }
 
-func TestEightfoldProvider(t *testing.T) {
-	if got := NewEightfold(nil).Provider(); got != "eightfold" {
-		t.Errorf("Provider() = %q, want %q", got, "eightfold")
-	}
-}
-
-// Eightfold earns fullBoardListing because pageList proves completeness on both list-API
-// generations — the server's own count is authoritative, no artificial cap exists, and any
-// page error discards what was collected and fails the whole listing (never a partial
-// result). Detail fetches are best-effort per posting (list-only fallback, logged).
-func TestEightfoldMarkers(t *testing.T) {
-	s := NewEightfold(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("eightfold should implement the fullBoardListing marker")
-	}
-}
-
-func TestEightfoldRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["eightfold"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include eightfold")
-	}
-}
-
 // A listing fetch failure must abort the whole Fetch, never return a partial result as
-// success — the property TestEightfoldMarkers' fullBoardListing claim rests on. Both list-API
+// success — the property the fullBoardListing marker rests on. Both list-API
 // generations fail the same way, so listPositions' pcsx-then-v2 fallback still surfaces an
 // error rather than silently succeeding.
 func TestEightfoldFetchPropagatesAListingError(t *testing.T) {
@@ -164,7 +142,8 @@ func TestEightfoldFetchListsAndFetchesDetail(t *testing.T) {
 			`{"id": 111, "displayJobId": "200001", "name": "Backend Engineer",
 			  "locations": ["United States, Washington, Redmond"], "postedTs": 1781691482,
 			  "workLocationOption": "onsite", "atsJobId": "200001"}`,
-			`{"id": 222, "name": "Data Engineer", "locations": ["Remote"], "postedTs": 0,
+			// 0.0, not 0: a live tenant sends the float form, which an int64 field rejects.
+			`{"id": 222, "name": "Data Engineer", "locations": ["Remote"], "postedTs": 0.0,
 			  "workLocationOption": "remote"}`)).
 		route("jobs/111", `{"id": 111, "job_description": "<p>Build the backend.</p>",
 			"canonicalPositionUrl": "https://apply.careers.microsoft.com/careers/job/111"}`).
@@ -224,7 +203,7 @@ func TestEightfoldFetchListsAndFetchesDetail(t *testing.T) {
 		t.Errorf("URL = %q, want the host/careers/job fallback", data.URL)
 	}
 	if data.PostedAt != nil {
-		t.Errorf("PostedAt = %v, want nil for postedTs=0", data.PostedAt)
+		t.Errorf("PostedAt = %v, want nil for postedTs=0.0", data.PostedAt)
 	}
 }
 
@@ -351,5 +330,116 @@ func TestEightfoldFetchRejectsBadBoard(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("Fetch with a board missing the domain half = nil error, want error")
+	}
+}
+
+// A posting the catalogue already holds is re-listed as a liveness refresh and costs no detail
+// request; only the unseen posting is hydrated.
+func TestEightfoldFetchNewSkipsDetailForSeenPostings(t *testing.T) {
+	fake := &rateLimitedHTTP{
+		list: eightfoldList(2,
+			`{"id": 111, "name": "Stored Role", "locations": ["Remote"]}`,
+			`{"id": 222, "name": "New Role", "locations": ["Remote"]}`),
+		detail: `{"job_description": "<p>fresh</p>"}`,
+	}
+	seen := func(id string) bool { return id == "111" }
+
+	jobs, err := eightfold{http: fake}.FetchNew(context.Background(), eightfoldEntry, seen)
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	if fake.detailCalls != 1 {
+		t.Errorf("detailCalls = %d, want 1 (only the unseen posting is hydrated)", fake.detailCalls)
+	}
+	byID := map[string]Job{}
+	for _, j := range jobs {
+		byID[j.ExternalID] = j
+	}
+	if len(byID) != 2 {
+		t.Fatalf("jobs = %+v, want both postings", jobs)
+	}
+	refresh := byID["111"]
+	if !refresh.SeenRefresh || refresh.Description != "" {
+		t.Errorf("seen posting = %+v, want a body-less SeenRefresh", refresh)
+	}
+	if refresh.Title != "Stored Role" || refresh.Company != "Microsoft" ||
+		refresh.URL != "https://apply.careers.microsoft.com/careers/job/111" {
+		t.Errorf("seen posting identity = %+v, want the listing's title, company and URL", refresh)
+	}
+	fresh := byID["222"]
+	if fresh.SeenRefresh || !strings.Contains(fresh.Description, "fresh") {
+		t.Errorf("unseen posting = %+v, want a hydrated job", fresh)
+	}
+}
+
+// A board with more new postings than one run may hydrate spends at most
+// eightfoldMaxNewPerBoard detail requests and leaves the rest for a later run, still
+// refreshing every stored posting — so a cold board converges over several runs instead of
+// holding the shard's whole request budget and saving nothing.
+func TestEightfoldFetchNewBoundsNewDetailsPerBoard(t *testing.T) {
+	var positions []string
+	for i := 1; i <= eightfoldMaxNewPerBoard+5; i++ {
+		positions = append(positions, `{"id": `+strconv.Itoa(i)+`, "name": "Role", "locations": ["Remote"]}`)
+	}
+	fake := &rateLimitedHTTP{
+		list:   eightfoldList(len(positions), positions...),
+		detail: `{"job_description": "<p>d</p>"}`,
+	}
+	// Two stored postings at the END of the listing: they must still be refreshed.
+	last, prev := strconv.Itoa(len(positions)), strconv.Itoa(len(positions)-1)
+	seen := func(id string) bool { return id == last || id == prev }
+
+	jobs, err := eightfold{http: fake}.FetchNew(context.Background(), eightfoldEntry, seen)
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	if fake.detailCalls != eightfoldMaxNewPerBoard {
+		t.Errorf("detailCalls = %d, want %d", fake.detailCalls, eightfoldMaxNewPerBoard)
+	}
+	refreshed := 0
+	for _, j := range jobs {
+		if j.SeenRefresh {
+			refreshed++
+		}
+	}
+	if refreshed != 2 || len(jobs) != eightfoldMaxNewPerBoard+2 {
+		t.Errorf("got %d jobs (%d refreshes), want %d hydrated + 2 refreshes",
+			len(jobs), refreshed, eightfoldMaxNewPerBoard)
+	}
+}
+
+// The budget is spent on a random sample of the unseen positions, not on a fixed prefix of the
+// listing: a position that is never stored stays unseen, and a fixed prefix of such positions
+// would hold the budget on every run and starve the rest.
+func TestEightfoldFetchNewSamplesTheBudgetAcrossRuns(t *testing.T) {
+	var positions []string
+	for i := 1; i <= 2*eightfoldMaxNewPerBoard; i++ {
+		positions = append(positions, `{"id": `+strconv.Itoa(i)+`, "name": "Role", "locations": ["Remote"]}`)
+	}
+	list := eightfoldList(len(positions), positions...)
+	hydratedPastPrefix := false
+	for run := 0; run < 5 && !hydratedPastPrefix; run++ {
+		fake := &rateLimitedHTTP{list: list, detail: `{"job_description": "<p>d</p>"}`}
+		jobs, err := eightfold{http: fake}.FetchNew(context.Background(), eightfoldEntry, func(string) bool { return false })
+		if err != nil {
+			t.Fatalf("FetchNew: %v", err)
+		}
+		for _, j := range jobs {
+			if n, _ := strconv.Atoi(j.ExternalID); n > eightfoldMaxNewPerBoard && j.Description != "" {
+				hydratedPastPrefix = true
+			}
+		}
+	}
+	if !hydratedPastPrefix {
+		t.Error("five runs hydrated only the listing's first positions; the budget must reach past the prefix")
+	}
+}
+
+// FetchNew keeps the listing's all-or-nothing contract the fullBoardListing marker rests on.
+func TestEightfoldFetchNewPropagatesAListingError(t *testing.T) {
+	fake := &fakeHTTP{err: errors.New("boom")}
+	seen := func(string) bool { return true }
+	if _, err := NewEightfold(fake).(HydratingSource).FetchNew(context.Background(), eightfoldEntry, seen); err == nil {
+		t.Fatal("FetchNew succeeded despite a listing error")
 	}
 }

@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
-import { ApiError } from '$lib/api';
-import { serverApi } from '$lib/server/api';
-import { rethrowUpstream } from '$lib/server/upstream';
+import { ApiError } from '#lib/api.js';
+import { serverApi } from '#lib/server/api.js';
+import { rethrowUpstream } from '#lib/server/upstream.js';
 import type { PageServerLoad } from './$types';
 
 // Rows per page of the full openings-by-location list. Kept within the endpoint's cap so
@@ -16,7 +16,7 @@ export const load: PageServerLoad = async ({ params, url, fetch }) => {
       if (e instanceof ApiError && e.status === 404) error(404, 'Job not found');
       rethrowUpstream(e);
     }),
-    api.getJobCopies(params.slug, PAGE_SIZE, offset).catch(() => ({ copies: [], total: 0 })),
+    api.getJobCopies(params.slug, PAGE_SIZE, offset).catch(() => ({ copies: [], total: 0, totalCapped: false })),
   ]);
-  return { job, copies: result.copies, total: result.total, offset, pageSize: PAGE_SIZE };
+  return { job, ...result, offset, pageSize: PAGE_SIZE };
 };

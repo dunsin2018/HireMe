@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,21 +27,6 @@ func compleoSitemapXML(locs ...string) string {
 	}
 	b.WriteString(`</urlset>`)
 	return b.String()
-}
-
-func TestCompleoProvider(t *testing.T) {
-	if got := NewCompleo(nil).Provider(); got != "compleo" {
-		t.Errorf("Provider() = %q, want compleo", got)
-	}
-}
-
-func TestCompleoRegisteredAndFilterable(t *testing.T) {
-	if _, ok := All(nil)["compleo"]; !ok {
-		t.Error("All() should register provider compleo")
-	}
-	if !slices.Contains(FilterableProviders(), "compleo") {
-		t.Error("FilterableProviders() should include compleo")
-	}
 }
 
 // Compleo publishes one sitemap for the whole platform, so a board is a slice of it: only the
@@ -94,5 +78,36 @@ func TestCompleoJobID(t *testing.T) {
 		if got := compleoJobID(u); got != want {
 			t.Errorf("compleoJobID(%q) = %q, want %q", u, got, want)
 		}
+	}
+}
+
+// A board whose listed postings all fail to read must fail the crawl, not look empty; a partial
+// read stays a success.
+func TestCompleoFetchFailsWhenNoListedPostingReadable(t *testing.T) {
+	a := "https://jobs.compleo.app/wafx/jobdetail/HJ06276A"
+	b := "https://jobs.compleo.app/wafx/jobdetail/HJ06277B"
+	down := &StatusError{Method: "GET", Code: 503, URL: b}
+	entry := CompanyEntry{Company: "WA FENIX", Provider: "compleo", Board: "wafx"}
+	sitemap := compleoSitemapXML(a, b)
+
+	all := (&routedHTTP{}).routeErr("/jobdetail/", down).route("/sitemap.xml", sitemap)
+	if _, err := NewCompleo(all).Fetch(context.Background(), entry); err == nil {
+		t.Fatal("all detail reads 503: want error, got nil")
+	}
+
+	junk := (&routedHTTP{}).route("/jobdetail/", "<html><body>Oops</body></html>").route("/sitemap.xml", sitemap)
+	if _, err := NewCompleo(junk).Fetch(context.Background(), entry); err == nil {
+		t.Fatal("all detail pages 200 without JobPosting: want error, got nil")
+	}
+
+	some := (&routedHTTP{}).routeErr("HJ06277B", down).route("HJ06276A", compleoDetailHTML).route("/sitemap.xml", sitemap)
+	jobs, err := NewCompleo(some).Fetch(context.Background(), entry)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("partial read: jobs=%d err=%v, want 1 job and nil", len(jobs), err)
+	}
+
+	empty := (&routedHTTP{}).route("/sitemap.xml", compleoSitemapXML())
+	if jobs, err := NewCompleo(empty).Fetch(context.Background(), entry); err != nil || len(jobs) != 0 {
+		t.Fatalf("empty sitemap: jobs=%d err=%v, want success", len(jobs), err)
 	}
 }

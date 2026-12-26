@@ -40,9 +40,75 @@ func (q *Queries) CancelApplicationInterview(ctx context.Context, arg CancelAppl
 	return result.RowsAffected(), nil
 }
 
+const listApplicationInterviews = `-- name: ListApplicationInterviews :many
+SELECT i.id, i.application_id, i.ical_uid, i.starts_at, i.ends_at, i.title, i.join_url,
+       i.status, i.source, a.company_slug, a.role_title, j.public_slug AS job_slug
+  FROM application_interviews i
+  JOIN applications a ON a.id = i.application_id
+  LEFT JOIN jobs j    ON j.id = a.job_id
+ WHERE i.user_id        = $1
+   AND i.application_id = $2
+ ORDER BY i.starts_at, i.id
+`
+
+type ListApplicationInterviewsParams struct {
+	UserID        int64 `json:"user_id"`
+	ApplicationID int64 `json:"application_id"`
+}
+
+type ListApplicationInterviewsRow struct {
+	ID            int64              `json:"id"`
+	ApplicationID int64              `json:"application_id"`
+	IcalUid       string             `json:"ical_uid"`
+	StartsAt      pgtype.Timestamptz `json:"starts_at"`
+	EndsAt        pgtype.Timestamptz `json:"ends_at"`
+	Title         string             `json:"title"`
+	JoinUrl       string             `json:"join_url"`
+	Status        string             `json:"status"`
+	Source        string             `json:"source"`
+	CompanySlug   string             `json:"company_slug"`
+	RoleTitle     string             `json:"role_title"`
+	JobSlug       pgtype.Text        `json:"job_slug"`
+}
+
+// One application's meetings, oldest first: the application panel's list, where
+// ListApplicationInterviewsInRange paints a month. Same columns so the two views agree.
+func (q *Queries) ListApplicationInterviews(ctx context.Context, arg ListApplicationInterviewsParams) ([]ListApplicationInterviewsRow, error) {
+	rows, err := q.db.Query(ctx, listApplicationInterviews, arg.UserID, arg.ApplicationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListApplicationInterviewsRow{}
+	for rows.Next() {
+		var i ListApplicationInterviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ApplicationID,
+			&i.IcalUid,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Title,
+			&i.JoinUrl,
+			&i.Status,
+			&i.Source,
+			&i.CompanySlug,
+			&i.RoleTitle,
+			&i.JobSlug,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listApplicationInterviewsInRange = `-- name: ListApplicationInterviewsInRange :many
 SELECT i.id, i.application_id, i.ical_uid, i.starts_at, i.ends_at, i.title, i.join_url,
-       i.status, a.company_slug, a.role_title, j.public_slug AS job_slug
+       i.status, i.source, a.company_slug, a.role_title, j.public_slug AS job_slug
   FROM application_interviews i
   JOIN applications a ON a.id = i.application_id
   LEFT JOIN jobs j    ON j.id = a.job_id
@@ -67,6 +133,7 @@ type ListApplicationInterviewsInRangeRow struct {
 	Title         string             `json:"title"`
 	JoinUrl       string             `json:"join_url"`
 	Status        string             `json:"status"`
+	Source        string             `json:"source"`
 	CompanySlug   string             `json:"company_slug"`
 	RoleTitle     string             `json:"role_title"`
 	JobSlug       pgtype.Text        `json:"job_slug"`
@@ -75,7 +142,9 @@ type ListApplicationInterviewsInRangeRow struct {
 // One caller's meetings over a date range, for the tracking calendar's second layer.
 //
 // Cancelled meetings are returned and marked rather than filtered: the view shows them
-// struck through, because a silently missing interview reads as a fault.
+// struck through, because a silently missing interview reads as a fault. source tells a
+// booking-link meeting, the only kind the candidate can cancel from here, apart from the
+// rest (the others are read from a calendar and cancelled there).
 func (q *Queries) ListApplicationInterviewsInRange(ctx context.Context, arg ListApplicationInterviewsInRangeParams) ([]ListApplicationInterviewsInRangeRow, error) {
 	rows, err := q.db.Query(ctx, listApplicationInterviewsInRange, arg.UserID, arg.FromAt, arg.ToAt)
 	if err != nil {
@@ -94,6 +163,7 @@ func (q *Queries) ListApplicationInterviewsInRange(ctx context.Context, arg List
 			&i.Title,
 			&i.JoinUrl,
 			&i.Status,
+			&i.Source,
 			&i.CompanySlug,
 			&i.RoleTitle,
 			&i.JobSlug,
@@ -147,7 +217,7 @@ SELECT a.id AS application_id,
            '{}'
        )::text[] AS ical_uids
   FROM applications a
-  LEFT JOIN emails em ON em.application_id = a.id AND em.user_id = a.user_id
+  LEFT JOIN emails em ON em.application_id = a.id AND em.user_id = a.user_id AND em.direction = 'incoming'
  WHERE a.user_id = $1
  GROUP BY a.id, a.company_slug, a.role_title
  ORDER BY a.id
@@ -188,28 +258,6 @@ func (q *Queries) ListCalendarMatchCandidates(ctx context.Context, userID int64)
 		return nil, err
 	}
 	return items, nil
-}
-
-const recordGrantScopes = `-- name: RecordGrantScopes :exec
-UPDATE gmail_connections
-SET scopes = CASE
-                 WHEN cardinality($1::text[]) > 0 THEN $1::text[]
-                 ELSE scopes
-             END
-WHERE user_id = $2
-`
-
-type RecordGrantScopesParams struct {
-	Scopes []string `json:"scopes"`
-	UserID int64    `json:"user_id"`
-}
-
-// Record what a grant covers, as the provider reported it. Replacing rather than unioning,
-// for the reason above: a list that only grows cannot express a scope the candidate took
-// away. An empty list means the exchange did not say, and keeps what we held.
-func (q *Queries) RecordGrantScopes(ctx context.Context, arg RecordGrantScopesParams) error {
-	_, err := q.db.Exec(ctx, recordGrantScopes, arg.Scopes, arg.UserID)
-	return err
 }
 
 const retractMovedInterviewEvent = `-- name: RetractMovedInterviewEvent :execrows

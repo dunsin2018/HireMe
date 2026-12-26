@@ -1,16 +1,16 @@
 package handler
 
 import (
-	"encoding/json"
 	neturl "net/url"
 	"reflect"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // GetCompany returns a company together with a page of its jobs. The jobs must
@@ -79,8 +79,8 @@ func TestCompanyListItemFromDocNormalizesAbsentCollections(t *testing.T) {
 // caller receives. Any change here is an API change and must be argued for, not merged as a
 // refactor.
 const (
-	goldenCompanyFull  = `{"slug":"euro-lab","name":"Euro Lab","job_count":12,"tagline":"We ship fridges","industries":["fintech"],"hq_country":"de","collections":["yc"],"feedback_count":0,"feedback_rating_avg":null}`
-	goldenCompanyEmpty = `{"slug":"x","name":"X","job_count":0,"tagline":null,"industries":[],"hq_country":null,"collections":[],"feedback_count":0,"feedback_rating_avg":null}`
+	goldenCompanyFull  = `{"slug":"euro-lab","name":"Euro Lab","job_count":12,"tagline":"We ship fridges","industries":["fintech"],"hq_country":"de","website":"https://eurolab.example","linkedin":"https://www.linkedin.com/company/euro-lab","employee_count":null,"collections":["yc"],"feedback_count":0,"feedback_rating_avg":null}`
+	goldenCompanyEmpty = `{"slug":"x","name":"X","job_count":0,"tagline":null,"industries":[],"hq_country":null,"website":null,"linkedin":null,"employee_count":null,"collections":[],"feedback_count":0,"feedback_rating_avg":null}`
 )
 
 // The endpoint has two backends and one response, so the assertion that matters is that they
@@ -92,6 +92,8 @@ func TestCompanyListItemJSONIsStableAcrossBothBackends(t *testing.T) {
 		Tagline:     pgtype.Text{String: "We ship fridges", Valid: true},
 		Industries:  []string{"fintech"},
 		HqCountry:   pgtype.Text{String: "de", Valid: true},
+		Website:     "https://eurolab.example",
+		Linkedin:    "https://www.linkedin.com/company/euro-lab",
 		Collections: []string{"yc"},
 	})
 	fromSearch := companyListItemFromDoc(search.CompanyDocument{
@@ -99,11 +101,13 @@ func TestCompanyListItemJSONIsStableAcrossBothBackends(t *testing.T) {
 		Tagline:     "We ship fridges",
 		Industries:  []string{"fintech"},
 		HqCountry:   "de",
+		Website:     "https://eurolab.example",
+		LinkedIn:    "https://www.linkedin.com/company/euro-lab",
 		Collections: []string{"yc"},
 	})
 
-	assertJSON(t, "postgres", fromPostgres, goldenCompanyFull)
-	assertJSON(t, "search", fromSearch, goldenCompanyFull)
+	assertJSON(t, "postgres", &fromPostgres, goldenCompanyFull)
+	assertJSON(t, "search", &fromSearch, goldenCompanyFull)
 }
 
 // Absence is the half a struct comparison cannot see: a missing tagline must serialize as null
@@ -112,15 +116,15 @@ func TestCompanyListItemJSONKeepsAbsenceShapes(t *testing.T) {
 	fromPostgres := companyListItemFromRow(db.ListCompaniesRow{Slug: "x", Name: "X", Industries: []string{}, Collections: []string{}})
 	fromSearch := companyListItemFromDoc(search.CompanyDocument{Slug: "x", Name: "X"})
 
-	assertJSON(t, "postgres", fromPostgres, goldenCompanyEmpty)
-	assertJSON(t, "search", fromSearch, goldenCompanyEmpty)
+	assertJSON(t, "postgres", &fromPostgres, goldenCompanyEmpty)
+	assertJSON(t, "search", &fromSearch, goldenCompanyEmpty)
 }
 
 // A populated rating must agree between backends too — CompanyDocument's 0-means-
 // absent convention (see its doc comment) is only safe if a real, non-zero average
 // actually survives the round trip on both paths.
 func TestCompanyListItemJSONCarriesRating(t *testing.T) {
-	const golden = `{"slug":"euro-lab","name":"Euro Lab","job_count":0,"tagline":null,"industries":[],"hq_country":null,"collections":[],"feedback_count":3,"feedback_rating_avg":4.5}`
+	const golden = `{"slug":"euro-lab","name":"Euro Lab","job_count":0,"tagline":null,"industries":[],"hq_country":null,"website":null,"linkedin":null,"employee_count":null,"collections":[],"feedback_count":3,"feedback_rating_avg":4.5}`
 	fromPostgres := companyListItemFromRow(db.ListCompaniesRow{
 		Slug: "euro-lab", Name: "Euro Lab", Industries: []string{}, Collections: []string{},
 		FeedbackCount: 3, FeedbackRatingAvg: pgtype.Float4{Float32: 4.5, Valid: true},
@@ -129,8 +133,21 @@ func TestCompanyListItemJSONCarriesRating(t *testing.T) {
 		Slug: "euro-lab", Name: "Euro Lab", FeedbackCount: 3, FeedbackRatingAvg: 4.5,
 	})
 
-	assertJSON(t, "postgres", fromPostgres, golden)
-	assertJSON(t, "search", fromSearch, golden)
+	assertJSON(t, "postgres", &fromPostgres, golden)
+	assertJSON(t, "search", &fromSearch, golden)
+}
+
+// The headcount must agree between backends as well: a pgtype.Int4 on one, a *int32 on the other.
+func TestCompanyListItemJSONCarriesEmployeeCount(t *testing.T) {
+	const golden = `{"slug":"x","name":"X","job_count":0,"tagline":null,"industries":[],"hq_country":null,"website":null,"linkedin":null,"employee_count":40,"collections":[],"feedback_count":0,"feedback_rating_avg":null}`
+	n := int32(40)
+	fromPostgres := companyListItemFromRow(db.ListCompaniesRow{
+		Slug: "x", Name: "X", Industries: []string{}, Collections: []string{},
+		EmployeeCount: pgtype.Int4{Int32: n, Valid: true},
+	})
+	fromSearch := companyListItemFromDoc(search.CompanyDocument{Slug: "x", Name: "X", EmployeeCount: &n})
+	assertJSON(t, "postgres", &fromPostgres, golden)
+	assertJSON(t, "search", &fromSearch, golden)
 }
 
 func assertJSON(t *testing.T, label string, v any, want string) {

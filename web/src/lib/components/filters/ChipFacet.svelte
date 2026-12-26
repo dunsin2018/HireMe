@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { FACETS, type FacetOption, type FacetStore } from '$lib/facets';
-  import type { FacetCounts } from '$lib/types';
+  import { FACETS, type FacetOption, type FacetStore } from '#lib/facets.js';
+  import type { FacetCounts } from '#lib/types.js';
   import FacetHeader from './FacetHeader.svelte';
   import PillGroup from '../facets/PillGroup.svelte';
 
@@ -20,8 +20,13 @@
     label,
     counts = null,
     options: optionsOverride,
-  }: { store: FacetStore; param: string; label: string; counts?: FacetCounts | null; options?: FacetOption[] } =
-    $props();
+  }: {
+    store: FacetStore;
+    param: string;
+    label: string;
+    counts?: FacetCounts | null;
+    options?: FacetOption[];
+  } = $props();
 
   const def = FACETS.find((d) => d.param === param);
   const excludable = def?.excludable ?? false;
@@ -36,7 +41,7 @@
   // Merge the live distribution counts into the static registry options.
   const options = $derived.by(() => {
     const dist = counts?.facets?.[param];
-    return dist ? baseOptions.map((o) => ({ ...o, count: dist[o.value] ?? 0 })) : baseOptions;
+    return dist ? baseOptions.map((o) => (o.uncounted ? o : { ...o, count: dist[o.value] ?? 0 })) : baseOptions;
   });
 </script>
 

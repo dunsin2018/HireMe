@@ -15,8 +15,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestHostedMailboxEndToEnd(t *testing.T) {
@@ -36,14 +36,14 @@ func TestHostedMailboxEndToEnd(t *testing.T) {
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0001", time.Hour)
 	cookie, _ := iss.Issue(uid, testTokenVersion)
-	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.HireMe.test")
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuth(iss, testVersions)
-	app.Get("/api/v1/me/mailbox", ra, h.GetMailbox)
-	app.Post("/api/v1/me/mailbox", ra, h.ClaimMailbox)
-	app.Delete("/api/v1/me/mailbox", ra, h.ReleaseMailbox)
-	app.Get("/api/v1/me/inbox", ra, h.GetInbox)
+	app.Get("/api/v1/me/mailbox", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/mailbox", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Delete("/api/v1/me/mailbox", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Get("/api/v1/me/inbox", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	do := func(method, path string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, nil)
@@ -67,7 +67,7 @@ func TestHostedMailboxEndToEnd(t *testing.T) {
 	_, body := do("POST", "/api/v1/me/mailbox")
 	d, _ := body["data"].(map[string]any)
 	addr, _ := d["address"].(string)
-	if addr != "mbx@inbox.hireme.test" {
+	if addr != "mbx@inbox.HireMe.test" {
 		t.Fatalf("claimed address = %q", addr)
 	}
 
@@ -128,16 +128,16 @@ func TestGetMailbox_LegacyRowWithNoUsernameYet(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	// A mailboxes row with no corresponding users.username — the pre-backfill state.
-	if _, err := pool.Exec(ctx, `INSERT INTO mailboxes (user_id, address) VALUES ($1, 'legacy@inbox.hireme.test')`, uid); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO mailboxes (user_id, address) VALUES ($1, 'legacy@inbox.HireMe.test')`, uid); err != nil {
 		t.Fatalf("seed legacy mailbox: %v", err)
 	}
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0003", time.Hour)
 	cookie, _ := iss.Issue(uid, testTokenVersion)
-	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.HireMe.test")
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/mailbox", auth.RequireAuth(iss, testVersions), h.GetMailbox)
+	app.Get("/api/v1/me/mailbox", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{inboxHandlers: h}))
 
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/me/mailbox", nil)
 	r.AddCookie(&http.Cookie{Name: auth.CookieName, Value: cookie})

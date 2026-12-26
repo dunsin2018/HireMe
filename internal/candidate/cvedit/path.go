@@ -9,17 +9,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cv"
 )
 
 // State is the CV as a revision may change it: the document plus the two columns the
-// candidate edits beside it. The document is embedded rather than nested so addresses stay
-// flat — `summary`, not `document.summary` — and one address space covers everything an
-// edit can reach.
+// candidate edits beside it. The document is embedded so addresses stay flat (`summary`, not
+// `document.summary`).
 //
-// The rest of the `cvs` row is deliberately absent. The agent session id, the autopilot
-// report and the copy's own identity are not things the candidate edited, and none of them
-// would read sensibly in a feed of edits.
+// The rest of the `cvs` row (agent session id, autopilot report, identity) is deliberately
+// absent: the candidate did not edit it.
 type State struct {
 	Title      string `json:"title"`
 	TemplateID string `json:"template_id"`
@@ -43,9 +41,8 @@ func (s step) isIndex() bool { return s.name == "" }
 // cannot name a place the document does not define. It does NOT check that an index is in
 // range — that depends on the document's contents, and is resolve's job.
 //
-// Validation is by reflection over the json tags rather than against a list kept beside
-// them. A hand-maintained vocabulary drifts: an op once went missing from the schema a
-// model reads, and a model that cannot see an operation cannot use it.
+// Validation is by reflection over the json tags, not a hand-kept list that would drift from
+// the schema a model reads.
 func ParsePath(s string) (Path, error) {
 	steps, err := parseSteps(s)
 	if err != nil {
@@ -57,8 +54,7 @@ func ParsePath(s string) (Path, error) {
 	return Path(s), nil
 }
 
-// steps re-parses a Path that ParsePath already accepted. The syntax cannot fail twice, so
-// callers inside this package take the steps and ignore the error path.
+// steps re-parses a Path that ParsePath already accepted, so the error is ignored.
 func (p Path) steps() []step {
 	steps, _ := parseSteps(string(p))
 	return steps
@@ -159,8 +155,8 @@ func resolveSteps(state *State, steps []step, p Path) (reflect.Value, error) {
 	for _, s := range steps {
 		if s.isIndex() {
 			if s.index >= v.Len() {
-				return reflect.Value{}, fmt.Errorf("cvedit: %q addresses position %d of a list holding %d",
-					p, s.index, v.Len())
+				return reflect.Value{}, fmt.Errorf("cvedit: %q addresses position %d of a list holding %d%s",
+					p, s.index, v.Len(), holds(v))
 			}
 			v = v.Index(s.index)
 			continue
@@ -172,6 +168,53 @@ func resolveSteps(state *State, steps []step, p Path) (reflect.Value, error) {
 		v = v.FieldByIndex(idx)
 	}
 	return v, nil
+}
+
+// holds names what a list does contain, for a message refusing an index past its end. The
+// tailoring agent reads unnumbered JSON and miscounts; without labels it re-sent the identical
+// call. An entry is labelled by its first two non-empty text fields, a text element by its
+// opening words.
+func holds(list reflect.Value) string {
+	const maxEntries = 20
+	if list.Len() == 0 {
+		return ""
+	}
+	labels := make([]string, 0, min(list.Len(), maxEntries))
+	for i := range min(list.Len(), maxEntries) {
+		labels = append(labels, fmt.Sprintf("[%d] %s", i, entryLabel(list.Index(i))))
+	}
+	if list.Len() > maxEntries {
+		labels = append(labels, "…")
+	}
+	return " — it holds " + strings.Join(labels, "; ")
+}
+
+func entryLabel(v reflect.Value) string {
+	switch v.Kind() {
+	case reflect.String:
+		return fmt.Sprintf("%q", clip(v.String()))
+	case reflect.Struct:
+		var parts []string
+		for i := 0; i < v.NumField() && len(parts) < 2; i++ {
+			f := v.Field(i)
+			if f.Kind() == reflect.String && f.String() != "" && v.Type().Field(i).IsExported() {
+				parts = append(parts, clip(f.String()))
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ", ")
+		}
+	}
+	return "(entry)"
+}
+
+func clip(s string) string {
+	const maxRunes = 40
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes]) + "…"
 }
 
 // jsonName reads a struct field's wire name, or reports that the field is not addressable
@@ -192,9 +235,8 @@ func jsonName(f reflect.StructField) (string, bool) {
 }
 
 // fieldIndexByJSONName finds a field by its wire name and returns the index chain reaching
-// it, descending into embedded structs so the document's own fields sit flat beside title
-// and template_id. Type and value walks share it, so the two can never disagree about which
-// field an address names.
+// it, descending into embedded structs so the document's fields sit flat beside title and
+// template_id. Type and value walks share it so they cannot disagree.
 func fieldIndexByJSONName(t reflect.Type, name string) ([]int, bool) {
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -215,9 +257,8 @@ func fieldIndexByJSONName(t reflect.Type, name string) ([]int, bool) {
 const indexLetters = "ijkl"
 
 // Paths enumerates every shape an operation may address, with list positions written as
-// `[i]`, `[j]`. It is generated from State by the same reflection ParsePath validates
-// against, so the schema a model reads cannot disagree with the struct: a field added to
-// the document becomes addressable and appears here without anyone editing a list.
+// `[i]`, `[j]`. It is generated by the same reflection ParsePath validates against, so a new
+// document field appears here automatically.
 func Paths() []string {
 	var out []string
 	enumerate(reflect.TypeOf(State{}), "", 0, &out)

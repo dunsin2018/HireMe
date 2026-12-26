@@ -1,11 +1,11 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 // `status` mirrors the API's `Submission['status']` enum, which this view renders
 // verbatim as the pill's label. Translating it means mapping it here rather than
 // printing the wire value — the enum is a protocol token, not display text.
 export const messages = defineMessages(
   {
-    headTitle: 'My submissions — hireme',
+    headTitle: 'My submissions — HireMeToday',
     signedOut: 'Sign in to see your submissions.',
     title: 'My submissions',
     // Split around the link, which sits mid-sentence.
@@ -25,7 +25,7 @@ export const messages = defineMessages(
   },
   {
     ru: {
-      headTitle: 'Мои вакансии — hireme',
+      headTitle: 'Мои вакансии — HireMeToday',
       signedOut: 'Войдите, чтобы увидеть отправленные вакансии.',
       title: 'Мои вакансии',
       descriptionPrefix: 'Вакансии, которые вы отправили на проверку.',

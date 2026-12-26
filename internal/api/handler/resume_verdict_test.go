@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -10,10 +9,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // twoQueryFacets returns canned results in call order (query A = role total, query
@@ -42,6 +42,11 @@ func (f *twoQueryFacets) DisjunctiveFacetCounts(context.Context, string, []searc
 	return search.FacetResult{}, nil
 }
 
+// Nor the distinct-company count.
+func (f *twoQueryFacets) DistinctCount(context.Context, string, any, string) (int64, error) {
+	return 0, nil
+}
+
 // coverageFacets: role has 1000 open vacancies (query A), 370 uncovered (query B)
 // with kubernetes the biggest gap.
 func coverageFacets() *twoQueryFacets {
@@ -66,7 +71,7 @@ func verdictApp(t *testing.T, repo *fakeProfileRepo, fc facetCounter) (*fiber.Ap
 	}
 	h := &resumeHandlers{userProfile: userprofile.New(repo), facets: fc}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/me/profile/verdict", auth.RequireAuth(iss, testVersions), h.GetResumeVerdict)
+	app.Get("/api/v1/me/profile/verdict", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{resumeHandlers: h}))
 	return app, token
 }
 
@@ -97,7 +102,7 @@ func dataOf(t *testing.T, body map[string]any) map[string]any {
 
 func TestGetVerdict_FacetsUnconfigured503(t *testing.T) {
 	app, token := verdictApp(t, ownedProfile(), nil)
-	status, _ := getVerdict(t, app, "/me/profile/verdict", token)
+	status, _ := getVerdict(t, app, "/api/v1/me/profile/verdict", token)
 	if status != fiber.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", status)
 	}
@@ -106,7 +111,7 @@ func TestGetVerdict_FacetsUnconfigured503(t *testing.T) {
 func TestGetVerdict_ProfileNotFound404(t *testing.T) {
 	repo := &fakeProfileRepo{getErr: userprofile.ErrNotFound}
 	app, token := verdictApp(t, repo, coverageFacets())
-	status, _ := getVerdict(t, app, "/me/profile/verdict", token)
+	status, _ := getVerdict(t, app, "/api/v1/me/profile/verdict", token)
 	if status != fiber.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}
@@ -114,7 +119,7 @@ func TestGetVerdict_ProfileNotFound404(t *testing.T) {
 
 func TestGetVerdict_CoverageFromFacets(t *testing.T) {
 	app, token := verdictApp(t, ownedProfile(), coverageFacets())
-	status, body := getVerdict(t, app, "/me/profile/verdict", token)
+	status, body := getVerdict(t, app, "/api/v1/me/profile/verdict", token)
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -135,7 +140,7 @@ func TestGetVerdict_CoverageFromFacets(t *testing.T) {
 func TestGetVerdict_DefaultsToProfileSpecializations(t *testing.T) {
 	fc := coverageFacets()
 	app, token := verdictApp(t, ownedProfile(), fc)
-	if status, _ := getVerdict(t, app, "/me/profile/verdict", token); status != fiber.StatusOK {
+	if status, _ := getVerdict(t, app, "/api/v1/me/profile/verdict", token); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	want := [][]string{{`enrichment.category = "backend"`}}
@@ -147,7 +152,7 @@ func TestGetVerdict_DefaultsToProfileSpecializations(t *testing.T) {
 func TestGetVerdict_FilterOverridesRole(t *testing.T) {
 	fc := coverageFacets()
 	app, token := verdictApp(t, ownedProfile(), fc)
-	if status, _ := getVerdict(t, app, "/me/profile/verdict?category=data", token); status != fiber.StatusOK {
+	if status, _ := getVerdict(t, app, "/api/v1/me/profile/verdict?category=data", token); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	want := [][]string{{`enrichment.category = "data"`}}
@@ -161,7 +166,7 @@ func TestGetVerdict_RequestSkillsAreNotAFilter(t *testing.T) {
 	app, token := verdictApp(t, ownedProfile(), fc)
 	// ?skills=rust must not filter the role by rust, and rust is not an owned skill:
 	// the role stays the profile's default and the uncovered query excludes only "go".
-	if status, _ := getVerdict(t, app, "/me/profile/verdict?skills=rust", token); status != fiber.StatusOK {
+	if status, _ := getVerdict(t, app, "/api/v1/me/profile/verdict?skills=rust", token); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	roleWant := [][]string{{`enrichment.category = "backend"`}}

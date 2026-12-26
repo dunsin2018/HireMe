@@ -5,9 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
 )
 
 // fakeSender captures what the mailer hands to the transport, mirroring
@@ -33,8 +32,8 @@ func testLinks() *emailprefs.Links {
 	return emailprefs.NewLinks("limitnudge-test-secret-padded-to-32b", "https://hiremetoday.ca")
 }
 
-func newMailer(sender Sender) *Mailer {
-	return NewMailer(sender, "billing@hiremetoday.ca", "ilya@hiremetoday.ca", "https://hiremetoday.ca", testLinks())
+func newMailer(sender emailnotify.Sender) *Mailer {
+	return NewMailer(sender, "team@hiremetoday.ca", "team@hiremetoday.ca", "https://hiremetoday.ca", testLinks())
 }
 
 func TestMailer_RenderLinksPricing(t *testing.T) {
@@ -51,13 +50,18 @@ func TestMailer_RenderLinksPricing(t *testing.T) {
 	}
 }
 
-func TestMailer_RenderLinksLinkedIn(t *testing.T) {
+func TestMailer_RenderCarriesNoFounderLinks(t *testing.T) {
 	mail, err := newMailer(&fakeSender{}).render("tok")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	if !strings.Contains(mail.html, mailtpl.LinkedInURL) {
-		t.Error("html does not link the founder's LinkedIn profile")
+	for _, gone := range []string{"Ilya", "Discord", "linkedin.com/in/", "/ilya.jpg", "email-icon-discord"} {
+		if strings.Contains(mail.html, gone) || strings.Contains(mail.text, gone) {
+			t.Errorf("mail still references %q", gone)
+		}
+	}
+	if !strings.Contains(mail.html, "The HireMeToday team") {
+		t.Error("mail does not carry the team signature")
 	}
 }
 
@@ -74,7 +78,7 @@ func TestMailer_SendUsesHumanReplyTo(t *testing.T) {
 	if sender.to != "capped-user@example.test" {
 		t.Errorf("to = %q, want the account's address", sender.to)
 	}
-	if sender.replyTo != "ilya@hiremetoday.ca" {
+	if sender.replyTo != "team@hiremetoday.ca" {
 		t.Errorf("reply-to = %q, want the configured human inbox, not the sending address", sender.replyTo)
 	}
 	if sender.group != emailprefs.GroupNews {

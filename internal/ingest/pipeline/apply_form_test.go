@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/job"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/job"
 )
 
 // formStore is a Store that also accepts a posting's application form — the shape the

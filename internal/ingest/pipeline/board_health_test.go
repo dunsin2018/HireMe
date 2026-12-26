@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // fakeHealth records the outcome calls the Runner makes and serves canned cooldowns. Its
@@ -20,23 +20,46 @@ import (
 // repeats across regions (Adzuna's "it-jobs" once per country) gets independent state,
 // mirroring the real board_health table's (provider, board, region) primary key.
 type fakeHealth struct {
+	// mu guards the recorders: the Runner crawls boards on concurrent goroutines, each
+	// recording its own outcome, exactly as they share the real DB-backed port.
+	mu        sync.Mutex
 	cooldowns map[string]time.Time // "provider/board/region" → cooldown_until
 	successes []string
 	failures  []string
+	boardGone []string
 	cleared   []string        // providers passed to ClearCooldowns, in call order
 	reached   map[string]bool // "provider/board/region" → the last RecordSuccess's reached flag
+	// quiet holds canned quiet pauses, served by Pauses beside the cooldown and never touched by
+	// ClearCooldowns — the separation the real board_health columns keep.
+	quiet map[string]time.Time
+	// fingerprints is every RecordSuccess's fingerprint argument per board, in call order ("" =
+	// a crawl that could not vouch for its whole listing).
+	fingerprints map[string][]string
+	// pausesErr, when set, is what every Pauses lookup fails with.
+	pausesErr error
 }
 
 func healthKey(provider, board, region string) string { return provider + "/" + board + "/" + region }
 
-func (f *fakeHealth) Cooldown(_ context.Context, provider, board, region string) (time.Time, bool, error) {
-	t, ok := f.cooldowns[healthKey(provider, board, region)]
-	return t, ok, nil
+func (f *fakeHealth) Pauses(_ context.Context, provider, board, region string) (BoardPauses, error) {
+	if f.pausesErr != nil {
+		return BoardPauses{}, f.pausesErr
+	}
+	key := healthKey(provider, board, region)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return BoardPauses{Cooldown: f.cooldowns[key], Quiet: f.quiet[key]}, nil
 }
 
-func (f *fakeHealth) RecordSuccess(_ context.Context, provider, board, region string, _ int, reached bool) error {
+func (f *fakeHealth) RecordSuccess(_ context.Context, provider, board, region string, _ int, reached bool, fingerprint string) error {
 	key := healthKey(provider, board, region)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.successes = append(f.successes, key)
+	if f.fingerprints == nil {
+		f.fingerprints = make(map[string][]string)
+	}
+	f.fingerprints[key] = append(f.fingerprints[key], fingerprint)
 	if f.reached == nil {
 		f.reached = make(map[string]bool)
 	}
@@ -44,8 +67,14 @@ func (f *fakeHealth) RecordSuccess(_ context.Context, provider, board, region st
 	return nil
 }
 
-func (f *fakeHealth) RecordFailure(_ context.Context, provider, board, region, _ string) error {
-	f.failures = append(f.failures, healthKey(provider, board, region))
+func (f *fakeHealth) RecordFailure(_ context.Context, provider, board, region string, cause error) error {
+	key := healthKey(provider, board, region)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failures = append(f.failures, key)
+	if errors.Is(cause, sources.ErrBoardGone) {
+		f.boardGone = append(f.boardGone, key)
+	}
 	return nil
 }
 
@@ -57,6 +86,8 @@ func (f *fakeHealth) CooledBoards(_ context.Context, provider string, limit int)
 		until         time.Time
 	}
 	var cands []cand
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	for k, until := range f.cooldowns {
 		parts := strings.SplitN(k, "/", 3)
 		if len(parts) != 3 || parts[0] != provider || !until.After(time.Now()) {
@@ -86,6 +117,8 @@ func (f *fakeHealth) CooledBoards(_ context.Context, provider string, limit int)
 // ClearCooldowns drops the provider's cooldown entries (so the gate then treats those
 // boards as eligible) and records the call.
 func (f *fakeHealth) ClearCooldowns(_ context.Context, provider string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.cleared = append(f.cleared, provider)
 	n := 0
 	for k := range f.cooldowns {
@@ -388,5 +421,18 @@ func TestRunWithoutBoardHealth(t *testing.T) {
 	}
 	if stats.Total().Ingested != 1 || stats.Total().Cooled != 0 {
 		t.Errorf("stats = %+v, want Ingested=1 Cooled=0", stats.Total())
+	}
+}
+
+func TestRecordFailureDoesNotStoreFailureAfterRunContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	health := &fakeHealth{cooldowns: map[string]time.Time{}}
+	r := Runner{BoardHealth: health}
+
+	r.recordFailure(ctx, sources.CompanyEntry{Provider: "teamtailor", Board: "acme"}, errors.New("site unavailable"))
+
+	if len(health.failures) != 0 {
+		t.Fatalf("recorded failures = %v, want no board-health mutation after crawl cancellation", health.failures)
 	}
 }

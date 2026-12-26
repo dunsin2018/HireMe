@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/dunsin2018/HireMe/internal/platform/externalid"
+	"github.com/strelov1/freehire/internal/platform/externalid"
 )
 
 // farFuture is a hydration cutoff every row predates, which reduces the seen-set to its
@@ -113,7 +113,7 @@ func TestExistingExternalIDsScopedToBoard(t *testing.T) {
 		offCutoff, offSlices, offSlot := bodyRefreshOff()
 		rows, err := q.ExistingExternalIDsByBoard(ctx, ExistingExternalIDsByBoardParams{
 			Source:            "workday",
-			Pattern:           externalid.BoardPattern(tc.board),
+			Board:             tc.board,
 			HydrationCutoff:   farFuture(),
 			BodyRefreshCutoff: offCutoff,
 			BodyRefreshSlices: offSlices,
@@ -140,7 +140,7 @@ func TestExistingExternalIDsScopedToBoard(t *testing.T) {
 // being stored is what marks a posting seen, nothing would ever retry it. It is withheld from
 // the seen-set while it is younger than the cutoff (so the crawl hydrates it as if new) and
 // counts as seen once it is older (so a source that publishes no body stops costing a detail
-// request every crawl). hireme#1866.
+// request every crawl). freehire#1866.
 func TestExistingExternalIDsWithholdsUnhydratedRowsUntilCutoff(t *testing.T) {
 	pool := startPostgres(t)
 	q := New(pool)
@@ -211,7 +211,7 @@ func TestExistingExternalIDsByBoardWithholdsUnhydratedRows(t *testing.T) {
 	offCutoff, offSlices, offSlot := bodyRefreshOff()
 	rows, err := q.ExistingExternalIDsByBoard(ctx, ExistingExternalIDsByBoardParams{
 		Source:            "workday",
-		Pattern:           externalid.BoardPattern("acme"),
+		Board:             "acme",
 		HydrationCutoff:   pgtype.Timestamptz{Time: time.Now().Add(-time.Hour), Valid: true},
 		BodyRefreshCutoff: offCutoff,
 		BodyRefreshSlices: offSlices,
@@ -247,7 +247,7 @@ func seenBoardIDs(rows []ExistingExternalIDsByBoardRow) []string {
 
 // A stored body goes stale when the employer edits their posting after we captured it, and the
 // crawl must re-read it — otherwise being stored is what stops a posting from ever being fetched
-// again (hireme#2555: NVIDIA added "this position is 100% on-site" after our snapshot). The
+// again (freehire#2555: NVIDIA added "this position is 100% on-site" after our snapshot). The
 // row is withheld only when BOTH arms agree: its body is older than the cutoff AND it falls in
 // the run's slice.
 func TestExistingExternalIDsWithholdsStaleBodiesInSlot(t *testing.T) {
@@ -261,9 +261,11 @@ func TestExistingExternalIDsWithholdsStaleBodiesInSlot(t *testing.T) {
 			t.Fatalf("upsert %s: %v", ext, err)
 		}
 	}
-	// UpsertJob stamps hydrated_at = now(), so age one row by hand rather than waiting.
+	// UpsertJob stamps hydrated_at = now(), so age one row by hand rather than waiting. The seen-set
+	// reads job_activity.hydrated_at.
 	if _, err := pool.Exec(ctx,
-		`UPDATE jobs SET hydrated_at = now() - interval '90 days' WHERE external_id = 'acme:stale'`,
+		`UPDATE job_activity a SET hydrated_at = now() - interval '90 days'
+		 FROM jobs j WHERE j.id = a.job_id AND j.external_id = 'acme:stale'`,
 	); err != nil {
 		t.Fatalf("age acme:stale: %v", err)
 	}
@@ -313,7 +315,7 @@ func TestExistingExternalIDsTreatsNullHydratedAtAsStale(t *testing.T) {
 	if _, err := ingestUpsert(ctx, q, ingestParams("acme:legacy", "Engineer")); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET hydrated_at = NULL`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE job_activity SET hydrated_at = NULL`); err != nil {
 		t.Fatalf("clear hydrated_at: %v", err)
 	}
 
@@ -329,6 +331,43 @@ func TestExistingExternalIDsTreatsNullHydratedAtAsStale(t *testing.T) {
 	}
 	if ids := seenIDs(rows); len(ids) != 0 {
 		t.Errorf("ids = %v, want none (a never-hydrated row is stale, not fresh)", ids)
+	}
+}
+
+// A job with no activity row at all reads as never hydrated, exactly as a NULL hydrated_at does:
+// withheld in its slot, not dropped from the set for good and not counted fresh.
+func TestExistingExternalIDsTreatsMissingActivityAsStale(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncate(t, pool)
+
+	if _, err := ingestUpsert(ctx, q, ingestParams("acme:orphan", "Engineer")); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM job_activity`); err != nil {
+		t.Fatalf("drop activity: %v", err)
+	}
+
+	read := func(slot int64) []string {
+		t.Helper()
+		rows, err := q.ExistingExternalIDs(ctx, ExistingExternalIDsParams{
+			Source:            "greenhouse",
+			HydrationCutoff:   farFuture(),
+			BodyRefreshCutoff: pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -45), Valid: true},
+			BodyRefreshSlices: 1,
+			BodyRefreshSlot:   slot,
+		})
+		if err != nil {
+			t.Fatalf("ExistingExternalIDs: %v", err)
+		}
+		return seenIDs(rows)
+	}
+	if ids := read(0); len(ids) != 0 {
+		t.Errorf("in slot: ids = %v, want none (no activity row is stale, not fresh)", ids)
+	}
+	if ids := read(-1); !slices.Equal(ids, []string{"acme:orphan"}) {
+		t.Errorf("refresh disabled: ids = %v, want acme:orphan (the row is still seen)", ids)
 	}
 }
 
@@ -349,7 +388,7 @@ func TestExistingExternalIDsSlicesStaleRowsAcrossRuns(t *testing.T) {
 			t.Fatalf("upsert %s: %v", ext, err)
 		}
 	}
-	if _, err := pool.Exec(ctx, `UPDATE jobs SET hydrated_at = now() - interval '90 days'`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE job_activity SET hydrated_at = now() - interval '90 days'`); err != nil {
 		t.Fatalf("age rows: %v", err)
 	}
 
@@ -379,5 +418,68 @@ func TestExistingExternalIDsSlicesStaleRowsAcrossRuns(t *testing.T) {
 		if withheldIn[ext] != 1 {
 			t.Errorf("%s was withheld by %d of %d slots, want exactly 1", ext, withheldIn[ext], sliceCount)
 		}
+	}
+}
+
+// The listing of a deadline-bearing source carries no deadline, so a row whose stored deadline
+// has just passed is withheld and its detail re-read — that is how an extension reaches it.
+// A row with no deadline, a future one, or one long past stays seen; the NULL case is the
+// regression to guard, since every other source stores no deadline at all.
+func TestExistingExternalIDsWithholdsRecentlyExpiredDeadlines(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncate(t, pool)
+
+	deadlines := map[string]string{
+		"acme:none":    "",
+		"acme:future":  "now()::date + 5",
+		"acme:recent":  "now()::date - 3",
+		"acme:ancient": "now()::date - 30",
+	}
+	for ext, expr := range deadlines {
+		if _, err := ingestUpsert(ctx, q, ingestParams(ext, "Engineer")); err != nil {
+			t.Fatalf("upsert %s: %v", ext, err)
+		}
+		if expr == "" {
+			continue
+		}
+		if _, err := pool.Exec(ctx, "UPDATE jobs SET application_deadline = "+expr+" WHERE external_id = $1", ext); err != nil {
+			t.Fatalf("set deadline %s: %v", ext, err)
+		}
+	}
+
+	offCutoff, offSlices, offSlot := bodyRefreshOff()
+	from := pgtype.Date{Time: time.Now().UTC().AddDate(0, 0, -14), Valid: true}
+	rows, err := q.ExistingExternalIDs(ctx, ExistingExternalIDsParams{
+		Source:              "greenhouse",
+		HydrationCutoff:     farFuture(),
+		BodyRefreshCutoff:   offCutoff,
+		BodyRefreshSlices:   offSlices,
+		BodyRefreshSlot:     offSlot,
+		DeadlineRecheckFrom: from,
+	})
+	if err != nil {
+		t.Fatalf("ExistingExternalIDs: %v", err)
+	}
+	want := []string{"acme:ancient", "acme:future", "acme:none"}
+	if got := seenIDs(rows); !slices.Equal(got, want) {
+		t.Errorf("provider seen = %v, want %v", got, want)
+	}
+
+	boardRows, err := q.ExistingExternalIDsByBoard(ctx, ExistingExternalIDsByBoardParams{
+		Source:              "greenhouse",
+		Board:               "acme",
+		HydrationCutoff:     farFuture(),
+		BodyRefreshCutoff:   offCutoff,
+		BodyRefreshSlices:   offSlices,
+		BodyRefreshSlot:     offSlot,
+		DeadlineRecheckFrom: from,
+	})
+	if err != nil {
+		t.Fatalf("ExistingExternalIDsByBoard: %v", err)
+	}
+	if got := seenBoardIDs(boardRows); !slices.Equal(got, want) {
+		t.Errorf("board seen = %v, want %v", got, want)
 	}
 }

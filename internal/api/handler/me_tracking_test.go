@@ -9,9 +9,9 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/job/jobview"
 )
 
 // meJobsApp mounts the my-jobs listing behind RequireAuth on a handler with no
@@ -27,7 +27,7 @@ func meJobsApp(t *testing.T) (*fiber.App, string) {
 	}
 	h := &trackingHandlers{}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/me/tracking", auth.RequireAuth(iss, testVersions), h.ListTrackedJobs)
+	app.Get("/api/v1/me/tracking", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{trackingHandlers: h}))
 	return app, token
 }
 
@@ -47,14 +47,14 @@ func getMeTracking(t *testing.T, app *fiber.App, path, token string) int {
 
 func TestListMyJobs_RequiresAuth(t *testing.T) {
 	app, _ := meJobsApp(t)
-	if got := getMeTracking(t, app, "/me/tracking", ""); got != fiber.StatusUnauthorized {
+	if got := getMeTracking(t, app, "/api/v1/me/tracking", ""); got != fiber.StatusUnauthorized {
 		t.Errorf("status = %d, want 401", got)
 	}
 }
 
 func TestListMyJobs_UnknownFilter(t *testing.T) {
 	app, token := meJobsApp(t)
-	if got := getMeTracking(t, app, "/me/tracking?filter=bogus", token); got != fiber.StatusBadRequest {
+	if got := getMeTracking(t, app, "/api/v1/me/tracking?filter=bogus", token); got != fiber.StatusBadRequest {
 		t.Errorf("status = %d, want 400", got)
 	}
 }

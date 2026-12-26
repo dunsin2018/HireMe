@@ -7,119 +7,19 @@ package jobderive
 
 import (
 	"slices"
+	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/classify"
-	"github.com/dunsin2018/HireMe/internal/dict/lang"
-	"github.com/dunsin2018/HireMe/internal/dict/location"
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/job/jobfacts"
-	"github.com/dunsin2018/HireMe/internal/platform/stringset"
+	"github.com/strelov1/freehire/internal/dict/classify"
+	"github.com/strelov1/freehire/internal/dict/engagement"
+	"github.com/strelov1/freehire/internal/dict/lang"
+	"github.com/strelov1/freehire/internal/dict/location"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/perks"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/job/jobfacts"
+	"github.com/strelov1/freehire/internal/platform/stringset"
 )
-
-// Input is the raw job content the derivation reads. Source and ExternalID are the
-// already-resolved storage identity (the caller decides how to namespace them); they
-// feed the public slug so it is stable with the dedup key.
-//
-// WorkMode, Seniority, Category, Skills, and ExperienceYearsMin are the caller's
-// STRUCTURED signals — values the source states explicitly (an enum, a grade, a tag
-// list, a numeric field), already mapped into hireme's vocabularies. Each takes
-// precedence over the dictionary derivation: the scalar signals win when present and
-// the dictionary fills only when they are empty/nil; the multi-valued Skills are
-// unioned with the dictionary skills. They carry structured signal only, never a
-// heuristic an adapter inferred from free text; an adapter with no signal leaves them
-// empty/nil so the dictionary decides.
-//
-// Countries, Regions and Cities are the caller's structured GEOGRAPHY signal (a country
-// code the platform states directly, macro-region codes, and city names the
-// submitter/moderator stated by hand). Unlike the scalars they fully replace the
-// location-dictionary derivation for that facet when present — an explicit place is
-// authoritative, not a hint the dictionary refines — and when empty the dictionary
-// derives as before.
-type Input struct {
-	Title              string
-	Company            string
-	Source             string
-	ExternalID         string
-	Location           string
-	Description        string
-	WorkMode           string
-	Countries          []string
-	Regions            []string
-	Cities             []string
-	Seniority          string
-	Category           string
-	EmploymentType     string
-	Skills             []string
-	ExperienceYearsMin *int
-	// EducationLevel and EnglishLevel are the caller's structured signal for the two
-	// facets a platform states as a picklist rather than in prose (Profession.hu
-	// publishes both, on every posting). They obey the same contract as the scalars
-	// above — a member of vocab.EducationLevelValues / vocab.EnglishLevelValues, set
-	// only from a stated field and never from an adapter's own reading of the text,
-	// so an adapter with nothing to say leaves them empty and the matchers decide.
-	EducationLevel string
-	EnglishLevel   string
-	// SalaryMin/SalaryMax/SalaryCurrency/SalaryPeriod are the caller's structured
-	// salary signal — an adapter sets them only when the ATS states a salary in its
-	// own structured field (never a description-text guess: unlike the scalars
-	// above, there is no dictionary fallback for salary, so this is pure passthrough).
-	SalaryMin      *int
-	SalaryMax      *int
-	SalaryCurrency string
-	SalaryPeriod   string
-	// IsTechHint is the caller's structured signal that a posting is confirmed
-	// technical — e.g. a source that crawls only a platform's own dedicated IT
-	// category board, rather than a general-population board the title
-	// dictionary must judge on its own. Unlike Category it asserts IT-ness
-	// without naming a subcategory, so it feeds is_tech directly. It obeys the
-	// same contract as the scalars above: a fact the source states, never a
-	// heuristic an adapter infers from free text. When true it takes
-	// precedence over BOTH the tech and non-tech title/category evidence
-	// below — a source that crawled a posting specifically because it filed
-	// it as IT is more authoritative than a generic dictionary.
-	IsTechHint bool
-}
-
-// Derived is the set of facets computed from an Input.
-type Derived struct {
-	CompanySlug string
-	PublicSlug  string
-	Countries   []string
-	Regions     []string
-	Cities      []string
-	WorkMode    string
-	Skills      []string
-	Seniority   string
-	Category    string
-	// IsTech is the tri-state technical/non-technical signal: non-nil true when the
-	// derived category is a recognized technical category, non-nil false when it is a
-	// known non-technical category or the title states a confident non-tech role, and
-	// nil when neither resolves (unknown — never coerced, so the coverage gap stays
-	// measurable).
-	IsTech *bool
-	// RequiresClearance marks a posting that states a government security-clearance
-	// requirement (internal/dict/location). Tri-state in shape but only ever true or
-	// nil: the dictionary cannot tell a posting that promises no clearance from one
-	// that is silent, so a denial produces the absence of a true, not a false.
-	RequiresClearance *bool
-	// Synthetic enrichment facets (category B): deterministic stand-ins for fields
-	// the LLM also emits, served dict-only like the facets above. ExperienceYearsMin
-	// is nil when the description states no figure.
-	PostingLanguage    string
-	EmploymentType     string
-	EducationLevel     string
-	EnglishLevel       string
-	ExperienceYearsMin *int
-	// SalaryMin/SalaryMax/SalaryCurrency/SalaryPeriod pass Input's structured salary
-	// signal through unchanged — see Input's doc for why there is no dictionary
-	// fallback here.
-	SalaryMin      *int
-	SalaryMax      *int
-	SalaryCurrency string
-	SalaryPeriod   string
-}
 
 // Derive computes the slugs and dictionary facets for a job. Geography, skills, and the
 // title classification (seniority/category) come from the curated dictionaries (which
@@ -129,78 +29,18 @@ type Derived struct {
 // description), category (structured → title), experience (structured → description),
 // and skills (structured ∪ dictionary).
 func Derive(in Input) Derived {
-	geo := location.Parse(in.Location)
-	// Geography precedence: the location dictionary → a title-embedded restriction
-	// marker → an eligibility signal in the description → an explicit region-scoping
-	// statement in the description. When the location left the geography unpinned (no
-	// country, and either no region or only an explicit open-anywhere marker's global
-	// bucket), each lower source is tried in turn and only fills what every higher
-	// source left blank — a resolved place, from the location or from a higher
-	// source in this chain, is never overridden. This is the same shape the
-	// work-mode fallback below uses.
-	countries, regions := geo.Countries, geo.Regions
-	if geoUnpinned(countries, regions) {
-		// A title-embedded restriction marker ("[Remote-US]", "(Location - Australia
-		// or New Zealand)") is a more literal, ATS-authored signal than prose, so it
-		// is tried before the description-based rescues below.
-		if c, r := location.RestrictionFromTitle(in.Title); len(r) > 0 {
-			countries, regions = c, r
-		}
-	}
-	if geoUnpinned(countries, regions) {
-		if c, r := location.EligibilityFromDescription(in.Description); len(r) > 0 {
-			countries, regions = c, r
-		}
-	}
-	if geoUnpinned(countries, regions) {
-		// An explicit "based/located/hiring in <place list>" restriction statement,
-		// additive to (and checked after) the citizenship-phrase rescue above — see
-		// location.RegionScopeFromDescription.
-		if c, r := location.RegionScopeFromDescription(in.Description); len(r) > 0 {
-			countries, regions = c, r
-		}
-	}
-	// An explicit country signal is authoritative: it fully replaces the derived/US-override
-	// countries, the same way a stated work mode replaces the hint — and pulls its region
-	// along with it (the same pairing Parse itself does for a country it resolves), so a
-	// structured country with no separate region statement still lands under the right
-	// region facet instead of falling back to whatever the free-text location parsed.
-	if len(in.Countries) > 0 {
-		countries = in.Countries
-		regions = regionsForCountries(in.Countries)
-	}
-	// An explicit region signal is authoritative: it fully replaces the derived regions
-	// (and the country-derived regions above), the same way a stated work mode replaces
-	// the hint.
-	if len(in.Regions) > 0 {
-		regions = in.Regions
-	}
-	// An explicit city signal likewise replaces the dictionary's cities outright.
-	cities := geo.Cities
-	if len(in.Cities) > 0 {
-		cities = in.Cities
-	}
-	// Work-mode precedence: structured (ATS) → location marker → description phrase.
-	// Each lower source only fills a value the higher ones left empty.
-	workMode := in.WorkMode
-	if workMode == "" {
-		workMode = geo.WorkMode
-	}
-	if workMode == "" {
-		workMode = location.WorkModeFromDescription(in.Description)
-	}
-	// A description may CONTRADICT the result of that chain, not merely fill its gaps. It is
-	// the one place prose outranks a structured signal, and only for this one question: an ATS
-	// "remote" is routinely a requisition's location bucket rather than a work arrangement —
-	// NVIDIA publishes a whole "US, TX, Remote" location with remoteType unset, for a role its
-	// body calls 100% on-site (hireme#2555) — while a sentence denying remote work is the
-	// employer writing about the arrangement itself. Only "remote" is ever overruled, and only
-	// to "onsite": a denial of remote says nothing against hybrid, and location.RemoteContradicted
-	// deliberately answers that one question rather than proposing a mode of its own.
-	if workMode == "remote" && location.RemoteContradicted(in.Description) {
-		workMode = "onsite"
-	}
-	class := classify.Parse(in.Title)
+	// The dictionaries read the title with its invisible format characters cut
+	// (normalize.CleanTitle); the public slug below is still minted from in.Title, so a
+	// stored row re-derived by backfill-derive keeps its published URL.
+	title := normalize.CleanTitle(in.Title)
+	// The adapter's own country lets a line that names only a place resolve it — a Buenos
+	// Aires barrio, a small or a contested town, the city's metro (location.ParseIn). A
+	// structured country is final (it replaces the countries below); a fallback one is
+	// read only once it is what the posting ends up placed in, below.
+	geo := location.ParseIn(in.Location, in.Countries)
+	workMode := resolveWorkMode(in, geo.WorkMode)
+	countries, regions, cities, metros := deriveGeography(in, title, geo, workMode)
+	class := classify.Parse(title)
 	// Seniority precedence: structured source signal → title dictionary → description
 	// phrase. Each lower source only fills a grade the higher ones left empty.
 	seniority := in.Seniority
@@ -221,22 +61,20 @@ func Derive(in Input) Derived {
 	if category == "" {
 		category = classify.NonTechFromDescription(in.Description)
 	}
-	isTech := deriveIsTech(category, in.Title, in.IsTechHint)
+	isTech := deriveIsTech(category, title, in.IsTechHint)
+	clearanceLevels := location.ClearanceLevelsFromDescription(in.Description)
 	// Employment-type precedence: structured source signal (an ATS timeType /
 	// typeOfEmployment enum) → free-text description parse. The source's own value wins.
 	employmentType := in.EmploymentType
 	if employmentType == "" {
-		employmentType = jobfacts.EmploymentType(in.Title, in.Description)
+		employmentType = jobfacts.EmploymentType(title, in.Description)
 	}
 	// Experience precedence: structured source signal → description text parse.
 	//
 	// The ceiling is applied AFTER the choice, to whichever source won, because both
-	// can overshoot and for different reasons: the text parse cannot tell a candidate's
-	// years from an employer's ("With over 40 years of … experience, chipmakers rely on
-	// KLA" — the company's age), and a structured field can carry a unit nobody
-	// declared (seven smartrecruiters postings stored 84, a number their descriptions
-	// never contain). One bound after the merge catches both; a bound inside either
-	// parser would leave the other open. See vocab.MaxExperienceYears.
+	// can overshoot: the text parse cannot tell a candidate's years from an employer's ("over
+	// 40 years of … experience, chipmakers rely on KLA"), and a structured field can carry an
+	// undeclared unit. One bound after the merge catches both. See vocab.MaxExperienceYears.
 	experience := in.ExperienceYearsMin
 	if experience == nil {
 		experience = jobfacts.ExperienceYearsMin(in.Description)
@@ -245,20 +83,20 @@ func Derive(in Input) Derived {
 	// Education and English precedence: structured source signal → description text
 	// parse. Both matchers read English prose only, so on a posting written in another
 	// language they are the weaker source by a wide margin, not merely the later one.
-	educationLevel := in.EducationLevel
-	if educationLevel == "" {
-		educationLevel = jobfacts.EducationLevel(in.Description)
-	}
+	// The description may still lower a stated education level (lowerEducation).
+	educationLevel := lowerEducation(in.EducationLevel, jobfacts.EducationLevel(in.Description))
 	englishLevel := in.EnglishLevel
 	if englishLevel == "" {
 		englishLevel = jobfacts.EnglishLevel(in.Description)
 	}
+	hoursMin, hoursMax := jobfacts.HoursPerWeek(title, in.Description)
 	return Derived{
 		CompanySlug: normalize.CompanySlug(in.Company),
 		PublicSlug:  normalize.JobSlug(in.Title, in.Company, in.Source, in.ExternalID),
 		Countries:   countries,
 		Regions:     regions,
 		Cities:      cities,
+		Metros:      metros,
 		WorkMode:    workMode,
 		// Skills is a set: the structured source skills are unioned with the
 		// dictionary skills, neither replacing the other. The category-scoped
@@ -266,16 +104,24 @@ func Derive(in Input) Derived {
 		// resolved local `category` — NOT in.Category — so it also fires when the
 		// title dictionary supplied the category, the common case since most
 		// sources carry no structured category signal.
-		Skills:             unionSkills(in.Skills, skilltag.Parse(in.Description, skilltag.WithAcronymCategory(category))),
+		Skills: unionSkills(in.Skills, skilltag.Parse(in.Description,
+			skilltag.WithAcronymCategory(category), skilltag.WithJobTitle(title))),
 		Seniority:          seniority,
 		Category:           category,
 		IsTech:             isTech,
-		RequiresClearance:  deriveRequiresClearance(in.Description),
+		RequiresClearance:  trueOrNil(len(clearanceLevels) > 0),
+		ViaRecruiter:       trueOrNil(jobfacts.ViaRecruiter(in.Description)),
+		Equity:             jobfacts.Equity(title, in.Description),
+		ClearanceLevels:    clearanceLevels,
+		Perks:              perks.FromDescription(in.Description),
+		Engagement:         deriveEngagement(in.Engagement, title, in.Description),
 		PostingLanguage:    lang.Detect(in.Description),
 		EmploymentType:     employmentType,
 		EducationLevel:     educationLevel,
 		EnglishLevel:       englishLevel,
 		ExperienceYearsMin: experience,
+		HoursPerWeekMin:    hoursMin,
+		HoursPerWeekMax:    hoursMax,
 		SalaryMin:          in.SalaryMin,
 		SalaryMax:          in.SalaryMax,
 		SalaryCurrency:     in.SalaryCurrency,
@@ -283,17 +129,166 @@ func Derive(in Input) Derived {
 	}
 }
 
-// deriveRequiresClearance lifts the dictionary's boolean into the column's tri-state.
-// Only a positive is asserted: a description the dictionary does not mark yields nil
-// (unknown), never false. The dictionary reports "not stated", and storing that as a
-// false would read as "stated to be unnecessary", which is a different claim and one
-// the catalogue almost never makes.
-func deriveRequiresClearance(desc string) *bool {
-	if !location.RequiresClearanceFromDescription(desc) {
+func deriveGeography(in Input, title string, geo location.Geo, workMode string) ([]string, []string, []string, []string) {
+	// Geography precedence: the location dictionary → a title-embedded restriction
+	// marker → an eligibility signal in the description → an explicit region-scoping
+	// statement in the description → the caller's FallbackCountries. When the location left the geography unpinned (no
+	// country, and either no region or only an explicit open-anywhere marker's global
+	// bucket), each lower source is tried in turn and only fills what every higher
+	// source left blank — a resolved place, from the location or from a higher
+	// source in this chain, is never overridden. This is the same shape the
+	// work-mode fallback below uses.
+	structuredRegions := location.NormalizeRegions(in.Regions)
+	excluded := location.ExcludedCountriesFromDescription(in.Description)
+	countries, regions := location.WithoutExcludedGeography(geo.Countries, geo.Regions, excluded, in.Location, "")
+	if geoUnpinned(countries, regions) {
+		// A title-embedded restriction marker ("[Remote-US]", "(Location - Australia
+		// or New Zealand)") is a more literal, ATS-authored signal than prose, so it
+		// is tried before the description-based rescues below.
+		if c, r := location.RestrictionFromTitle(title); len(r) > 0 {
+			countries, regions = c, r
+		}
+	}
+	if geoUnpinned(countries, regions) {
+		if c, r := location.EligibilityFromDescription(in.Description); len(r) > 0 {
+			countries, regions = c, r
+		}
+	}
+	if geoUnpinned(countries, regions) {
+		// An explicit "based/located/hiring in <place list>" restriction statement,
+		// additive to (and checked after) the citizenship-phrase rescue above — see
+		// location.RegionScopeFromDescription.
+		if c, r := location.RegionScopeFromDescription(in.Description); len(r) > 0 {
+			countries, regions = c, r
+		}
+	}
+	// A clearly stated worldwide arrangement can outweigh a list of offices.
+	if workMode == "remote" && len(in.Countries) == 0 && len(structuredRegions) == 0 &&
+		(geoUnpinned(countries, regions) || location.IsRemoteOfficeList(in.Location, geo.Cities)) &&
+		location.WorldwideRemoteFromDescription(in.Description) {
+		if c, r := location.RestrictionFromTitle(title); geoUnpinned(c, r) {
+			return nil, []string{"global"}, in.Cities, nil
+		}
+	}
+	// The fallback country fills only a posting that stated NO geography — not even an
+	// explicit open-anywhere marker, which geoUnpinned counts as unpinned but which a
+	// headquarters office must not narrow to one country.
+	if len(countries) == 0 && len(regions) == 0 && len(excluded) == 0 && len(in.FallbackCountries) > 0 {
+		countries = in.FallbackCountries
+		regions = regionsForCountries(in.FallbackCountries)
+		if len(in.Countries) == 0 {
+			geo = location.ParseIn(in.Location, in.FallbackCountries)
+		}
+	}
+	// An explicit country signal is authoritative: it fully replaces the derived/US-override
+	// countries, the same way a stated work mode replaces the hint — and pulls its region
+	// along with it (the same pairing Parse itself does for a country it resolves), so a
+	// structured country with no separate region statement still lands under the right
+	// region facet instead of falling back to whatever the free-text location parsed.
+	// The exception is a location line whose own scope is at least as broad: then the
+	// adapter's country is an office address (Ashby's postalAddress US beside "Remote |
+	// North America or Europe"), and replacing the line with it narrowed a Europe-open
+	// role to one country.
+	worldwide := len(excluded) == 0 && worldwideLine(geo, in.Location)
+	lineWins := len(in.Countries) > 0 && (worldwide || lineOutranksCountries(geo, in.Countries))
+	if len(in.Countries) > 0 && !lineWins {
+		countries = in.Countries
+		regions = regionsForCountries(in.Countries)
+	}
+	// An explicit region signal is authoritative: it fully replaces the derived regions
+	// (and the country-derived regions above), the same way a stated work mode replaces
+	// the hint. It is folded into the region vocabulary first: a source (or a stored
+	// row fed back by backfill-derive) stating a country, a subdivision or a free
+	// phrase as a "region" must not reach the facet, and one that folds to nothing
+	// is no signal at all.
+	if len(structuredRegions) > 0 && !worldwide {
+		if lineWins {
+			// rederive feeds a stored row's regions back beside its country; a line that
+			// outranks the country must not be narrowed back by them.
+			regions = unionSorted(regions, structuredRegions)
+		} else {
+			regions = structuredRegions
+		}
+	}
+	// An explicit exclusion also applies to source-provided geography.
+	countries, regions = location.WithoutExcludedGeography(countries, regions, excluded, in.Location, in.Description)
+	// Parse already drops a global the location line contradicts; this applies the same
+	// rule to the final answer, whose countries and regions may come from a structured
+	// signal instead — an adapter's own country beside an "Anywhere" line, or a stored
+	// row's columns fed back by backfill-derive.
+	regions = location.WithoutShadowedGlobal(countries, regions, in.Location)
+	// An explicit city signal likewise replaces the dictionary's cities outright.
+	cities := geo.Cities
+	if len(in.Cities) > 0 {
+		cities = in.Cities
+	}
+	metros := metrosForOverride(geo.Metros, in.Cities, in.Countries, countries)
+	cityCountries := geo.Countries
+	if len(in.Cities) > 0 && len(in.Countries) > 0 {
+		cityCountries = in.Countries
+	}
+	cities, metros = location.WithoutExcludedPlaces(cities, metros, cityCountries, excluded)
+	return countries, regions, cities, metros
+}
+
+func resolveWorkMode(in Input, hint string) string {
+	// Work-mode precedence: structured (ATS) → location marker → description phrase.
+	// Each lower source only fills a value the higher ones left empty.
+	workMode := in.WorkMode
+	if workMode == "" {
+		workMode = hint
+	}
+	if workMode == "" {
+		workMode = location.WorkModeFromDescription(in.Description)
+	}
+	// Explicit arrangement prose fills a gap or contradicts a remote location bucket or ATS flag.
+	// Hybrid is checked before a remote denial: "not remote" alone does not distinguish
+	// an office-only role from one split between office and home.
+	if workMode == "remote" || workMode == "" {
+		switch {
+		case location.HybridArrangementStated(in.Description):
+			workMode = "hybrid"
+		case workMode == "remote" && location.RemoteContradicted(in.Description):
+			workMode = "onsite"
+		}
+	}
+	return workMode
+}
+
+func RetainEmploymentType(stored, title, description string) string {
+	if stored == "part_time" && jobfacts.PartTimePayPolicyOnly(title, description) {
+		return ""
+	}
+	if stored == "internship" && jobfacts.InternshipBoilerplateOnly(title, description) {
+		return ""
+	}
+	return stored
+}
+
+// deriveEngagement is the engagement column for a posting: the structured signal unioned
+// with what the title and description state, in vocab order, anything outside the
+// vocabulary dropped; nil when neither names a term. title is the cleaned title
+// (normalize.CleanTitle), not the raw one.
+func deriveEngagement(signal []string, title, description string) []string {
+	text := engagement.FromText(title, description)
+	var out []string
+	for _, v := range vocab.EngagementValues {
+		if slices.Contains(signal, v) || slices.Contains(text, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// trueOrNil lifts a dictionary's boolean into a true-or-absent column: a positive is
+// asserted, a negative stays unknown (nil), never false. A dictionary reports "not
+// stated", and storing that as false would read as "stated to be unnecessary" — a
+// different claim, and one the catalogue almost never makes.
+func trueOrNil(v bool) *bool {
+	if !v {
 		return nil
 	}
-	required := true
-	return &required
+	return &v
 }
 
 // deriveIsTech computes the tri-state is_tech signal from the already-resolved
@@ -308,29 +303,14 @@ func deriveRequiresClearance(desc string) *bool {
 // counterpart to IsNonTech — it rescues generic software titles ("Software
 // Engineer", "COBOL Programmer") that resolve no sub-category. A non-software
 // "…Engineer" matches the non-tech detector only where its discipline is named
-// outright — "mechanical engineer", "civil engineer" and the rest of that anchored
-// family — so "Drainage Engineer" still matches neither detector and stays unknown.
+// outright ("mechanical engineer"), so "Drainage Engineer" matches neither and stays unknown.
 //
-// The two kinds of technical evidence are NOT weighed the same, and that is the whole
-// of what this function decides. A technical TITLE (classify.IsTech) wins outright, as
-// it always has: it speaks for the whole role, so "Backend Engineer — Teller Systems"
-// stays technical despite its accidental "teller". A technical CATEGORY does not — it
-// is resolved from a SUBSTRING, and a substring can be about something else entirely.
-// "Quality Assurance Nurse Manager" resolves to `qa`, "Registered Nurse Intensive Mobile
-// Team" to `mobile`, "инспектор по охране труда" to `security`. In each the title
-// dictionary already says non-technical outright, and before this it was never asked:
-// the category alone asserted true and nothing later could take it back.
-//
-// Measured over the 3 000 commonest titles currently flagged technical (197 916 open
-// postings), letting the non-tech TITLE outvote a category-only signal changes 22 titles
-// and 2 067 postings, every one of them a correction — nurses, HVAC project managers,
-// mobile mechanics and phlebotomists, occupational-safety inspectors, a policeman, a
-// school safety teacher, a QA lab technician. Nothing moves the other way: the positive
-// branch is strictly narrower than before, so this can only ever withdraw a true.
-//
-// TechEvidence itself is deliberately UNCHANGED. It is also the veto the ingest filter
-// and the prune rule read, where the cost of getting this wrong is a deleted posting
-// rather than a mislabelled facet — see its own comment.
+// The two kinds of technical evidence are NOT weighed the same. A technical TITLE
+// (classify.IsTech) wins outright: it speaks for the whole role, so "Backend Engineer —
+// Teller Systems" stays technical despite its accidental "teller". A technical CATEGORY
+// does not: it is resolved from a SUBSTRING that can be about something else ("Quality
+// Assurance Nurse Manager" resolves to `qa`, "Registered Nurse Intensive Mobile Team" to
+// `mobile`), so a non-tech title outvotes a category-only signal.
 func deriveIsTech(category, title string, sourceHint bool) *bool {
 	if sourceHint || classify.IsTech(title) {
 		t := true
@@ -348,16 +328,6 @@ func deriveIsTech(category, title string, sourceHint bool) *bool {
 	return nil
 }
 
-// TechEvidence reports whether a job's category or title states a confidently technical
-// role. It is the positive half of the is_tech derivation, exposed because the ordering
-// it enforces — technical evidence before the non-tech dictionary — is load-bearing
-// outside this package too: the ingest filter and the prune rule both delete on the
-// non-tech dictionary, and that dictionary matches anywhere in a title, so without this
-// veto "Backend Engineer — Teller Systems" is removed on its accidental match.
-func TechEvidence(category, title string) bool {
-	return slices.Contains(vocab.TechCategories, category) || classify.IsTech(title)
-}
-
 // regionsForCountries derives the region codes for a set of already-resolved country
 // codes via the same country→region grouping Parse itself consults (location.CountryToRegion),
 // so a structured country signal with no separate region statement still lands under its
@@ -370,6 +340,65 @@ func regionsForCountries(countries []string) []string {
 		if r, ok := countryToRegion[c]; ok {
 			set[r] = struct{}{}
 		}
+	}
+	return stringset.Sorted(set)
+}
+
+// lineOutranksCountries reports whether the location line states a scope at least as broad as
+// the adapter's structured countries, so that the adapter's country is an office address
+// (Ashby's postalAddress) rather than a narrowing. Two shapes qualify:
+//   - the line names a macro-region outright, one none of its own countries explains
+//     ("Remote | Europe", "North America or Europe"). The open-anywhere "global" does not
+//     count, so a country beside "Anywhere" still pins the posting;
+//   - the line is countries alone, no city, and names every structured country ("US or
+//     Canada" beside US). A line with a city keeps yielding even when it names the country
+//     too: a state code beside a town is where the dictionary misreads a second country,
+//     which is what the structured one corrects.
+func lineOutranksCountries(geo location.Geo, structured []string) bool {
+	own := regionsForCountries(geo.Countries)
+	for _, r := range geo.Regions {
+		if r != "global" && !slices.Contains(own, r) {
+			return true
+		}
+	}
+	if len(geo.Cities) > 0 {
+		return false
+	}
+	for _, c := range structured {
+		if !slices.Contains(geo.Countries, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// worldwideLine reports whether the location line states nothing but a worldwide scope
+// ("Worldwide", "Remote / Worldwide", "Global Remote"): no country, no city, only the
+// global bucket, and the word is "worldwide" itself or "global" beside "remote". Such a
+// line is the posting's own reach, so it outranks a structured country (the employer's
+// office on Workday, jobboardly or Lever) and a stored row's regions, which
+// WithoutShadowedGlobal would otherwise let drop the global. The softer words still yield
+// to the country: a US employer's "Anywhere" usually means anywhere in the US, and a bare
+// "Global" is as often a company name or a headquarters label.
+func worldwideLine(geo location.Geo, line string) bool {
+	if len(geo.Countries) != 0 || len(geo.Cities) != 0 || !slices.Equal(geo.Regions, []string{"global"}) {
+		return false
+	}
+	l := strings.ToLower(line)
+	if strings.Contains(l, "global") && strings.Contains(l, "remote") {
+		return true
+	}
+	return strings.Contains(l, "worldwide") || strings.Contains(l, "world wide") || strings.Contains(l, "world-wide")
+}
+
+// unionSorted is the sorted, deduplicated union of two string sets.
+func unionSorted(a, b []string) []string {
+	set := make(map[string]struct{}, len(a)+len(b))
+	for _, s := range a {
+		set[s] = struct{}{}
+	}
+	for _, s := range b {
+		set[s] = struct{}{}
 	}
 	return stringset.Sorted(set)
 }
@@ -405,6 +434,25 @@ func unionSkills(source, dict []string) []string {
 	return stringset.Sorted(set)
 }
 
+// lowerEducation is the stated education level unless the description names a lower one,
+// and the described level when nothing is stated. A posting requires the lowest degree it
+// names (internal/dict/edulevel.ForRequirement), and a picklist is one more naming:
+// Profession.hu's "Egyetem", a master's, beside "Bachelor's or Master's degree" asks for a
+// bachelor's. A description never raises a stated level, and one the matcher reads as
+// nothing, like a posting in another language, leaves it alone.
+//
+// This is also what lets internal/ingest/rederive pass a stored level as the stated one. A
+// row cannot tell a picklist's level from one an older matcher read off the description,
+// but that matcher took the HIGHEST degree named, so the lower of the two is today's reading
+// either way.
+func lowerEducation(stated, described string) string {
+	rank := func(level string) int { return slices.Index(vocab.EducationLevelValues, level) }
+	if stated == "" || (described != "" && rank(described) < rank(stated)) {
+		return described
+	}
+	return stated
+}
+
 // believableExperience drops a years-of-experience figure outside the range a posting
 // is believed to be stating about the candidate, leaving the facet unstated rather than
 // clamped: a clamp would assert a requirement the posting never made.
@@ -413,4 +461,32 @@ func believableExperience(n *int) *int {
 		return n
 	}
 	return nil
+}
+
+// metrosForOverride makes the metros follow the structured geography override the way
+// cities and countries do, so a posting never carries a metro of a place it no longer
+// states. Adapter cities are re-resolved by bare name under the final country, and only
+// when there is exactly one (the same one-stated-country rule location.Parse applies);
+// an adapter country alone keeps the line's metros that lie in one of the final
+// countries.
+func metrosForOverride(parsed, inCities, inCountries, countries []string) []string {
+	if len(inCities) > 0 {
+		if len(countries) != 1 {
+			return nil
+		}
+		return location.MetrosForCities(inCities, countries[0])
+	}
+	if len(inCountries) == 0 {
+		return parsed
+	}
+	var out []string
+	for _, m := range parsed {
+		for _, c := range countries {
+			if strings.HasSuffix(m, " ("+strings.ToUpper(c)+")") {
+				out = append(out, m)
+				break
+			}
+		}
+	}
+	return out
 }

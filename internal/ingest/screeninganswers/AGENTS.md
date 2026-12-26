@@ -26,12 +26,18 @@ OpenSpec change).
   manual form or assistant tool — always carries a value the candidate themselves typed or
   spoke. Nothing here distinguishes "candidate said it" from "model inferred it" because
   the second case cannot happen through this package's API.
-- **`Update` is a merge, not a replace, and there is no way to explicitly clear a field
-  back to unstated.** A candidate stating only their notice period in a chat turn must not
+- **`Update` is a merge, not a replace, and withdrawing an answer is its own
+  instruction.** A candidate stating only their notice period in a chat turn must not
   wipe their previously-stored salary expectation — `Merge` overlays only the fields the
-  caller actually set. The missing "clear" operation is a deliberate omission: every field
-  here is corrective in practice (a candidate restates a changed answer, they do not
-  withdraw one), so it trades a rare, low-value operation for a simpler contract.
+  caller actually set, so leaving a field out can never clear it. Clearing is the
+  `cleared` list (`clear` on the wire), naming `Field`s to return to unstated. It was
+  left out at first as a rare, low-value operation, and that was wrong for this record in
+  particular: auto-apply sends these answers to employers in the candidate's name, so a
+  candidate who moved away from a country or stopped wanting to name a salary kept having
+  the old answer sent for them (added 2026-10-30). A field both stated and cleared is
+  refused, not resolved either way. `TestFields_CoverEveryAnswer` holds `Fields()` to
+  every key `Answers` carries — a field missing from it could be stated and never
+  withdrawn.
 - **Currency is validated as well-formed, not dictionary-recognized.** Country codes go
   through `internal/dict/location.NormalizeCountry` (dict-only, unrecognized → dropped) and
   salary period through the closed `vocab.SalaryPeriodValues` enum, but `internal/dict/vocab`
@@ -39,14 +45,22 @@ OpenSpec change).
   bundled vocabulary — so currency is checked against the ISO 4217 shape (three uppercase
   letters) only. This is a narrower guarantee than the other two fields' validation, not an
   oversight.
+- **`privacy_consent` is a permission, not a fact — and only a granted one leaves this
+  package.** The seventh column (migration 0197) records whether the candidate lets
+  auto-apply accept an employer's privacy / personal-data terms for them. `AutofillFields`
+  projects it only when TRUE: a refusal answers no form (the box is a condition of applying,
+  so "no" submits nothing), and omitting it is what hands the question back to the candidate.
+  Never defaulted. Which fields it may answer is decided in `internal/api/atsapply/consent.go`.
 
 ## How it works
+
 ```
 Sanitize (normalize country codes + currency case)
   → Validate (reject malformed input, naming the bad value)
     → Store.Update: Repository.UpdateLocked(userID, merge) — one transaction:
         Ensure row exists → SELECT ... FOR UPDATE → merge → Upsert → commit
 ```
+
 `screeninganswers.go` holds the wire shape (`Answers`) and the pure `Sanitize`/`Validate`/
 `Merge` functions — no database, unit-testable without one. `store.go` is the owner-scoped
 `Store` over a narrow `Repository`; `repository.go` adapts `*db.Queries` + the pool to it,

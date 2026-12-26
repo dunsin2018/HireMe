@@ -1,12 +1,14 @@
 <script lang="ts">
-  import { ApiError, api } from '$lib/api';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import { consumeReauthDraft } from '$lib/recentAuth';
-  import type { CreatedApiKey } from '$lib/types';
-  import { Button, Dialog, Input } from '$lib/ui';
+  import { track } from '#lib/analytics.js';
+  import { ApiError, api } from '#lib/api.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import { consumeReauthDraft, type ReauthReturnPath } from '#lib/recentAuth.js';
+  import type { CreatedApiKey } from '#lib/types.js';
+  import { Button, Dialog, Input } from '#lib/ui/index.js';
   import ConfirmIdentity from './ConfirmIdentity.svelte';
   import { messages } from './CreateApiKeyDialog.messages';
+  import { announce } from '#lib/announce.svelte.js';
 
   // Minting a key, with the identity check as a step of the form rather than as a red error
   // raised after the server refuses. The check lives INSIDE the dialog because the dialog is
@@ -15,8 +17,11 @@
   let {
     open = $bindable(false),
     onCreated,
+    returnTo = '/my/integrations/api-keys',
   }: {
     open?: boolean;
+    /** The page a provider re-authentication lands back on. */
+    returnTo?: ReauthReturnPath;
     /** Handed the created key so the page can list it and reveal the token once. */
     onCreated: (key: CreatedApiKey) => void;
   } = $props();
@@ -42,6 +47,12 @@
   let password = $state('');
   let creating = $state(false);
   let error = $state<string | null>(null);
+  // Whether `error` is about the name field, which is what ties the message to the field
+  // for a screen reader. Other failures (identity, the server) belong to the whole form.
+  let nameInvalid = $state(false);
+  const uid = $props.id();
+  const nameErrorId = `${uid}-error`;
+  let nameInput = $state<HTMLElement | null>(null);
   let identity = $state<ConfirmIdentity | null>(null);
 
   // Reopen where the member left off. Confirming through a provider is a full-page
@@ -68,6 +79,12 @@
     scope = '';
     password = '';
     error = null;
+    nameInvalid = false;
+  }
+
+  function fail(message: string): void {
+    error = message;
+    announce(message, 'assertive');
   }
 
   async function submit(e: SubmitEvent): Promise<void> {
@@ -75,24 +92,29 @@
     const trimmed = name.trim();
     if (creating) return;
     if (!trimmed) {
-      error = s.errors.nameRequired;
+      nameInvalid = true;
+      fail(s.errors.nameRequired);
+      nameInput?.querySelector('input')?.focus();
       return;
     }
     creating = true;
     error = null;
+    nameInvalid = false;
     try {
       // Holds a proof or buys one with the typed password — the component decides which,
       // and says so itself when the member has supplied neither.
       if (!(await identity?.prove())) return;
-      const expiresAt =
-        days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined;
+      const expiresAt = days > 0 ? new Date(Date.now() + days * 86_400_000).toISOString() : undefined;
       onCreated(await api.createApiKey(trimmed, expiresAt, scope || undefined));
+      // The API funnel's step between a free try and a paid plan (and a secondary
+      // conversion for the Jobs API ads). The scope only — never the name or the key.
+      track('api_key_create', { scope: scope || 'default' });
       reset();
       open = false;
-    } catch (e) {
+    } catch (err) {
       // Identity refusals are worded once, by the component that asked for the proof;
       // anything else is this dialog's own to explain.
-      error = identity?.handleRefusal(e) ?? messageFor(e);
+      fail(identity?.handleRefusal(err) ?? messageFor(err));
     } finally {
       creating = false;
     }
@@ -109,13 +131,16 @@
        inputs would otherwise sit in the DOM of a page nobody opened it on. -->
   {#if open}
     <form onsubmit={submit} class="flex flex-col gap-4">
-      <label class="flex flex-col gap-1">
+      <label bind:this={nameInput} class="flex flex-col gap-1">
         <span class="text-sm font-medium">{s.nameLabel}</span>
         <Input
           bind:value={name}
           placeholder={s.namePlaceholder}
           maxlength={100}
           disabled={creating}
+          aria-invalid={nameInvalid || undefined}
+          aria-describedby={nameInvalid ? nameErrorId : undefined}
+          oninput={() => (nameInvalid = false)}
         />
       </label>
 
@@ -124,7 +149,7 @@
         <select
           bind:value={days}
           disabled={creating}
-          class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30"
+          class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/30"
         >
           {#each expiryOptions as opt (opt.days)}
             <option value={opt.days}>{opt.label}</option>
@@ -138,7 +163,7 @@
           <select
             bind:value={scope}
             disabled={creating}
-            class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 dark:bg-input/30"
+            class="h-9 rounded-lg border border-input bg-transparent px-3 text-sm transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-input/30"
           >
             {#each scopeOptions as opt (opt.value)}
               <option value={opt.value}>{opt.label}</option>
@@ -154,7 +179,7 @@
       <ConfirmIdentity
         bind:this={identity}
         bind:password
-        returnTo="/my/api-keys"
+        {returnTo}
         draft={() => ({ surface: 'create-api-key', name, days, scope })}
         prompt={s.confirmPrompt}
         active={open}
@@ -162,7 +187,7 @@
       />
 
       {#if error}
-        <p class="text-sm text-destructive">{error}</p>
+        <p id={nameErrorId} class="text-sm text-destructive">{error}</p>
       {/if}
 
       <div class="flex items-center justify-end gap-2">

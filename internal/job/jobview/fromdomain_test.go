@@ -1,15 +1,15 @@
 package jobview_test
 
 import (
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // FromDomain must project a job to the exact wire shape the pre-aggregate FromRow
@@ -38,6 +38,7 @@ func TestFromDomain_MatchesFrozenWireShape(t *testing.T) {
 				Title: "Senior Go Developer", Company: "Acme", CompanySlug: "acme",
 				PublicSlug: "senior-go-developer-acme-1", Location: "Berlin, Germany",
 				Countries: []string{"de"}, Skills: []string{"go", "postgresql"},
+				Perks:    []string{"401k_match", "parental_leave"},
 				WorkMode: "onsite", Seniority: "senior", Category: "backend",
 				PostingLanguage: "en", EmploymentType: "full_time", EducationLevel: "bachelor",
 				EnglishLevel: "c1", ExperienceYearsMin: pgtype.Int4{Int32: 5, Valid: true},
@@ -50,7 +51,7 @@ func TestFromDomain_MatchesFrozenWireShape(t *testing.T) {
 				PostedAt:  ts(2026, 1, 1), CreatedAt: ts(2026, 1, 1), UpdatedAt: ts(2026, 1, 2),
 				ViewCount: 4, AppliedCount: 2,
 			},
-			want: `{"public_slug":"senior-go-developer-acme-1","source":"greenhouse","manually_added":true,"external_id":"acme:1","url":"http://x.test?utm_source=hiremetoday.ca","title":"Senior Go Developer","company":"Acme","company_slug":"acme","location":"Berlin, Germany","description":"","countries":["de"],"regions":[],"work_mode":"onsite","skills":["go","postgresql"],"cities":["Berlin"],"collections":["bigtech","yc"],"auto_apply_available":true,"posted_at":"2026-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","last_seen_at":null,"closed_at":null,"enrichment":{"summary":"Great role","employment_type":"full_time","salary_min":100000,"salary_currency":"EUR","seniority":"senior","experience_years_min":5,"english_level":"c1","education_level":"bachelor","category":"backend","posting_language":"en"},"enriched_at":"2026-01-03T00:00:00Z","enrichment_version":1,"view_count":4,"applied_count":2,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
+			want: `{"public_slug":"senior-go-developer-acme-1","source":"greenhouse","manually_added":true,"external_id":"acme:1","url":"http://x.test","apply_url":"https://hiremetoday.ca/api/v1/go/senior-go-developer-acme-1?src=web","title":"Senior Go Developer","company":"Acme","company_slug":"acme","location":"Berlin, Germany","description":"","countries":["de"],"regions":[],"work_mode":"onsite","skills":["go","postgresql"],"cities":["Berlin"],"metros":[],"collections":["bigtech","yc"],"perks":["401k_match","parental_leave"],"engagement":[],"auto_apply_available":true,"experience_level":"senior","category":"backend","education_level":"bachelor","remote":false,"posted_at":"2026-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-02T00:00:00Z","last_seen_at":null,"closed_at":null,"enrichment":{"summary":"Great role","employment_type":"full_time","salary_min":100000,"salary_currency":"EUR","seniority":"senior","experience_years_min":5,"english_level":"c1","education_level":"bachelor","category":"backend","posting_language":"en"},"enriched_at":"2026-01-03T00:00:00Z","enrichment_version":1,"view_count":4,"applied_count":2,"upvote_count":0,"downvote_count":0,"my_vote":0,"employment_type":"full_time"}`,
 		},
 		"unenriched, empty facets": {
 			row: db.Job{
@@ -58,7 +59,7 @@ func TestFromDomain_MatchesFrozenWireShape(t *testing.T) {
 				Company: "Beta", CompanySlug: "beta", PublicSlug: "engineer-beta-2",
 				CreatedAt: ts(2026, 1, 5),
 			},
-			want: `{"public_slug":"engineer-beta-2","source":"lever","manually_added":false,"external_id":"beta:2","url":"","title":"Engineer","company":"Beta","company_slug":"beta","location":"","description":"","countries":[],"regions":[],"skills":[],"cities":[],"collections":[],"auto_apply_available":true,"posted_at":"2026-01-05T00:00:00Z","created_at":"2026-01-05T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":null,"enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
+			want: `{"public_slug":"engineer-beta-2","source":"lever","manually_added":false,"external_id":"beta:2","url":"","title":"Engineer","company":"Beta","company_slug":"beta","location":"","description":"","countries":[],"regions":[],"skills":[],"cities":[],"metros":[],"collections":[],"perks":[],"engagement":[],"auto_apply_available":true,"posted_at":"2026-01-05T00:00:00Z","created_at":"2026-01-05T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":null,"enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
 		},
 		"closed posting": {
 			row: db.Job{
@@ -66,7 +67,7 @@ func TestFromDomain_MatchesFrozenWireShape(t *testing.T) {
 				CompanySlug: "gamma", PublicSlug: "dev-gamma-3",
 				CreatedAt: ts(2026, 1, 4), ClosedAt: ts(2026, 2, 1),
 			},
-			want: `{"public_slug":"dev-gamma-3","source":"ashby","manually_added":false,"external_id":"g:3","url":"","title":"Dev","company":"Gamma","company_slug":"gamma","location":"","description":"","countries":[],"regions":[],"skills":[],"cities":[],"collections":[],"auto_apply_available":true,"posted_at":"2026-01-04T00:00:00Z","created_at":"2026-01-04T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":"2026-02-01T00:00:00Z","enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
+			want: `{"public_slug":"dev-gamma-3","source":"ashby","manually_added":false,"external_id":"g:3","url":"","title":"Dev","company":"Gamma","company_slug":"gamma","location":"","description":"","countries":[],"regions":[],"skills":[],"cities":[],"metros":[],"collections":[],"perks":[],"engagement":[],"auto_apply_available":true,"posted_at":"2026-01-04T00:00:00Z","created_at":"2026-01-04T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":"2026-02-01T00:00:00Z","enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
 		},
 		"geo hybrid: dict unpinned, LLM restricts": {
 			row: db.Job{
@@ -77,7 +78,7 @@ func TestFromDomain_MatchesFrozenWireShape(t *testing.T) {
 				Enrichment: json.RawMessage(`{"countries":["es"],"regions":["europe"]}`),
 				CreatedAt:  ts(2026, 1, 6),
 			},
-			want: `{"public_slug":"remote-dev-delta-4","source":"manual","manually_added":false,"external_id":"d:4","url":"","title":"Remote Dev","company":"Delta","company_slug":"delta","location":"","description":"","countries":["es"],"regions":["europe"],"work_mode":"remote","skills":[],"cities":[],"collections":[],"posted_at":"2026-01-06T00:00:00Z","created_at":"2026-01-06T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":null,"enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
+			want: `{"public_slug":"remote-dev-delta-4","source":"manual","manually_added":false,"external_id":"d:4","url":"","title":"Remote Dev","company":"Delta","company_slug":"delta","location":"","description":"","countries":["es"],"regions":["eu"],"work_mode":"remote","skills":[],"cities":[],"metros":[],"collections":[],"perks":[],"engagement":[],"remote":true,"posted_at":"2026-01-06T00:00:00Z","created_at":"2026-01-06T00:00:00Z","updated_at":null,"last_seen_at":null,"closed_at":null,"enrichment":{},"enriched_at":null,"enrichment_version":0,"view_count":0,"applied_count":0,"upvote_count":0,"downvote_count":0,"my_vote":0}`,
 		},
 	}
 
@@ -235,4 +236,84 @@ func TestFromDomain_UnreadableDerivedRequirementsAreNotFatal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The ATS's own salary must SERVE on a posting the model has never reached. The SQL
+// overlay in SetJobEnrichment copies it into the payload only when the model runs, so
+// before this fold an Ashby posting with a stated range served no salary at all until
+// enrichment caught up — and the enrichment backlog is most of the catalogue.
+func TestFromDomain_SourceSalaryServesAnUnenrichedJob(t *testing.T) {
+	row := db.Job{
+		ID: 7, Source: "ashby", ExternalID: "cohere:7", Title: "Web Developer",
+		Company: "Cohere", CompanySlug: "cohere", PublicSlug: "web-developer-cohere-7",
+		CreatedAt:            pgtype.Timestamptz{Time: time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC), Valid: true},
+		SalaryMinSource:      pgtype.Int4{Int32: 180000, Valid: true},
+		SalaryMaxSource:      pgtype.Int4{Int32: 250000, Valid: true},
+		SalaryCurrencySource: "CAD", SalaryPeriodSource: "year",
+	}
+
+	got := fromRow(t, row)
+
+	e := got.Enrichment
+	if e.SalaryMin == nil || *e.SalaryMin != 180000 || e.SalaryMax == nil || *e.SalaryMax != 250000 ||
+		e.SalaryCurrency != "CAD" || e.SalaryPeriod != "year" {
+		t.Errorf("salary = %v-%v %q/%q, want 180000-250000 CAD/year", e.SalaryMin, e.SalaryMax, e.SalaryCurrency, e.SalaryPeriod)
+	}
+	if got.EnrichmentVersion != 0 || got.EnrichedAt != nil {
+		t.Errorf("provenance = version %d / %v, want an unenriched job", got.EnrichmentVersion, got.EnrichedAt)
+	}
+}
+
+// Precedence is manual > source > model, and a layer replaces the whole range: a
+// stated range keeps none of a lower layer's bounds, so a model's max is never paired
+// with an ATS's min in another currency.
+func TestFromDomain_SalaryPrecedence(t *testing.T) {
+	base := func() db.Job {
+		return db.Job{
+			ID: 8, Source: "ashby", ExternalID: "acme:8", Title: "Engineer",
+			Company: "Acme", CompanySlug: "acme", PublicSlug: "engineer-acme-8",
+			CreatedAt:  pgtype.Timestamptz{Time: time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC), Valid: true},
+			Enrichment: json.RawMessage(`{"salary_min":1,"salary_max":2,"salary_currency":"EUR","salary_period":"month"}`),
+		}
+	}
+
+	t.Run("source over model", func(t *testing.T) {
+		row := base()
+		row.SalaryMinSource = pgtype.Int4{Int32: 100, Valid: true}
+		row.SalaryCurrencySource, row.SalaryPeriodSource = "USD", "year"
+		e := fromRow(t, row).Enrichment
+		if e.SalaryMin == nil || *e.SalaryMin != 100 || e.SalaryMax != nil || e.SalaryCurrency != "USD" || e.SalaryPeriod != "year" {
+			t.Errorf("salary = %v-%v %q/%q, want 100-nil USD/year", e.SalaryMin, e.SalaryMax, e.SalaryCurrency, e.SalaryPeriod)
+		}
+	})
+	t.Run("manual over source", func(t *testing.T) {
+		row := base()
+		row.SalaryMinSource = pgtype.Int4{Int32: 100, Valid: true}
+		row.SalaryCurrencySource, row.SalaryPeriodSource = "USD", "year"
+		row.SalaryMaxManual = pgtype.Int4{Int32: 900, Valid: true}
+		row.SalaryCurrencyManual, row.SalaryPeriodManual = "GBP", "year"
+		e := fromRow(t, row).Enrichment
+		if e.SalaryMin != nil || e.SalaryMax == nil || *e.SalaryMax != 900 || e.SalaryCurrency != "GBP" {
+			t.Errorf("salary = %v-%v %q, want nil-900 GBP", e.SalaryMin, e.SalaryMax, e.SalaryCurrency)
+		}
+	})
+	t.Run("model alone", func(t *testing.T) {
+		e := fromRow(t, base()).Enrichment
+		if e.SalaryMin == nil || *e.SalaryMin != 1 || e.SalaryCurrency != "EUR" {
+			t.Errorf("salary = %v %q, want the model's 1 EUR", e.SalaryMin, e.SalaryCurrency)
+		}
+	})
+}
+
+func fromRow(t *testing.T, row db.Job) jobview.Job {
+	t.Helper()
+	j, x, err := job.FromRow(row)
+	if err != nil {
+		t.Fatalf("job.FromRow: %v", err)
+	}
+	got, err := jobview.FromDomain(j, x)
+	if err != nil {
+		t.Fatalf("FromDomain: %v", err)
+	}
+	return got
 }

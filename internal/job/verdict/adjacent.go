@@ -1,6 +1,6 @@
 package verdict
 
-import "github.com/dunsin2018/HireMe/internal/dict/skilladjacency"
+import "github.com/strelov1/freehire/internal/dict/skilladjacency"
 
 // adjacentHeld returns the first neighbour of `roleSkill` that the CV holds (in
 // declared or body), or "" when none — i.e. the close skill to reframe around. The

@@ -7,51 +7,34 @@ import (
 	"html/template"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/foundermail"
+	"github.com/strelov1/freehire/internal/engage/mailtpl"
 )
-
-// Sender delivers one rendered message. *emailnotify.Client satisfies it in
-// production; tests inject a fake — the same seam prowelcome.Sender uses.
-type Sender interface {
-	Send(ctx context.Context, m emailnotify.Message) error
-}
-
-// senderName is what the recipient's message list shows — see
-// prowelcome.senderName's own comment: "hireme" would set up a reply to a company
-// no one intends to answer.
-const senderName = "Dunsin from HireMe"
 
 // Mailer renders and sends the limit-nudge letter.
 type Mailer struct {
-	sender  Sender
-	from    string
-	replyTo string
+	*foundermail.Mailer
 	baseURL string
 	layout  *mailtpl.Layout
-	links   *emailprefs.Links
 }
 
 // NewMailer builds a Mailer. `from` is the verified sending address; `replyTo` is the
-// human inbox that answers — see prowelcome.NewMailer's own comment on why a blank
-// value is a configuration error the caller must catch rather than something this
-// type papers over.
-func NewMailer(sender Sender, from, replyTo, baseURL string, links *emailprefs.Links) *Mailer {
+// human inbox that answers. A blank replyTo is a configuration error the caller must
+// catch.
+func NewMailer(sender emailnotify.Sender, from, replyTo, baseURL string, links *emailprefs.Links) *Mailer {
 	base := strings.TrimRight(baseURL, "/")
 	return &Mailer{
-		sender:  sender,
-		from:    emailnotify.From(senderName, from),
-		replyTo: replyTo,
+		Mailer:  foundermail.New(sender, from, replyTo, links),
 		baseURL: base,
 		layout:  mailtpl.New(base),
-		links:   links,
 	}
 }
 
 // Send delivers the nudge letter to one free-tier account that hit a plan ceiling.
 func (m *Mailer) Send(ctx context.Context, userID int64, to string) error {
-	unsubscribe, err := m.links.For(userID, emailprefs.GroupNews)
+	unsubscribe, err := m.Unsubscribe(userID)
 	if err != nil {
 		return fmt.Errorf("limitnudge: unsubscribe link for user %d: %w", userID, err)
 	}
@@ -59,10 +42,8 @@ func (m *Mailer) Send(ctx context.Context, userID int64, to string) error {
 	if err != nil {
 		return err
 	}
-	return m.sender.Send(ctx, emailnotify.Message{
-		From: m.from, To: to, ReplyTo: m.replyTo, Subject: mail.subject,
-		HTML: mail.html, Text: mail.text,
-		Group: emailprefs.GroupNews, UnsubscribeURL: unsubscribe,
+	return m.Mailer.Send(ctx, to, unsubscribe, emailnotify.Message{
+		Subject: mail.subject, HTML: mail.html, Text: mail.text,
 	})
 }
 
@@ -73,16 +54,14 @@ type rendered struct {
 
 // content is what the body template renders from.
 type content struct {
-	PricingURL   string
-	LinkedInURL  string
-	LinkedInIcon string
-	PortraitURL  string
+	PricingURL string
+	LogoURL    string
 }
 
 func (m *Mailer) render(unsubscribe string) (rendered, error) {
 	c := content{
-		PricingURL:   m.baseURL + "/pricing?utm_source=email",
-		PortraitURL:  m.baseURL + "/email-logo.png",
+		PricingURL: m.baseURL + "/pricing?utm_source=email&utm_medium=email",
+		LogoURL:    m.baseURL + "/email-logo.png",
 	}
 
 	var buf bytes.Buffer
@@ -91,10 +70,10 @@ func (m *Mailer) render(unsubscribe string) (rendered, error) {
 	}
 
 	html := m.layout.Render(mailtpl.Body{
-		Preheader:      "Pro removes the daily ceiling — a personal note from the founder.",
+		Preheader:      "Pro removes the daily ceiling.",
 		Heading:        "Ran into today's limit?",
 		Content:        template.HTML(buf.String()), //nolint:gosec // trusted template over package constants; no user data reaches it
-		Footer:         "You’re getting this because you signed up for hireme.",
+		Footer:         "You’re getting this because you signed up for HireMeToday.",
 		UnsubscribeURL: unsubscribe,
 	})
 	return rendered{

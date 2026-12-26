@@ -2,11 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // alibabaFake serves two trimmed real search pages (2026-10-15) of the technology category,
@@ -111,15 +112,5 @@ func TestCNPlaces(t *testing.T) {
 	loc, countries := cnPlaces([]string{"兰州市", "中国香港", "东京", "未知县", "北京"})
 	if loc != "Lanzhou; Hong Kong; Tokyo; 未知县; Beijing" || fmt.Sprint(countries) != "[cn hk jp]" {
 		t.Errorf("got %q %v", loc, countries)
-	}
-}
-
-func TestAlibabaIsBoardlessFullBoardListing(t *testing.T) {
-	s := NewAlibaba(nil)
-	if _, ok := s.(boardless); !ok {
-		t.Error("alibaba must be boardless")
-	}
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("alibaba must be fullBoardListing")
 	}
 }

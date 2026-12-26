@@ -9,8 +9,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func TestMailboxByAddress(t *testing.T) {
@@ -33,7 +33,7 @@ func TestMailboxByAddress(t *testing.T) {
 	}
 
 	t.Run("known username with a mailbox resolves", func(t *testing.T) {
-		userID, ok, err := store.MailboxByAddress(ctx, "ivan@inbox.hireme.test")
+		userID, ok, err := store.MailboxByAddress(ctx, "ivan@inbox.HireMe.test")
 		if err != nil {
 			t.Fatalf("MailboxByAddress: %v", err)
 		}
@@ -43,7 +43,7 @@ func TestMailboxByAddress(t *testing.T) {
 	})
 
 	t.Run("known username with no mailbox is not a recipient", func(t *testing.T) {
-		_, ok, err := store.MailboxByAddress(ctx, "petr@inbox.hireme.test")
+		_, ok, err := store.MailboxByAddress(ctx, "petr@inbox.HireMe.test")
 		if err != nil {
 			t.Fatalf("MailboxByAddress: %v", err)
 		}
@@ -53,7 +53,7 @@ func TestMailboxByAddress(t *testing.T) {
 	})
 
 	t.Run("unknown username is not a recipient", func(t *testing.T) {
-		_, ok, err := store.MailboxByAddress(ctx, "nobody@inbox.hireme.test")
+		_, ok, err := store.MailboxByAddress(ctx, "nobody@inbox.HireMe.test")
 		if err != nil {
 			t.Fatalf("MailboxByAddress: %v", err)
 		}

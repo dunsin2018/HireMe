@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/migrate"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/migrate"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // A migration that needs ACCESS EXCLUSIVE must fail rather than queue for it.

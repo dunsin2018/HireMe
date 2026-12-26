@@ -2,18 +2,18 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // kaspersky adapts Kaspersky's careers site (careers.kaspersky.ru), a single-company source with
@@ -21,8 +21,7 @@ import (
 // robots.txt); the site is a Next.js App Router app whose listing page server-renders its data
 // into the RSC flight, so the structured fields come from there rather than from markup. The
 // listing carries no description, which only the posting page holds, so the adapter hydrates
-// (HydratingSource). Measured 2026-10-14: 85 postings, 13 a page over pages 0-6, worldwide —
-// Moscow plus sales offices abroad.
+// (HydratingSource). Postings are worldwide, Moscow plus sales offices abroad.
 type kaspersky struct {
 	http kasperskyHTTP
 }
@@ -56,7 +55,7 @@ func NewKaspersky(c kasperskyHTTP) Source { return kaspersky{http: c} }
 func (kaspersky) Provider() string { return "kaspersky" }
 
 // kaspersky is single-company, so its config entries carry no board.
-func (kaspersky) boardless() {}
+func (kaspersky) Boardless() {}
 
 // kasperskyNamed is the {name, engName} shape of the listing's dictionary-backed fields. name
 // is Russian for Russian places and categories and English for the rest; engName is English
@@ -181,8 +180,10 @@ func (k kaspersky) page(ctx context.Context, page int) ([]kasperskyItem, int, er
 		return nil, 0, fmt.Errorf("decode listing: %w", err)
 	}
 	total := 0
-	if m := kasperskyTotalCount.FindStringSubmatch(flight[strings.Index(flight, kasperskyListKey):]); m != nil {
-		total, _ = strconv.Atoi(m[1])
+	if i := strings.Index(flight, kasperskyListKey); i >= 0 {
+		if m := kasperskyTotalCount.FindStringSubmatch(flight[i:]); m != nil {
+			total, _ = strconv.Atoi(m[1])
+		}
 	}
 	return items, total, nil
 }
@@ -259,7 +260,7 @@ func kasperskySkillNames(skills []kasperskyNamed) []string {
 	return names
 }
 
-// kasperskyCategories maps the site's categories (by English name) that pin exactly ONE hireme
+// kasperskyCategories maps the site's categories (by English name) that pin exactly ONE HireMeToday
 // category. The rest are deliberately absent: the "Development <language>" categories name a
 // language, not a discipline (JS is frontend or Node); "Sales & Presales", "System and Business
 // Analysis" and "Business Development" each span two roles; "System Administration" and "Product
@@ -272,7 +273,7 @@ var kasperskyCategories = map[string]string{
 	"data analysis":             "data_analytics",
 	"software architect":        "architecture",
 	"design":                    "design",
-	"technical support":         "support",
+	"technical support":         "it_support",
 	"technical writer":          "technical_writing",
 	"project management":        "project_management",
 	"finance":                   "finance",
@@ -282,7 +283,7 @@ var kasperskyCategories = map[string]string{
 	"administrative staff":      "administration",
 }
 
-// kasperskyCategory resolves a posting's categories to one hireme category, or "" when they
+// kasperskyCategory resolves a posting's categories to one HireMeToday category, or "" when they
 // resolve to none or to more than one — a posting filed under Finance and Legal names no single
 // discipline, and choosing one would state what the source did not.
 func kasperskyCategory(cats []kasperskyNamed) string {

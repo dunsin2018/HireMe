@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // getmanfred adapts getmanfred.com, a curated Spanish developer job marketplace. Its public,
@@ -32,10 +32,10 @@ func NewGetmanfred(c JSONGetter) Source { return getmanfred{http: c} }
 func (getmanfred) Provider() string { return "getmanfred" }
 
 // getmanfred is a marketplace with one global feed, so its config entries carry no board.
-func (getmanfred) boardless() {}
+func (getmanfred) Boardless() {}
 
 // getmanfred aggregates postings from many companies, so it stays in the source facet.
-func (getmanfred) aggregator() {}
+func (getmanfred) Aggregator() {}
 
 // getmanfredOffer is one offer. The list carries identity + company + location + salary; the
 // detail endpoint adds the Markdown body fields (Introduction…WhatOffering) and the Techs stack,
@@ -115,7 +115,7 @@ func (g getmanfred) detail(ctx context.Context, id int) (getmanfredOffer, bool) 
 	return detail, true
 }
 
-// getmanfredWorkMode maps the structured remotePercentage to hireme's work-mode vocabulary:
+// getmanfredWorkMode maps the structured remotePercentage to HireMeToday's work-mode vocabulary:
 // 100 is fully remote, any partial value hybrid, 0 onsite.
 func getmanfredWorkMode(pct int) string {
 	switch {

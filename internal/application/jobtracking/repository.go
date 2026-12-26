@@ -11,11 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/dunsin2018/HireMe/internal/application/autoapply"
-	"github.com/dunsin2018/HireMe/internal/application/userjob"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/application/autoapply"
+	"github.com/strelov1/freehire/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // Compile-time proof that QueriesRepository satisfies Repository.
@@ -35,15 +35,22 @@ func NewQueriesRepository(q *db.Queries, pool *pgxpool.Pool) *QueriesRepository 
 
 // JobIDBySlug returns the internal job id for the given public slug, or
 // ErrJobNotFound when no job matches.
-func (r *QueriesRepository) JobIDBySlug(ctx context.Context, slug string) (int64, error) {
-	id, err := r.q.GetJobIDBySlug(ctx, slug)
+func (r *QueriesRepository) JobIDBySlug(ctx context.Context, userID int64, slug string) (int64, error) {
+	job, err := r.q.GetJobBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrJobNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
-	return id, nil
+	return trackedJobID(job, userID)
+}
+
+func trackedJobID(job db.Job, userID int64) (int64, error) {
+	if job.IsPrivate && (!job.CreatedBy.Valid || job.CreatedBy.Int64 != userID) {
+		return 0, ErrJobNotFound
+	}
+	return job.ID, nil
 }
 
 // RecordView records (or refreshes) a user's view of a job.
@@ -52,43 +59,34 @@ func (r *QueriesRepository) RecordView(ctx context.Context, userID, jobID int64)
 	if err != nil {
 		return Interaction{}, err
 	}
-	// The CTE that bumps view_count makes sqlc emit a bespoke row type with the
-	// same shape as db.UserJob; convert so the interaction mapping stays shared.
+	// The view_count CTE makes sqlc emit its own row type; convert to share the mapping.
 	return toInteraction(assembledRow(row)), nil
 }
 
-// MarkApplied marks a job as applied for a user. The write runs in a
-// transaction that locks the job row first (LockJobForApply), so concurrent
-// applies serialize and applied_count cannot double-bump — the same pattern
-// the vote path uses for its counters.
+// MarkApplied marks a job as applied for a user. The transaction locks the job row
+// first (LockJobForApply), so concurrent applies serialize and applied_count cannot
+// double-bump.
 func (r *QueriesRepository) MarkApplied(ctx context.Context, userID, jobID int64, source string) (Interaction, error) {
 	return r.markApplied(ctx, userID, jobID, pgtype.Timestamptz{}, source)
 }
 
-// MarkAppliedAt records an application dated by `at` rather than by now() — the
-// path for an application reconstructed from employer mail. It runs the same
-// locked transaction as MarkApplied, so the applied_count guarantee is the same
-// one, not a second implementation of it.
+// MarkAppliedAt records an application dated by `at` rather than now(), for one
+// reconstructed from employer mail. It shares MarkApplied's locked transaction.
 func (r *QueriesRepository) MarkAppliedAt(ctx context.Context, userID, jobID int64, at time.Time, source string) (Interaction, error) {
-	return r.markApplied(ctx, userID, jobID, pgtype.Timestamptz{Time: at, Valid: true}, source)
+	return r.markApplied(ctx, userID, jobID, pgconv.Instant(at), source)
 }
 
 // MarkAppliedOn records an application on a day the candidate stated, overwriting a date
 // already held.
 //
-// It runs MarkJobApplied first and re-dates second, in one transaction, because the two
-// statements answer different halves of the request: the first creates the application when
-// there is none — carrying the applied_count bump and the ledger insert under the single
-// predicate that decides them together — and the second imposes the stated date on the
-// application either way. Neither alone is the whole operation, and a caller left to run them
-// in sequence would eventually run only the first.
+// MarkJobApplied runs first and re-dates second, in one transaction: the first creates the
+// application when there is none (applied_count bump and ledger insert under one predicate),
+// the second imposes the stated date either way.
 //
-// RedateApplication returns no row when the application carries no date, which the tracker
-// allows: a stage may be set on a job never applied to. MarkJobApplied has just set one here,
-// so the miss cannot happen on this path, and treating it as an error rather than silence keeps
-// it that way.
+// RedateApplication returns no row for an application with no date. MarkJobApplied has just
+// set one, so the miss should not happen here, and it is treated as an error, not silence.
 func (r *QueriesRepository) MarkAppliedOn(ctx context.Context, userID, jobID int64, at time.Time, source string) (Interaction, error) {
-	stated := pgtype.Timestamptz{Time: at, Valid: true}
+	stated := pgconv.Instant(at)
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -100,19 +98,17 @@ func (r *QueriesRepository) MarkAppliedOn(ctx context.Context, userID, jobID int
 	if err := qtx.LockJobForApply(ctx, jobID); err != nil {
 		return Interaction{}, err
 	}
-	if _, err := qtx.MarkJobApplied(ctx, db.MarkJobAppliedParams{
+	applied, err := qtx.MarkJobApplied(ctx, db.MarkJobAppliedParams{
 		UserID: userID, JobID: jobID, At: stated, EventSource: source,
-	}); err != nil {
+	})
+	if err != nil {
 		return Interaction{}, err
 	}
 	row, err := qtx.RedateApplication(ctx, db.RedateApplicationParams{
 		UserID: userID, JobID: jobID, At: stated,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The statement re-dates only an application that carries a date, and MarkJobApplied has
-		// just set one — so this cannot happen on this path today. It is mapped rather than left
-		// to surface as a 500 because "cannot happen" is an argument about the code above, not a
-		// guarantee, and the honest answer to a missing application is that it is missing.
+		// Should not happen (MarkJobApplied just set a date); mapped so it is not a 500.
 		return Interaction{}, ErrApplicationNotFound
 	}
 	if err != nil {
@@ -121,15 +117,17 @@ func (r *QueriesRepository) MarkAppliedOn(ctx context.Context, userID, jobID int
 	if err := tx.Commit(ctx); err != nil {
 		return Interaction{}, err
 	}
-	return toInteraction(assembledRow(row)), nil
+	out := toInteraction(assembledRow(row))
+	if applied.Created {
+		out.ApplicationID = applied.ApplicationID
+	}
+	return out, nil
 }
 
-// markApplied is the shared apply transaction. An invalid `at` means "stamp
-// now()", the ordinary apply.
+// markApplied is the shared apply transaction. An invalid `at` means "stamp now()".
 //
-// The `applied` ledger event is written by MarkJobApplied itself, under the same
-// predicate as the applied_count bump, so it lands inside this transaction and
-// cannot diverge from the counter.
+// MarkJobApplied writes the `applied` ledger event under the same predicate as the
+// applied_count bump, so the two cannot diverge.
 func (r *QueriesRepository) markApplied(ctx context.Context, userID, jobID int64, at pgtype.Timestamptz, source string) (Interaction, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -150,8 +148,16 @@ func (r *QueriesRepository) markApplied(ctx context.Context, userID, jobID int64
 	if err := tx.Commit(ctx); err != nil {
 		return Interaction{}, err
 	}
-	// See RecordView: the applied_count CTE yields a bespoke row of db.UserJob shape.
-	return toInteraction(assembledRow(row)), nil
+	// The extra application_id column keeps this row from converting to assembledRow wholesale.
+	out := toInteraction(assembledRow{
+		UserID: row.UserID, JobID: row.JobID, ViewedAt: row.ViewedAt, AppliedAt: row.AppliedAt,
+		SavedAt: row.SavedAt, Stage: row.Stage, Notes: row.Notes, DismissedAt: row.DismissedAt,
+		Vote: row.Vote, FollowedUpAt: row.FollowedUpAt,
+	})
+	if row.Created {
+		out.ApplicationID = row.ApplicationID
+	}
+	return out, nil
 }
 
 // SaveJob saves (bookmarks) a job for a user.
@@ -207,14 +213,14 @@ func (r *QueriesRepository) TrackJob(
 	row, err := r.q.TrackJob(ctx, db.TrackJobParams{
 		UserID:      userID,
 		JobID:       jobID,
-		Stage:       textFromPtr(stage),
-		Notes:       textFromPtr(notes),
+		Stage:       pgconv.TextFromPtr(stage),
+		Notes:       pgconv.TextFromPtr(notes),
 		EventSource: source,
 	})
 	if err != nil {
 		return Interaction{}, err
 	}
-	// See RecordView: the stage-event CTE yields a bespoke row of db.UserJob shape.
+	// See RecordView.
 	return toInteraction(assembledRow(row)), nil
 }
 
@@ -246,8 +252,8 @@ func (r *QueriesRepository) TrackApplication(
 	row, err := r.q.TrackApplicationByID(ctx, db.TrackApplicationByIDParams{
 		ID:          appID,
 		UserID:      userID,
-		Stage:       textFromPtr(stage),
-		Notes:       textFromPtr(notes),
+		Stage:       pgconv.TextFromPtr(stage),
+		Notes:       pgconv.TextFromPtr(notes),
 		EventSource: source,
 	})
 	if err != nil {
@@ -275,10 +281,8 @@ func (r *QueriesRepository) UntrackApplication(ctx context.Context, userID, appI
 	return applicationInteraction(row.JobID, row.AppliedAt, row.Stage, row.Notes), nil
 }
 
-// applicationRowErr maps "no row came back" to the not-found sentinel. Every one of
-// the three statements is scoped by `user_id`, so a row belonging to somebody else
-// matches nothing and arrives here indistinguishable from one that never existed —
-// which is the answer the caller is owed in both cases.
+// applicationRowErr maps "no row came back" to the not-found sentinel. The statements
+// are scoped by `user_id`, so somebody else's row is indistinguishable from a missing one.
 func applicationRowErr(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrApplicationNotFound
@@ -287,77 +291,82 @@ func applicationRowErr(err error) error {
 }
 
 // applicationInteraction builds the interaction an application-addressed write
-// returns. The marks that live on user_jobs — viewed, saved, dismissed — are absent
-// rather than zeroed-and-implied: an application whose posting is gone has no
-// user_jobs row at all, and reporting `saved_at: null` for it would be a claim we
-// cannot make. The board writes optimistically and does not read this back.
+// returns. The user_jobs marks (viewed, saved, dismissed) are left absent: an
+// application whose posting is gone has no user_jobs row to report on.
 func applicationInteraction(jobID pgtype.Int8, appliedAt pgtype.Timestamptz, stage, notes pgtype.Text) Interaction {
 	return Interaction{
 		JobID:     jobID.Int64, // 0 once the posting is gone
 		AppliedAt: pgconv.TimePtr(appliedAt),
-		Stage:     textPtr(stage),
-		Notes:     textPtr(notes),
+		Stage:     pgconv.TextPtr(stage),
+		Notes:     pgconv.TextPtr(notes),
 	}
 }
 
 // ListInteractions returns the caller's interactions joined with the jobs in the
 // canonical jobview shape, narrowed by the already-validated filter.
 //
-// (limit, offset) addresses ONE window over the merged list — the posting-backed rows
-// first, the orphaned applications after them — and the two queries divide that window
-// between themselves. Handing the same (limit, offset) to both, which is what this did
-// until 2026-09-06, is not a merge: a client walking by response length (the SPA's own
-// Paginator does exactly that) got 2*limit rows on the first page, jumped past the window
-// it never received, and never saw those rows at all; past the posting-backed total it got
-// an empty page under a meta.total that says there is more, which is a loop that does not
-// terminate.
+// (limit, offset) addresses ONE window over the merged list, posting-backed rows
+// first and orphaned applications after, and the two queries divide that window.
+// Passing the same (limit, offset) to both would return 2*limit rows and skip rows
+// for a client paging by response length, and loop on an empty page past the total.
 func (r *QueriesRepository) ListInteractions(
 	ctx context.Context,
 	userID int64,
 	filter Filter,
+	detail CardDetail,
 	limit, offset int32,
 ) ([]TrackedJob, error) {
+	compact := detail == CardCompact
 	rows, err := r.q.ListUserJobs(ctx, db.ListUserJobsParams{
-		UserID: userID,
-		Filter: string(filter),
-		Limit:  limit,
-		Offset: offset,
+		UserID:  userID,
+		Filter:  string(filter),
+		Compact: compact,
+		Limit:   limit,
+		Offset:  offset,
 	})
 	if err != nil {
 		return nil, err
 	}
 	items := make([]TrackedJob, 0, len(rows))
 	for _, row := range rows {
+		skills, collections := row.Skills, row.Collections
+		if compact {
+			skills, collections = nil, nil
+		}
 		card := jobview.NewCard(jobview.CardInput{
-			PublicSlug:     row.PublicSlug,
-			Title:          row.Title,
-			Company:        row.Company,
-			ClosedAt:       pgconv.TimePtr(row.ClosedAt),
-			WorkMode:       row.WorkMode,
-			Seniority:      row.Seniority,
-			EmploymentType: row.EmploymentType,
-			DictCountries:  row.Countries,
-			DictRegions:    row.Regions,
-			LLMCountries:   row.LlmCountries,
-			LLMRegions:     row.LlmRegions,
-			Skills:         row.Skills,
-			Collections:    row.Collections,
-			PostedAt:       pgconv.TimePtr(row.PostedAt),
-			CreatedAt:      pgconv.TimePtr(row.CreatedAt),
-			Blurb:          row.Blurb,
+			PublicSlug:          row.PublicSlug,
+			Title:               row.Title,
+			Company:             row.Company,
+			ClosedAt:            pgconv.TimePtr(row.ClosedAt),
+			ApplicationDeadline: pgconv.DatePtr(row.ApplicationDeadline),
+			Location:            row.Location,
+			WorkMode:            row.WorkMode,
+			Seniority:           row.Seniority,
+			EmploymentType:      row.EmploymentType,
+			DictCountries:       row.Countries,
+			DictRegions:         row.Regions,
+			LLMCountries:        row.LlmCountries,
+			LLMRegions:          row.LlmRegions,
+			Skills:              skills,
+			Collections:         collections,
+			PostedAt:            pgconv.TimePtr(row.PostedAt),
+			CreatedAt:           pgconv.TimePtr(row.CreatedAt),
+			Blurb:               row.Blurb,
+			Description:         row.GeoDescription,
 		})
 		items = append(items, TrackedJob{
-			ID:          row.PublicSlug,
-			CompanySlug: row.CompanySlug,
-			RoleTitle:   row.Title,
-			Job:         &card,
+			ID:             row.PublicSlug,
+			AddedToBoardAt: pgconv.TimePtr(row.AddedToBoardAt),
+			CompanySlug:    row.CompanySlug,
+			RoleTitle:      row.Title,
+			Job:            &card,
 			Interaction: Interaction{
 				JobID:     row.ID,
 				ViewedAt:  pgconv.TimePtr(row.ViewedAt),
 				SavedAt:   pgconv.TimePtr(row.SavedAt),
 				AppliedAt: pgconv.TimePtr(row.AppliedAt),
-				Stage:     textPtr(row.Stage),
-				Notes:     textPtr(row.Notes),
+				Stage:     pgconv.TextPtr(row.Stage),
+				Notes:     pgconv.TextPtr(row.Notes),
 			},
 			EmailCount:           int(row.EmailCount),
 			LastActivityAt:       pgconv.TimePtr(row.LastActivityAt),
@@ -370,10 +379,9 @@ func (r *QueriesRepository) ListInteractions(
 		})
 	}
 
-	// Applications the catalogue no longer holds a posting for. They cannot come from
-	// the query above — it is driven by user_jobs rows, which cmd/prune cascades away —
-	// so they are read separately and merged here. Only the board and applied views owe
-	// them: a pruned application was never a view or a bookmark.
+	// Applications whose posting is gone: the query above is driven by user_jobs rows, which
+	// cascade away with the posting. Only the board, applied and all views include them, each
+	// under the same per-tab rule the posting-backed rows follow.
 	if filter == FilterBoard || filter == FilterApplied || filter == FilterAll {
 		orphanLimit := limit - int32(len(items))
 		if orphanLimit > 0 {
@@ -382,7 +390,7 @@ func (r *QueriesRepository) ListInteractions(
 				return nil, err
 			}
 			orphans, err := r.q.ListOrphanedApplications(ctx, db.ListOrphanedApplicationsParams{
-				UserID: userID, Limit: orphanLimit, Offset: orphanOffset,
+				UserID: userID, Filter: string(filter), PageLimit: orphanLimit, PageOffset: orphanOffset,
 			})
 			if err != nil {
 				return nil, err
@@ -393,15 +401,12 @@ func (r *QueriesRepository) ListInteractions(
 	return items, nil
 }
 
-// orphanOffset says how far into the orphaned applications this page's remainder starts:
-// the requested offset less the number of posting-backed rows the filter has in total,
-// floored at zero.
+// orphanOffset says where this page's remainder starts in the orphaned applications:
+// the requested offset less the filter's total posting-backed rows, floored at zero.
 //
-// That total is usually already in hand and costs nothing. A page that returned any
-// posting-backed row at all reached the end of them at offset+fetched, so the orphans
-// begin at zero; only a page that came back EMPTY at a non-zero offset has to ask, and it
-// asks the same aggregate CountInteractions reads, under the same filter, so the boundary
-// the list draws and the boundary the count implies cannot disagree.
+// A page that returned any posting-backed row already reached their end, so orphans start
+// at zero. Only an EMPTY page at a non-zero offset has to ask, using the same aggregate as
+// CountInteractions so the list and count boundaries agree.
 func (r *QueriesRepository) orphanOffset(
 	ctx context.Context,
 	userID int64,
@@ -420,7 +425,7 @@ func (r *QueriesRepository) orphanOffset(
 }
 
 // postingBackedCount picks the CountUserJobs column matching the ListUserJobs filter.
-// "viewed" and "dismissed" never reach here (their views carry no orphans), and an
+// "viewed", "saved" and "dismissed" never reach here (their views carry no orphans), and an
 // unrecognised filter reads as zero rather than as a guess.
 func postingBackedCount(row db.CountUserJobsRow, filter Filter) int64 {
 	switch filter {
@@ -430,25 +435,27 @@ func postingBackedCount(row db.CountUserJobsRow, filter Filter) int64 {
 		return row.Applied
 	case FilterBoard:
 		return row.Board
+	case FilterViewed, FilterSaved, FilterDismissed:
+		return 0
 	default:
 		return 0
 	}
 }
 
-// orphanedTracked projects orphaned application rows onto the shared card shape. They
-// carry no Job: there is no posting left to describe, which is why the employer and the
-// role title were copied onto the application record in the first place.
+// orphanedTracked projects orphaned application rows onto the shared card shape, with
+// no Job: the employer and role title live on the application record.
 func orphanedTracked(orphans []db.ListOrphanedApplicationsRow) []TrackedJob {
 	items := make([]TrackedJob, 0, len(orphans))
 	for _, o := range orphans {
 		items = append(items, TrackedJob{
-			ID:          "a" + strconv.FormatInt(o.ID, 10),
-			CompanySlug: o.CompanySlug,
-			RoleTitle:   o.RoleTitle,
+			ID:             "a" + strconv.FormatInt(o.ID, 10),
+			AddedToBoardAt: pgconv.TimePtr(o.AddedToBoardAt),
+			CompanySlug:    o.CompanySlug,
+			RoleTitle:      o.RoleTitle,
 			Interaction: Interaction{
 				AppliedAt: pgconv.TimePtr(o.AppliedAt),
-				Stage:     textPtr(o.Stage),
-				Notes:     textPtr(o.Notes),
+				Stage:     pgconv.TextPtr(o.Stage),
+				Notes:     pgconv.TextPtr(o.Notes),
 			},
 			EmailCount:     int(o.EmailCount),
 			LastActivityAt: pgconv.TimePtr(o.LastActivityAt),
@@ -460,13 +467,10 @@ func orphanedTracked(orphans []db.ListOrphanedApplicationsRow) []TrackedJob {
 
 // CountInteractions returns the per-filter counts for the caller in one pass.
 //
-// CountUserJobs is driven entirely FROM user_jobs, which cmd/prune cascades away when it
-// prunes a posting — so it never counts an orphaned application (see
-// ListOrphanedApplications), even though ListInteractions merges those into the board,
-// applied, and all views. CountOrphanedApplications closes that gap: added into "all",
-// "applied", and "board" (the same three filters ListInteractions merges orphans into),
-// left out of "viewed"/"saved"/"dismissed" (an orphaned application was never a view or a
-// bookmark, and dismissal lives only on user_jobs).
+// CountUserJobs reads user_jobs, which cascades away with a posting, so it misses orphaned
+// applications. CountOrphanedApplications is added into "all", "applied" and "board" (the
+// filters ListInteractions merges orphans into), each by the column that applies that
+// filter's own rule, and left out of the rest.
 func (r *QueriesRepository) CountInteractions(ctx context.Context, userID int64) (Counts, error) {
 	row, err := r.q.CountUserJobs(ctx, userID)
 	if err != nil {
@@ -477,11 +481,11 @@ func (r *QueriesRepository) CountInteractions(ctx context.Context, userID int64)
 		return Counts{}, err
 	}
 	return Counts{
-		All:       row.All + orphaned,
+		All:       row.All + orphaned.All,
 		Viewed:    row.Viewed,
 		Saved:     row.Saved,
-		Applied:   row.Applied + orphaned,
-		Board:     row.Board + orphaned,
+		Applied:   row.Applied + orphaned.Applied,
+		Board:     row.Board + orphaned.Board,
 		Dismissed: row.Dismissed,
 	}, nil
 }
@@ -507,6 +511,18 @@ func (r *QueriesRepository) ExcludedJobIDs(ctx context.Context, userID int64, li
 	return r.q.ExcludedJobIDs(ctx, db.ExcludedJobIDsParams{UserID: userID, Limit: limit})
 }
 
+// FeedExcludedJobIDs returns up to limit job ids the caller saved, dismissed or applied
+// to before the instant.
+func (r *QueriesRepository) FeedExcludedJobIDs(ctx context.Context, userID int64, before time.Time, limit int32) ([]int64, error) {
+	return r.q.FeedExcludedJobIDs(ctx, db.FeedExcludedJobIDsParams{UserID: userID, Before: pgconv.Instant(before), RowLimit: limit})
+}
+
+// AppliedCompanySlugs returns the company slugs of the employers the caller has
+// applied to, from at most maxApplications of their newest applications.
+func (r *QueriesRepository) AppliedCompanySlugs(ctx context.Context, userID int64, maxApplications int32) ([]string, error) {
+	return r.q.ListAppliedCompanySlugs(ctx, db.ListAppliedCompanySlugsParams{UserID: userID, MaxApplications: maxApplications})
+}
+
 // PipelineCounts returns the caller's per-stage application counts. A NULL stage
 // (an applied row with no explicit stage) becomes an empty Stage, which
 // userjob.Aggregate folds into the no_answer bucket.
@@ -517,19 +533,18 @@ func (r *QueriesRepository) PipelineCounts(ctx context.Context, userID int64) ([
 	}
 	counts := make([]userjob.StageCount, 0, len(rows))
 	for _, row := range rows {
-		counts = append(counts, userjob.StageCount{Stage: row.Stage.String, Count: row.Count})
+		counts = append(counts, userjob.StageCount{
+			Stage: row.Stage.String, Count: row.Count,
+			ReachedInterview: row.ReachedInterview, ReachedOffer: row.ReachedOffer,
+		})
 	}
 	return counts, nil
 }
 
 // ReplyRateCounts returns the caller's own observable/answered counts alongside the
-// global figure summed across every company, minus the caller's own contribution (see
-// userjob.ExcludeCallerFromGlobal). The personal side is computed live
-// (GetUserResponseRate reads application_events directly, scoped by user_id); the
-// global side reads the periodic per-company rollup's own numbers
-// (GetGlobalCompanyResponse), never a second independent computation. The two queries
-// are independent of each other and of Service.Pipeline's own PipelineCounts call, so
-// they run concurrently rather than as two more sequential round trips on top of it.
+// global figure minus the caller's contribution (userjob.ExcludeCallerFromGlobal). The
+// personal side is live (application_events); the global side reads the per-company
+// rollup. The queries are independent, so they run concurrently.
 func (r *QueriesRepository) ReplyRateCounts(ctx context.Context, userID int64) (you, global userjob.ReplyRateSide, err error) {
 	var (
 		youRow            db.GetUserResponseRateRow
@@ -556,15 +571,17 @@ func (r *QueriesRepository) ReplyRateCounts(ctx context.Context, userID int64) (
 
 	you = userjob.ReplyRateSide{Applications: int64(youRow.Applications), Answered: int64(youRow.Answered)}
 	globalTotal := userjob.ReplyRateSide{Applications: int64(globalRow.Applications), Answered: int64(globalRow.Answered)}
-	global = userjob.ExcludeCallerFromGlobal(you, globalTotal)
+	// The rollup leaves private-job applications out, so only the caller's public share is
+	// in it to be subtracted; `you` keeps every application they track.
+	youInGlobal := userjob.ReplyRateSide{Applications: int64(youRow.PublicApplications), Answered: int64(youRow.PublicAnswered)}
+	global = userjob.ExcludeCallerFromGlobal(youInGlobal, globalTotal)
 	return you, global, nil
 }
 
-// assembledRow is the shape every write query in user_jobs.sql returns: the marks from
-// user_jobs and the process from applications, in user_jobs' historical column order.
-// sqlc emits a distinct Row type per query with identical layout, so one conversion
-// target keeps the mapping shared — db.UserJob stopped serving that once the application
-// columns were dropped from the table.
+// assembledRow is the shape every write query in user_jobs.sql and
+// user_job_applications.sql returns: the marks from user_jobs and the process from
+// applications. sqlc emits a distinct Row type per query with identical layout, so one
+// conversion target keeps the mapping shared.
 type assembledRow struct {
 	UserID       int64
 	JobID        int64
@@ -586,25 +603,14 @@ func toInteraction(r assembledRow) Interaction {
 		AppliedAt:   pgconv.TimePtr(r.AppliedAt),
 		SavedAt:     pgconv.TimePtr(r.SavedAt),
 		DismissedAt: pgconv.TimePtr(r.DismissedAt),
-		Stage:       textPtr(r.Stage),
-		Notes:       textPtr(r.Notes),
+		Stage:       pgconv.TextPtr(r.Stage),
+		Notes:       pgconv.TextPtr(r.Notes),
 	}
-}
-
-// textPtr converts a pgtype.Text to *string (nil when NULL).
-func textPtr(t pgtype.Text) *string {
-	if !t.Valid {
-		return nil
-	}
-	v := t.String
-	return &v
 }
 
 // autoApplyStatusFor derives a board row's own auto-apply status from ListUserJobs's raw
-// columns, or nil when hasAttempt is false (no auto_apply_queue row for this (user, job)
-// pair). Mirrors autoApplyReviewInfoForJob's own derivation (internal/api/handler), scoped
-// to just the status this list needs for its badge — the full preview/unmapped detail is
-// the drawer's own, richer read.
+// columns, or nil when hasAttempt is false (no auto_apply_queue row for this (user, job)).
+// Mirrors autoApplyReviewInfoForJob's derivation (internal/api/handler), status only.
 func autoApplyStatusFor(hasAttempt bool, tailoredCVID *uuid.UUID, hasPreview bool, reviewDecision pgtype.Text, blockedAt, failedAt, previewFailedAt, tailorFailedAt pgtype.Timestamptz) *autoapply.Status {
 	if !hasAttempt {
 		return nil
@@ -614,19 +620,9 @@ func autoApplyStatusFor(hasAttempt bool, tailoredCVID *uuid.UUID, hasPreview boo
 		HasResolvedPreview: hasPreview,
 		ReviewDecision:     reviewDecision.String,
 		Blocked:            blockedAt.Valid,
-		// Either budget exhausting counts as failed — see autoApplyReviewInfoForJob's own
-		// identical reasoning (internal/api/handler/auto_apply_review_info.go).
+		// Either budget exhausting counts as failed, as in autoApplyReviewInfoForJob.
 		Failed:       failedAt.Valid || previewFailedAt.Valid,
 		TailorFailed: tailorFailedAt.Valid,
 	})
 	return &status
-}
-
-// textFromPtr converts a *string to pgtype.Text. A nil pointer produces an
-// invalid (NULL) Text so the SQL COALESCE leaves the column unchanged.
-func textFromPtr(s *string) pgtype.Text {
-	if s == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *s, Valid: true}
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FACETS } from './facets';
-import { RAIL } from './filterSections';
+import { CATEGORY_GROUPS, RAIL, searchCategoryGroups } from './filterSections';
 
 // Which pane hosts a facet that has no rail entry of its own, and why. The rail is the
 // ONLY way into a job facet from the interface: a param with no entry is still parsed
@@ -18,8 +18,10 @@ const HOSTED_ELSEWHERE: Record<string, string> = {
   regions: 'location pane (the region → country tree)',
   countries: 'location pane',
   cities: 'location pane',
+  metros: 'location pane',
   work_mode: 'work pane',
   employment_type: 'work pane',
+  engagement: 'work pane',
   domains: 'industry pane',
   company_type: 'industry pane',
   collections: 'industry pane, and the employer-credential subset in relocation',
@@ -27,7 +29,10 @@ const HOSTED_ELSEWHERE: Record<string, string> = {
   posting_language: 'language pane',
   relocation: 'relocation pane',
   salary_currency: 'salary pane, beside the minimum',
+  equity: 'salary pane, beneath the range',
   reality: 'posted pane, beneath the age bound',
+  source_type: 'source pane, above the source picker',
+  clearance_levels: 'relocation pane (Security clearance)',
 };
 
 // Nothing is withheld today — every declared job facet is reachable, either by its own
@@ -110,5 +115,39 @@ describe('the reality facet', () => {
   it('has no standalone rail entry — the Posted pane hosts it', () => {
     expect(RAIL.find((e) => e.key === 'reality')).toBeUndefined();
     expect(RAIL.find((e) => e.facetParam === 'reality')).toBeUndefined();
+  });
+});
+
+describe('searchCategoryGroups', () => {
+  const values = (q: string) => searchCategoryGroups(q).flatMap((g) => g.options.map((o) => o.value));
+
+  it('returns every group for an empty search', () => {
+    expect(searchCategoryGroups('  ')).toEqual(CATEGORY_GROUPS);
+  });
+
+  it('finds a specialization by its label', () => {
+    expect(values('Backend')).toContain('backend');
+  });
+
+  // The page offers "Add to the list" only when nothing matches, and the server answers
+  // 409 for a term the dictionary already resolves. Matching the aliases here is what
+  // keeps a known synonym from being offered as missing.
+  it('finds a specialization by an alias, in any language', () => {
+    expect(values('react developer')).toContain('frontend');
+    expect(values('фронтенд')).toContain('frontend');
+  });
+
+  it('finds the whole Learning & Development group by name', () => {
+    expect(values('Learning & Development')).toEqual([
+      'learning_development',
+      'instructional_design',
+      'digital_learning',
+      'learning_strategy',
+    ]);
+    expect(values('LMS Administrator')).toContain('digital_learning');
+  });
+
+  it('matches nothing for an unknown term', () => {
+    expect(searchCategoryGroups('zzqx whisperer')).toEqual([]);
   });
 });

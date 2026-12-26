@@ -1,6 +1,6 @@
 <script lang="ts">
-  import MentorSessionSplit from '$lib/components/MentorSessionSplit.svelte';
-  import { Button } from '$lib/ui';
+  import MentorSessionSplit from '#lib/components/MentorSessionSplit.svelte';
+  import { Button } from '#lib/ui/index.js';
   import { resolve } from '$app/paths';
   import type { PageData } from './$types';
 
@@ -8,7 +8,7 @@
 </script>
 
 <div class="flex flex-col gap-6">
-  <MentorSessionSplit sessions={data.sessions} empty="No sessions booked." />
+  <MentorSessionSplit asMentor={false} sessions={data.sessions} empty="No sessions booked." />
 
   {#if !data.profile}
     <!-- Only for somebody who is not a mentor. Once they are, this is the Profile tab and

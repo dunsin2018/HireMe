@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cv"
 )
 
 func TestCommitRefusesAgentJobDatedProjectName(t *testing.T) {
@@ -16,7 +16,7 @@ func TestCommitRefusesAgentJobDatedProjectName(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := newFakeRepo()
-			repo.state.Projects = []cv.Project{{Name: "hireme"}}
+			repo.state.Projects = []cv.Project{{Name: "HireMeToday"}}
 			e, _ := newEditor(repo, &bank{})
 
 			err := agentEdit(t, e, Op{
@@ -32,7 +32,7 @@ func TestCommitRefusesAgentJobDatedProjectName(t *testing.T) {
 			if repo.saves != 0 || len(repo.revisions) != 0 {
 				t.Fatal("a refused edit must not save or file a revision")
 			}
-			if got := repo.state.Projects[0].Name; got != "hireme" {
+			if got := repo.state.Projects[0].Name; got != "HireMeToday" {
 				t.Fatalf("project name = %q, want the original kept", got)
 			}
 		})
@@ -47,7 +47,7 @@ func TestCommitAllowsAgentProjectNameWithoutDateRange(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := newFakeRepo()
-			repo.state.Projects = []cv.Project{{Name: "hireme"}}
+			repo.state.Projects = []cv.Project{{Name: "HireMeToday"}}
 			e, _ := newEditor(repo, &bank{})
 
 			err := agentEdit(t, e, Op{
@@ -66,7 +66,7 @@ func TestCommitAllowsAgentProjectNameWithoutDateRange(t *testing.T) {
 
 func TestCommitAllowsAgentProjectBulletMentioningAYear(t *testing.T) {
 	repo := newFakeRepo()
-	repo.state.Projects = []cv.Project{{Name: "hireme", Bullets: []string{"Shipped v1"}}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday", Bullets: []string{"Shipped v1"}}}
 	e, _ := newEditor(repo, &bank{})
 
 	err := agentEdit(t, e, Op{
@@ -80,7 +80,7 @@ func TestCommitAllowsAgentProjectBulletMentioningAYear(t *testing.T) {
 
 func TestCommitAllowsCandidateJobDatedProjectName(t *testing.T) {
 	repo := newFakeRepo()
-	repo.state.Projects = []cv.Project{{Name: "hireme"}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday"}}
 	e := NewEditor(repo, nil)
 
 	commitSet(t, e, repo, ActorCandidate, OriginEditor,
@@ -92,7 +92,7 @@ func TestCommitAllowsCandidateJobDatedProjectName(t *testing.T) {
 
 func TestCommitRefusesWholeBatchWhenOneProjectIsJobDated(t *testing.T) {
 	repo := newFakeRepo()
-	repo.state.Projects = []cv.Project{{Name: "hireme"}, {Name: "sandrock"}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday"}, {Name: "sandrock"}}
 	e, _ := newEditor(repo, &bank{})
 
 	err := agentEdit(t, e,
@@ -104,7 +104,7 @@ func TestCommitRefusesWholeBatchWhenOneProjectIsJobDated(t *testing.T) {
 	if !errors.Is(err, ErrProjectLooksLikeJob) {
 		t.Fatalf("Commit = %v, want ErrProjectLooksLikeJob", err)
 	}
-	if repo.state.Projects[0].Name != "hireme" || repo.state.Projects[1].Name != "sandrock" {
+	if repo.state.Projects[0].Name != "HireMeToday" || repo.state.Projects[1].Name != "sandrock" {
 		t.Fatal("a refused batch must leave BOTH projects untouched, not just the offending one")
 	}
 }
@@ -116,7 +116,7 @@ func TestCommitRefusesWholeBatchWhenOneProjectIsJobDated(t *testing.T) {
 // recorded on that rewrite still reads "projects[0]".
 func TestCommitRefusesJobDatedNameEvenWhenALaterInsertShiftsItsIndex(t *testing.T) {
 	repo := newFakeRepo()
-	repo.state.Projects = []cv.Project{{Name: "hireme"}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday"}}
 	e, _ := newEditor(repo, &bank{})
 
 	err := agentEdit(t, e,
@@ -128,7 +128,7 @@ func TestCommitRefusesJobDatedNameEvenWhenALaterInsertShiftsItsIndex(t *testing.
 	if !errors.Is(err, ErrProjectLooksLikeJob) {
 		t.Fatalf("Commit = %v, want ErrProjectLooksLikeJob — the rewrite's own index shifted to 1 after the insert, but it should still be caught", err)
 	}
-	if len(repo.state.Projects) != 1 || repo.state.Projects[0].Name != "hireme" {
+	if len(repo.state.Projects) != 1 || repo.state.Projects[0].Name != "HireMeToday" {
 		t.Fatal("a refused batch must leave the document untouched")
 	}
 }
@@ -138,7 +138,7 @@ func TestCommitRefusesJobDatedNameEvenWhenALaterInsertShiftsItsIndex(t *testing.
 // .name-only set is.
 func TestCommitRefusesAgentInsertingAWholeJobDatedProject(t *testing.T) {
 	repo := newFakeRepo()
-	repo.state.Projects = []cv.Project{{Name: "hireme"}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday"}}
 	e, _ := newEditor(repo, &bank{})
 
 	err := agentEdit(t, e, Op{

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 func TestParse(t *testing.T) {
@@ -36,10 +36,12 @@ func TestParse(t *testing.T) {
 		},
 		{
 			// JobTech/Platsbanken ads end in ", Sverige" with an unknown municipality; the
-			// native country word must resolve so they are not left geography-less.
-			name:     "swedish native country word with unknown city",
+			// native country word must resolve so they are not left geography-less. The
+			// municipality is below the main city table's floor, so it is named through the
+			// small-places table once the country word has placed the line.
+			name:     "swedish native country word with small municipality",
 			location: "Hallstahammar, Västmanlands län, Sverige",
-			want:     Geo{Countries: []string{"se"}, Regions: []string{"eu"}},
+			want:     Geo{Countries: []string{"se"}, Regions: []string{"eu"}, Cities: []string{"Hallstahammar"}},
 		},
 		{
 			name:     "multiple locations union and dedup",
@@ -50,12 +52,12 @@ func TestParse(t *testing.T) {
 		{
 			name:     "polish spelling of warsaw resolves to PL",
 			location: "Warszawa",
-			want:     Geo{Countries: []string{"pl"}, Regions: []string{"eu"}, Cities: []string{"Warsaw"}},
+			want:     Geo{Countries: []string{"pl"}, Regions: []string{"eu"}, Cities: []string{"Warsaw"}, Metros: []string{"Warsaw (PL)"}},
 		},
 		{
 			name:     "polish city with diacritics",
 			location: "Łódź, Poland",
-			want:     Geo{Countries: []string{"pl"}, Regions: []string{"eu"}, Cities: []string{"Łódź"}},
+			want:     Geo{Countries: []string{"pl"}, Regions: []string{"eu"}, Cities: []string{"Łódź"}, Metros: []string{"Łódź (PL)"}},
 		},
 		// Countries that carried a region in countryToRegion but no name in nameToCountry:
 		// placeable once identified, yet unable to identify themselves. See
@@ -63,12 +65,12 @@ func TestParse(t *testing.T) {
 		{
 			name:     "honduras named in full resolves to its code and region",
 			location: "San Pedro Sula, Honduras",
-			want:     Geo{Countries: []string{"hn"}, Regions: []string{"latam"}, Cities: []string{"San Pedro Sula"}},
+			want:     Geo{Countries: []string{"hn"}, Regions: []string{"latam"}, Cities: []string{"San Pedro Sula"}, Metros: []string{"San Pedro Sula (HN)"}},
 		},
 		{
 			name:     "rwanda named in full resolves to its code and region",
 			location: "Kigali, Rwanda",
-			want:     Geo{Countries: []string{"rw"}, Regions: []string{"africa"}, Cities: []string{"Kigali"}},
+			want:     Geo{Countries: []string{"rw"}, Regions: []string{"africa"}, Cities: []string{"Kigali"}, Metros: []string{"Kigali (RW)"}},
 		},
 		{
 			// Before the country name existed, "laos" fell through to the long-tail city
@@ -96,37 +98,37 @@ func TestParse(t *testing.T) {
 		{
 			name:     "LA stays louisiana rather than laos",
 			location: "Baton Rouge, LA",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Baton Rouge"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Baton Rouge"}, Metros: []string{"Baton Rouge (US)"}},
 		},
 		{
 			name:     "MN stays minnesota rather than mongolia",
 			location: "Minneapolis, MN",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Minneapolis"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Minneapolis"}, Metros: []string{"Minneapolis (US)"}},
 		},
 		{
 			name:     "MO stays missouri rather than macao",
 			location: "St. Louis, MO",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"St. Louis"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"St. Louis"}, Metros: []string{"St. Louis (US)"}},
 		},
 		{
 			name:     "unambiguous UK city",
 			location: "Manchester",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"Manchester"}},
+			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"Manchester"}, Metros: []string{"Manchester (GB)"}},
 		},
 		{
 			name:     "accented montreal resolves to CA",
 			location: "Montréal, QC",
-			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Montreal"}},
+			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Montreal"}, Metros: []string{"Montréal (CA)"}},
 		},
 		{
 			name:     "australian beacon city",
 			location: "Brisbane",
-			want:     Geo{Countries: []string{"au"}, Regions: []string{"apac"}, Cities: []string{"Brisbane"}},
+			want:     Geo{Countries: []string{"au"}, Regions: []string{"apac"}, Cities: []string{"Brisbane"}, Metros: []string{"Brisbane (AU)"}},
 		},
 		{
 			name:     "new zealand beacon city",
 			location: "Auckland",
-			want:     Geo{Countries: []string{"nz"}, Regions: []string{"apac"}, Cities: []string{"Auckland"}},
+			want:     Geo{Countries: []string{"nz"}, Regions: []string{"apac"}, Cities: []string{"Auckland"}, Metros: []string{"Auckland (NZ)"}},
 		},
 		{
 			// A remote job that resolves no geography at all states nothing about where
@@ -156,27 +158,27 @@ func TestParse(t *testing.T) {
 		{
 			name:     "hybrid marker with city",
 			location: "Hybrid - London",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"London"}, WorkMode: "hybrid"},
+			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"London"}, WorkMode: "hybrid", Metros: []string{"London (GB)"}},
 		},
 		{
 			name:     "onsite marker in parentheses keeps the city",
 			location: "Berlin (On-site)",
-			want:     Geo{Countries: []string{"de"}, Regions: []string{"eu"}, Cities: []string{"Berlin"}, WorkMode: "onsite"},
+			want:     Geo{Countries: []string{"de"}, Regions: []string{"eu"}, Cities: []string{"Berlin"}, WorkMode: "onsite", Metros: []string{"Berlin (DE)"}},
 		},
 		{
 			name:     "hybrid wins over a remote marker in the same string",
 			location: "Hybrid / Remote - London",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"London"}, WorkMode: "hybrid"},
+			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"London"}, WorkMode: "hybrid", Metros: []string{"London (GB)"}},
 		},
 		{
 			name:     "country buried among unknown tokens",
 			location: "Burlington, Massachusetts, United States; Remote",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Burlington"}, WorkMode: "remote"},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Burlington"}, WorkMode: "remote", Metros: []string{"Boston (US)"}},
 		},
 		{
 			name:     "Central Asia: Uzbek district, city, country (Uzbek spelling)",
 			location: "Yunusobod, Toshkent, Uzbekistan",
-			want:     Geo{Countries: []string{"uz"}, Regions: []string{"cis"}, Cities: []string{"Tashkent", "Yunusobod"}},
+			want:     Geo{Countries: []string{"uz"}, Regions: []string{"cis"}, Cities: []string{"Tashkent", "Yunusobod"}, Metros: []string{"Tashkent (UZ)"}},
 		},
 		{
 			name:     "Central Asia: remote Kazakhstan",
@@ -186,12 +188,12 @@ func TestParse(t *testing.T) {
 		{
 			name:     "CIS: Baku via city and country",
 			location: "Baku, Azerbaijan",
-			want:     Geo{Countries: []string{"az"}, Regions: []string{"cis"}, Cities: []string{"Baku"}},
+			want:     Geo{Countries: []string{"az"}, Regions: []string{"cis"}, Cities: []string{"Baku"}, Metros: []string{"Baku (AZ)"}},
 		},
 		{
 			name:     "country-only Georgia is the US state, not the country (no false ge)",
 			location: "Atlanta, Georgia, United States",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Atlanta"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Atlanta"}, Metros: []string{"Atlanta (US)"}},
 		},
 		{
 			name:     "empty location",
@@ -239,7 +241,7 @@ func TestParse(t *testing.T) {
 			// country is right, not merely absent.
 			name:     "hyphenated city does not misfire",
 			location: "stoke-on-trent",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"Stoke-on-Trent"}},
+			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"Stoke-on-Trent"}, Metros: []string{"Stoke-on-Trent (GB)"}},
 		},
 	}
 
@@ -265,19 +267,21 @@ func TestParseNorthAmerica(t *testing.T) {
 		want     Geo
 	}{
 		{
+			// "Lake Worth" is the old name of Lake Worth Beach, Florida; the Texan town is
+			// below the city table's floor, so the line names no city (alias_place.go).
 			name:     "US City, ST ZIP",
 			location: "Lake Worth, TX 76135",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Lake Worth Beach"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}},
 		},
 		{
 			name:     "US City, ST",
 			location: "Austin, TX",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Austin"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Austin"}, Metros: []string{"Austin (US)"}},
 		},
 		{
 			name:     "US state code CA is California, not Canada",
 			location: "San Francisco, CA",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"San Francisco"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"San Francisco"}, Metros: []string{"San Francisco Bay Area (US)"}},
 		},
 		{
 			name:     "US full state name",
@@ -297,238 +301,22 @@ func TestParseNorthAmerica(t *testing.T) {
 		{
 			name:     "Canadian province code maps to north_america",
 			location: "Toronto, ON",
-			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Toronto"}},
+			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Toronto"}, Metros: []string{"Toronto (CA)"}},
 		},
 		{
 			name:     "Canadian full province name",
 			location: "Vancouver, British Columbia",
-			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Vancouver"}},
+			want:     Geo{Countries: []string{"ca"}, Regions: []string{"north_america"}, Cities: []string{"Vancouver"}, Metros: []string{"Vancouver (CA)"}},
 		},
 		{
 			name:     "Washington DC resolves to us",
 			location: "Washington, DC",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Washington"}},
+			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Washington"}, Metros: []string{"Washington (US)"}},
 		},
 		{
 			name:     "country Georgia is never misread as the US state",
 			location: "Tbilisi, Georgia",
-			want:     Geo{Countries: []string{"ge"}, Regions: []string{"cis"}, Cities: []string{"Tbilisi"}},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := Parse(tt.location)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Parse(%q) = %+v, want %+v", tt.location, got, tt.want)
-			}
-		})
-	}
-}
-
-// TestParseSubdivisionCountryCodeCollision covers the ~16 US/Canada subdivision
-// postal codes that are also a curated country's ISO code ("il" Illinois/Israel,
-// "la" Louisiana/Laos, "pa" Pennsylvania/Panama, …). The subdivision reading must
-// only win when the preceding city is a recognized US/CA place; otherwise the bare
-// country code wins, so a foreign city sharing a code with a US state does not get
-// mislabeled as that state.
-func TestParseSubdivisionCountryCodeCollision(t *testing.T) {
-	tests := []struct {
-		name     string
-		location string
-		want     Geo
-	}{
-		{
-			name:     "Tel Aviv, IL is Israel, not Illinois",
-			location: "Tel Aviv, IL",
-			want:     Geo{Countries: []string{"il"}, Regions: []string{"mena"}, Cities: []string{"Tel Aviv"}},
-		},
-		{
-			name:     "Vientiane, LA is Laos, not Louisiana",
-			location: "Vientiane, LA",
-			want:     Geo{Countries: []string{"la"}, Regions: []string{"apac"}, Cities: []string{"Vientiane"}},
-		},
-		{
-			name:     "Panama City, PA is Panama, not Pennsylvania",
-			location: "Panama City, PA",
-			want:     Geo{Countries: []string{"pa"}, Regions: []string{"latam"}, Cities: []string{"Panama City"}},
-		},
-		{
-			// Regression guard: a genuine US city still wins its colliding state code
-			// when the preceding token corroborates it.
-			name:     "Chicago, IL stays Illinois, not Israel",
-			location: "Chicago, IL",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Chicago"}},
-		},
-		{
-			// Same collision, dash-delimited instead of comma-delimited: the lead
-			// segment's context is the resolved TAIL, not a preceding comma-token.
-			name:     "IL-Cupertino is California, not Israel",
-			location: "IL-Cupertino",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}},
-		},
-		{
-			name:     "Carmel, IN stays Indiana, not India",
-			location: "Carmel, IN",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Carmel"}},
-		},
-		{
-			name:     "Brownsburg, IN stays Indiana, not India",
-			location: "Brownsburg, IN",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Brownsburg"}},
-		},
-		{
-			name:     "Auburn, IN, US stays Indiana, not India",
-			location: "Auburn, IN, US",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Auburn"}},
-		},
-		{
-			name:     "Wilmington, DE stays Delaware, not Germany",
-			location: "Wilmington, DE",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Wilmington"}},
-		},
-		{
-			name:     "Boise, ID stays Idaho, not Indonesia",
-			location: "Boise, ID",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Boise"}},
-		},
-		{
-			name:     "Bangalore, IN stays India, not Indiana",
-			location: "Bangalore, IN",
-			want:     Geo{Countries: []string{"in"}, Regions: []string{"apac"}, Cities: []string{"Bengaluru"}},
-		},
-		{
-			name:     "Mumbai, MH, IN stays India, not Indiana",
-			location: "Mumbai, MH, IN",
-			want:     Geo{Countries: []string{"in"}, Regions: []string{"apac"}, Cities: []string{"Mumbai"}},
-		},
-		{
-			name:     "Berlin, DE stays Germany, not Delaware",
-			location: "Berlin, DE",
-			want:     Geo{Countries: []string{"de"}, Regions: []string{"eu"}, Cities: []string{"Berlin"}},
-		},
-		{
-			name:     "Jakarta, ID stays Indonesia, not Idaho",
-			location: "Jakarta, ID",
-			want:     Geo{Countries: []string{"id"}, Regions: []string{"apac"}, Cities: []string{"Jakarta"}},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := Parse(tt.location)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Parse(%q) = %+v, want %+v", tt.location, got, tt.want)
-			}
-		})
-	}
-}
-
-// TestParseCyrillic covers the RU-segment ATS data, whose location fields are in
-// Cyrillic ("Москва"), sometimes prefixed with the Russian city marker "г"
-// ("г Москва"), and which name a remote/hybrid mode in Russian ("Удалённо").
-func TestParseCyrillic(t *testing.T) {
-	tests := []struct {
-		name     string
-		location string
-		want     Geo
-	}{
-		{
-			name:     "Cyrillic city Moscow",
-			location: "Москва",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Moscow"}},
-		},
-		{
-			name:     "city marker prefix is stripped",
-			location: "г Москва",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Moscow"}},
-		},
-		{
-			name:     "hyphenated Cyrillic city",
-			location: "Санкт-Петербург",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Saint Petersburg"}},
-		},
-		{
-			name:     "multi-word Cyrillic city",
-			location: "Нижний Новгород",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Nizhniy Novgorod"}},
-		},
-		{
-			name:     "country token Россия resolves even past an unknown city",
-			location: "Энск, Россия",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}},
-		},
-		{
-			name:     "abbreviation РФ",
-			location: "РФ",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}},
-		},
-		{
-			name:     "Россия with parenthesised remote marker",
-			location: "Россия (удалённо)",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, WorkMode: "remote"},
-		},
-		{
-			name:     "bare Удалённо yields remote mode, no region",
-			location: "Удалённо",
-			want:     Geo{WorkMode: "remote"},
-		},
-		{
-			name:     "Cyrillic hybrid marker with city",
-			location: "Москва, гибрид",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Moscow"}, WorkMode: "hybrid"},
-		},
-		{
-			name:     "CIS: Minsk maps to Belarus / cis",
-			location: "Минск",
-			want:     Geo{Countries: []string{"by"}, Regions: []string{"cis"}, Cities: []string{"Minsk"}},
-		},
-		{
-			name:     "Central Asia: Tashkent maps to Uzbekistan",
-			location: "Ташкент",
-			want:     Geo{Countries: []string{"uz"}, Regions: []string{"cis"}, Cities: []string{"Tashkent"}},
-		},
-		{
-			name:     "Ukrainian spelling Київ maps to Ukraine / eu",
-			location: "Київ",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}, Cities: []string{"Kyiv"}},
-		},
-		{
-			name:     "Ukrainian spelling Львів maps to Ukraine / eu",
-			location: "Львів",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}, Cities: []string{"Lviv"}},
-		},
-		{
-			name:     "Russian spelling Харьков maps to Ukraine / eu",
-			location: "Харьков",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}, Cities: []string{"Kharkiv"}},
-		},
-		{
-			name:     "Latin Lviv maps to Ukraine / eu without a country token",
-			location: "Lviv",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}, Cities: []string{"Lviv"}},
-		},
-		{
-			name:     "Ukrainian spelling of the country yields the code without a city",
-			location: "Україна",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}},
-		},
-		{
-			name:     "Ukrainian city marker м. is stripped like the Russian г.",
-			location: "м. Львів",
-			want:     Geo{Countries: []string{"ua"}, Regions: []string{"eu"}, Cities: []string{"Lviv"}},
-		},
-		{
-			// The leading "г" is part of the city name, not the "г." city marker. The
-			// name resolves whole, so its own geography (ru/cis) is what lands.
-			name:     "city starting with г is not mistaken for the marker",
-			location: "Грозный",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Grozny"}},
-		},
-		{
-			name:     "city starting with м is not mistaken for the marker",
-			location: "Мурманск",
-			want:     Geo{Countries: []string{"ru"}, Regions: []string{"cis"}, Cities: []string{"Murmansk"}},
+			want:     Geo{Countries: []string{"ge"}, Regions: []string{"cis"}, Cities: []string{"Tbilisi"}, Metros: []string{"Tbilisi (GE)"}},
 		},
 	}
 
@@ -575,14 +363,14 @@ func TestParseExpandedCoverage(t *testing.T) {
 		want     Geo
 	}{
 		// Trailing bare ISO 3166-1 alpha-2 code ("City, Region, code").
-		{"Shanghai, Shanghai, cn", Geo{Countries: []string{"cn"}, Regions: []string{"apac"}, Cities: []string{"Shanghai"}}},
-		{"Riyadh, sa", Geo{Countries: []string{"sa"}, Regions: []string{"mena"}, Cities: []string{"Riyadh"}}},
-		{"Lisboa, Lisboa, pt", Geo{Countries: []string{"pt"}, Regions: []string{"eu"}, Cities: []string{"Lisbon"}}},
-		{"São Paulo, SP, br", Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"São Paulo"}}},
+		{"Shanghai, Shanghai, cn", Geo{Countries: []string{"cn"}, Regions: []string{"apac"}, Cities: []string{"Shanghai"}, Metros: []string{"Shanghai (CN)"}}},
+		{"Riyadh, sa", Geo{Countries: []string{"sa"}, Regions: []string{"mena"}, Cities: []string{"Riyadh"}, Metros: []string{"Riyadh (SA)"}}},
+		{"Lisboa, Lisboa, pt", Geo{Countries: []string{"pt"}, Regions: []string{"eu"}, Cities: []string{"Lisbon"}, Metros: []string{"Lisbon (PT)"}}},
+		{"São Paulo, SP, br", Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"São Paulo"}, Metros: []string{"São Paulo (BR)"}}},
 		// Beacon cities.
-		{"San Francisco", Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"San Francisco"}}},
-		{"Athens, Attica, Greece", Geo{Countries: []string{"gr"}, Regions: []string{"eu"}, Cities: []string{"Athens"}}},
-		{"Seoul, South Korea", Geo{Countries: []string{"kr"}, Regions: []string{"apac"}, Cities: []string{"Seoul"}}},
+		{"San Francisco", Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"San Francisco"}, Metros: []string{"San Francisco Bay Area (US)"}}},
+		{"Athens, Attica, Greece", Geo{Countries: []string{"gr"}, Regions: []string{"eu"}, Cities: []string{"Athens"}, Metros: []string{"Athens (GR)"}}},
+		{"Seoul, South Korea", Geo{Countries: []string{"kr"}, Regions: []string{"apac"}, Cities: []string{"Seoul"}, Metros: []string{"Seoul (KR)"}}},
 		// Country names: English + native + ES/PT/DE.
 		{"China", Geo{Countries: []string{"cn"}, Regions: []string{"apac"}}},
 		{"Brasil", Geo{Countries: []string{"br"}, Regions: []string{"latam"}}},
@@ -603,140 +391,50 @@ func TestParseExpandedCoverage(t *testing.T) {
 	}
 }
 
-// TestParseCityFacetExpansion covers the GeoNames-backed city dictionary: a resolved
-// city emits both its canonical facet value and its country/region, a genuinely
-// long-tail city works, GeoNames alternate-name noise is rejected, stoplisted markers
-// never become cities, and a curated override spelling wins.
-func TestParseCityFacetExpansion(t *testing.T) {
-	tests := []struct {
-		name     string
+func TestParseUKPostcode(t *testing.T) {
+	for _, tc := range []struct {
 		location string
-		want     Geo
+		want     []string
 	}{
-		{
-			// The motivating case: a city that used to resolve a country but no city.
-			name:     "curated city emits facet + country + region",
-			location: "Florianópolis",
-			want:     Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"Florianópolis"}},
-		},
-		{
-			name:     "city with embedded country still resolves the facet",
-			location: "Florianópolis, Brazil",
-			want:     Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"Florianópolis"}},
-		},
-		{
-			// A long-tail city absent from the hand-curated maps. "Recife" is claimed by
-			// exactly one country in the dataset, so it now states br/latam on its own —
-			// no country token needed. Nothing is guessed: a name two countries share
-			// still states nothing (see the contested cases below).
-			name:     "unambiguous long-tail city states its own country",
-			location: "Recife",
-			want:     Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"Recife"}},
-		},
-		{
-			// With an explicit country token the geography resolves deterministically too.
-			name:     "long-tail city with a country token resolves geography",
-			location: "Recife, Brazil",
-			want:     Geo{Countries: []string{"br"}, Regions: []string{"latam"}, Cities: []string{"Recife"}},
-		},
-		{
-			// A name two countries share states NO country. This is the guard on the
-			// unambiguous-city rule: without it "most populous wins" would file a
-			// Birmingham (UK) role under the US, which is worse than filing it nowhere.
-			name:     "contested city name states no country",
-			location: "Birmingham",
-			want:     Geo{Cities: []string{"Birmingham"}},
-		},
-		{
-			// Canada and the US both have a Burlington; the same silence applies. (A
-			// contested name the CURATED maps already pin — "San Jose", "Valencia" —
-			// still resolves from them: this rule only fills what they left empty.)
-			name:     "contested city name states no country, second case",
-			location: "Burlington",
-			want:     Geo{Cities: []string{"Burlington"}},
-		},
-		{
-			// A country token resolves a contested name — the token is authoritative,
-			// the city merely agrees with it.
-			name:     "contested city with a country token resolves",
-			location: "Birmingham, UK",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"Birmingham"}},
-		},
-		{
-			// The city is the LAST word, never a contributing one. "Anna" is a town in
-			// Russia; the state and country in the same line are what place this job,
-			// and the city must not add a second country beside them. Measured against
-			// production, this rule is what took the change from 9 wrong countries per
-			// 2000 postings down to 3.
-			name:     "stated country wins over a long-tail city elsewhere in the line",
-			location: "Anna, Illinois, United States",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Anna"}},
-		},
-		{
-			// Same rule with the signal on the other side of the separator: "Crossroads"
-			// is an alias of Woonsocket, RI, but London is what this line is about, so
-			// only gb lands. Woonsocket still reaches the CITIES facet — that is
-			// pre-existing behaviour and harmless, since a stray city name narrows a
-			// search while a stray country would misfile the posting entirely.
-			name:     "stated country wins over a long-tail city before it",
-			location: "Crossroads - London",
-			want:     Geo{Countries: []string{"gb"}, Regions: []string{"uk"}, Cities: []string{"London", "Woonsocket"}},
-		},
-		{
-			// With no other signal in the line, the city is all there is — and it speaks.
-			// This is the case the whole rule exists for: ~39% of geographically
-			// unpinned production postings name a real place and nothing else.
-			name:     "lone long-tail city speaks when nothing else does",
-			location: "Colorado Springs",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Colorado Springs"}},
-		},
-		{
-			// Two individually-unambiguous cities in different countries make the LINE
-			// ambiguous. Taking the first would make the answer depend on word order,
-			// so they cancel and state nothing. Both orders are asserted because
-			// order-dependence is exactly the bug being guarded against.
-			name:     "disagreeing long-tail cities state no country",
-			location: "Recife, Benidorm",
-			want:     Geo{Cities: []string{"Benidorm", "Recife"}},
-		},
-		{
-			name:     "disagreeing long-tail cities state no country, reversed",
-			location: "Benidorm, Recife",
-			want:     Geo{Cities: []string{"Benidorm", "Recife"}},
-		},
-		{
-			// Agreement is about the country, not the name: two different cities in the
-			// same country still speak with one voice.
-			name:     "agreeing long-tail cities still state their shared country",
-			location: "Colorado Springs, Eden Prairie",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}, Cities: []string{"Colorado Springs", "Eden Prairie"}},
-		},
-		{
-			// "usa" appears among a Japanese city's GeoNames alternate names; the
-			// country-agreement guard must reject that city while keeping the country.
-			name:     "GeoNames alternate-name noise is rejected",
-			location: "USA",
-			want:     Geo{Countries: []string{"us"}, Regions: []string{"north_america"}},
-		},
-		{
-			// A stoplisted open-anywhere marker is never a city; it stays a region signal.
-			name:     "stoplisted marker never becomes a city",
-			location: "Worldwide",
-			want:     Geo{Regions: []string{"global"}, WorkMode: "remote"},
-		},
-		{
-			// The curated override pins the English facet spelling over GeoNames "Köln".
-			name:     "curated override spelling wins",
-			location: "Köln",
-			want:     Geo{Countries: []string{"de"}, Regions: []string{"eu"}, Cities: []string{"Cologne"}},
-		},
+		// The postcode states the country; the place it follows still resolves.
+		{"London SW1A 2HB", []string{"gb"}},
+		{"This position is based at HM Prison Frankland, Durham, DH1 5YD.", []string{"gb"}},
+		{"Birmingham, West Midlands (England), B1 2AX", []string{"gb"}},
+		{"NMS Church House, HD1 1SG, NMS LG, The Church View Centre, DN1 1AF", []string{"gb"}},
+		{"Belfast BT1 5GS", []string{"gb"}},
+		// England's statistical regions name the country without a postcode.
+		{"Durham, North East England", []string{"gb"}},
+		{"East of England, Yorkshire and the Humber", []string{"gb"}},
+		// Not postcodes: an outward code alone, an ordinal, a Crown dependency, a US ZIP.
+		{"Unit B2 2nd floor", nil},
+		{"St Helier JE2 3AB", nil},
+		{"Cambridge, MA 02139", []string{"us"}},
+		// Durham has two readings and is not guessed; the state settles it.
+		{"Durham", nil},
+		{"Durham, NC", []string{"us"}},
+	} {
+		if got := Parse(tc.location).Countries; !slices.Equal(got, tc.want) {
+			t.Errorf("Parse(%q).Countries = %v, want %v", tc.location, got, tc.want)
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := Parse(tt.location)
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("Parse(%q) = %+v, want %+v", tt.location, got, tt.want)
-			}
-		})
+}
+
+// A work-mode marker that is the tail of a town name ("Berl|in office") is not a marker.
+func TestParseWorkModeMarkerNeedsWordBoundary(t *testing.T) {
+	for _, tc := range []struct{ location, want string }{
+		{"Berlin Office", ""},
+		{"Austin Office", ""},
+		{"Lisbon Site", ""},
+		{"Paris Office", ""},
+		{"Boston Office", ""},
+		{"Chicago Site", ""},
+		{"Berlin (On-site)", "onsite"},
+		{"Berlin, in office", "onsite"},
+		{"Remote (Berlin Office)", "remote"},
+		{"Hybrid", "hybrid"},
+	} {
+		if got := Parse(tc.location).WorkMode; got != tc.want {
+			t.Errorf("Parse(%q).WorkMode = %q, want %q", tc.location, got, tc.want)
+		}
 	}
 }

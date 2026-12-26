@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeScopedKeys authenticates one token hash to a user id with a given scope, standing
@@ -18,11 +19,12 @@ type fakeScopedKeys struct {
 	validHash string
 	userID    int64
 	scope     string
+	keyID     int64
 }
 
 func (f fakeScopedKeys) AuthenticateAPIKey(_ context.Context, tokenHash string) (APIKeyIdentity, error) {
 	if tokenHash == f.validHash {
-		return APIKeyIdentity{UserID: f.userID, Scope: f.scope}, nil
+		return APIKeyIdentity{UserID: f.userID, Scope: f.scope, KeyID: f.keyID}, nil
 	}
 	return APIKeyIdentity{}, pgx.ErrNoRows
 }
@@ -31,7 +33,7 @@ func (f fakeScopedKeys) AuthenticateAPIKey(_ context.Context, tokenHash string) 
 // alone; revocation has its own tests in tokenversion_test.go.
 type anyVersion struct{ version int32 }
 
-func (a anyVersion) GetUserTokenVersion(_ context.Context, _ int64) (int32, error) {
+func (a anyVersion) ResolveSessionVersion(_ context.Context, _ db.ResolveSessionVersionParams) (int32, error) {
 	return a.version, nil
 }
 
@@ -131,5 +133,31 @@ func TestKeyScope_EmptyForCookieAuth(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200 for a cookie session", resp.StatusCode)
+	}
+}
+
+// TestMCPScope_ConfinedToOptInRoutes is the S-02 regression test: a grant
+// resolving as ScopeMCP is refused on a plain full-scope route and admitted
+// only where the route lists ScopeMCP explicitly (the tracking surface).
+func TestMCPScope_ConfinedToOptInRoutes(t *testing.T) {
+	iss := NewIssuer("secret", time.Hour)
+	keys := fakeScopedKeys{validHash: HashAPIKey("fhk_mcp_grant"), userID: 4, scope: ScopeMCP}
+
+	resp, err := scopeApp(RequireAuthOrKey(iss, anyVersion{1}, keys)).Test(keyRequest("fhk_mcp_grant"))
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != fiber.StatusForbidden {
+		t.Errorf("full-scope route status = %d, want 403", resp.StatusCode)
+	}
+
+	resp2, err := scopeApp(RequireAuthOrScopedKey(iss, anyVersion{1}, keys, ScopeMCP)).Test(keyRequest("fhk_mcp_grant"))
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != fiber.StatusOK {
+		t.Errorf("tracking route status = %d, want 200", resp2.StatusCode)
 	}
 }

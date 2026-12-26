@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/telegram"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/ingest/telegram"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // Telegram extraction is a stream, not the occasional curated write, and it wrote jobs

@@ -15,7 +15,7 @@ func TestCountByStageKeepsTheWholeVocabulary(t *testing.T) {
 	// Every stage is present, including the ones nobody is at: a caller reading a count of
 	// nothing must not have to tell it apart from a key the server left out.
 	for _, stage := range Stages {
-		if _, ok := got.Stages[stage]; !ok {
+		if _, ok := got.Stages[string(stage)]; !ok {
 			t.Errorf("Stages is missing %q", stage)
 		}
 	}
@@ -24,6 +24,19 @@ func TestCountByStageKeepsTheWholeVocabulary(t *testing.T) {
 	}
 	if got.Stages["offer"] != 0 {
 		t.Errorf("Stages[offer] = %d, want 0", got.Stages["offer"])
+	}
+}
+
+// A rejection after an interview sits in the rejected group but still reached interview,
+// so the reached totals sum across groups, not just the interview/offer ones.
+func TestCountByStageSumsReachedAcrossGroups(t *testing.T) {
+	got := CountByStage([]StageCount{
+		{Stage: "interview", Count: 2, ReachedInterview: 2},
+		{Stage: "rejected", Count: 5, ReachedInterview: 3, ReachedOffer: 1},
+		{Stage: "", Count: 10},
+	})
+	if got.ReachedInterview != 5 || got.ReachedOffer != 1 {
+		t.Errorf("reached = %d/%d, want 5/1", got.ReachedInterview, got.ReachedOffer)
 	}
 }
 

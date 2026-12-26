@@ -22,7 +22,11 @@ type checkoutRouter struct {
 	subscriptions http.HandlerFunc // GET /subscriptions
 
 	checkoutCalled bool
+	checkoutForm   string
 	couponCalled   bool
+	spent          map[string]bool   // coupon ids GET /coupons/{id} reports as no longer valid
+	couponKeys     []string          // Idempotency-Key of every POST /coupons, in order
+	couponByKey    map[string]string // the provider's idempotency: one coupon per key
 	updateCalled   bool
 	updatePath     string
 	updateForm     string
@@ -31,14 +35,41 @@ type checkoutRouter struct {
 func (r *checkoutRouter) handler() http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		switch {
+		case req.URL.Path == "/customers":
+			_, _ = w.Write([]byte(`{"id":"cus_checkout"}`))
 		case req.URL.Path == "/subscriptions":
-			r.subscriptions(w, req)
+			if r.subscriptions == nil {
+				_, _ = w.Write([]byte(`{"data":[]}`))
+			} else {
+				r.subscriptions(w, req)
+			}
 		case req.URL.Path == "/checkout/sessions":
 			r.checkoutCalled = true
-			_, _ = w.Write([]byte(`{"url":"https://checkout.stripe.com/c/pay/cs_test_123"}`))
+			_ = req.ParseForm()
+			r.checkoutForm = req.Form.Encode()
+			_, _ = w.Write([]byte(`{"id":"cs_test_123","url":"https://checkout.stripe.com/c/pay/cs_test_123","created":1790000000}`))
 		case req.URL.Path == "/coupons":
 			r.couponCalled = true
-			_, _ = w.Write([]byte(`{"id":"co_test"}`))
+			key := req.Header.Get("Idempotency-Key")
+			r.couponKeys = append(r.couponKeys, key)
+			if r.couponByKey == nil {
+				r.couponByKey = map[string]string{}
+			}
+			id, ok := r.couponByKey[key]
+			if !ok || key == "" {
+				id = fmt.Sprintf("co_test%d", len(r.couponByKey)+1)
+				r.couponByKey[key] = id
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
+		case strings.HasPrefix(req.URL.Path, "/coupons/"):
+			_, _ = fmt.Fprintf(w, `{"valid":%t}`, !r.spent[strings.TrimPrefix(req.URL.Path, "/coupons/")])
+		case strings.HasPrefix(req.URL.Path, "/prices/"):
+			id := strings.TrimPrefix(req.URL.Path, "/prices/")
+			interval := "month"
+			if strings.Contains(id, "annual") {
+				interval = "year"
+			}
+			_, _ = fmt.Fprintf(w, `{"id":%q,"unit_amount":500,"currency":"usd","recurring":{"interval":%q}}`, id, interval) //nolint:gosec // a test fake answering JSON, not a page
 		case strings.HasPrefix(req.URL.Path, "/subscriptions/"):
 			r.updateCalled = true
 			r.updatePath = req.URL.Path
@@ -48,6 +79,63 @@ func (r *checkoutRouter) handler() http.HandlerFunc {
 		default:
 			_, _ = w.Write([]byte(`{"object":"list","data":[]}`))
 		}
+	}
+}
+
+func TestCheckoutBindsCustomerBeforeFailedFirstPurchase(t *testing.T) {
+	created := 0
+	checkouts := 0
+	s, pool := newTieredService(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/customers":
+			created++
+			if r.Header.Get("Idempotency-Key") == "" {
+				t.Error("customer creation must be idempotent")
+			}
+			_, _ = w.Write([]byte(`{"id":"cus_first_attempt"}`))
+		case "/subscriptions":
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		case "/checkout/sessions":
+			checkouts++
+			_ = r.ParseForm()
+			if r.Form.Get("customer") != "cus_first_attempt" {
+				t.Errorf("checkout customer: %s", r.Form.Get("customer"))
+			}
+			if checkouts == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"cs_first_attempt","url":"https://checkout.stripe.com/session","created":1790000000}`))
+		case "/charges":
+			if r.URL.Query().Get("customer") != "cus_first_attempt" {
+				t.Errorf("history customer: %s", r.URL)
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"ch_failed","status":"failed"}]}`))
+		}
+	})
+	ctx := context.Background()
+	id := insertUser(t, pool, "first-attempt@example.com")
+	if _, _, err := s.CheckoutURL(ctx, id, proPrice, Discount{}, nil); err == nil {
+		t.Fatal("expected the first checkout to fail")
+	}
+	if bound := customerOf(t, pool, id); bound == nil || *bound != "cus_first_attempt" {
+		t.Fatalf("customer was not bound before checkout: %v", bound)
+	}
+	if _, _, err := s.CheckoutURL(ctx, id, proPrice, Discount{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 {
+		t.Fatalf("created %d customers for one account", created)
+	}
+
+	var sessionID string
+	err := pool.QueryRow(ctx, "SELECT stripe_session_id FROM checkout_feedback_sessions WHERE user_id = $1", id).Scan(&sessionID)
+	if err != nil || sessionID != "cs_first_attempt" {
+		t.Fatalf("recorded checkout session = %q, %v", sessionID, err)
+	}
+	attempts, err := s.PaymentAttempts(ctx, id)
+	if err != nil || len(attempts) != 1 {
+		t.Fatalf("free account history: %+v, %v", attempts, err)
 	}
 }
 
@@ -74,7 +162,7 @@ func TestCheckoutURLUpdatesAnExistingSubscriptionInPlace(t *testing.T) {
 	// A discount is offered but must never be applied to an in-place update — design.md's
 	// own stated Non-Goal — and the coupon endpoint must never even be called.
 	offered := Discount{PercentOff: 20, Label: "invite", Key: "k1"}
-	url, applied, err := s.CheckoutURL(ctx, userID, ultraPrice, offered)
+	url, applied, err := s.CheckoutURL(ctx, userID, ultraPrice, offered, nil)
 	if err != nil {
 		t.Fatalf("CheckoutURL: %v", err)
 	}
@@ -124,9 +212,15 @@ func TestCheckoutURLOpensACheckoutSessionForAKnownCustomerWithNoSubscription(t *
 	bindCustomer(t, pool, userID, "cus_lapsed")
 
 	offered := Discount{PercentOff: 20, Label: "invite", Key: "k2"}
-	url, applied, err := s.CheckoutURL(ctx, userID, proPrice, offered)
+	url, applied, err := s.CheckoutURL(ctx, userID, proPrice, offered,
+		map[string]string{"checkout_source": "/pricing", "checkout_from": "/assistant"})
 	if err != nil {
 		t.Fatalf("CheckoutURL: %v", err)
+	}
+	for _, want := range []string{"metadata%5Bcheckout_source%5D=%2Fpricing", "metadata%5Bcheckout_from%5D=%2Fassistant"} {
+		if !strings.Contains(router.checkoutForm, want) {
+			t.Errorf("checkout form %q is missing %q", router.checkoutForm, want)
+		}
 	}
 
 	if router.updateCalled {
@@ -163,7 +257,7 @@ func TestCheckoutURLFailsRatherThanTreatAFailedBindingReadAsUnbound(t *testing.T
 	ctx := context.Background()
 
 	const nonexistentUserID = -1
-	if _, _, err := s.CheckoutURL(ctx, nonexistentUserID, proPrice, Discount{}); err == nil {
+	if _, _, err := s.CheckoutURL(ctx, nonexistentUserID, proPrice, Discount{}, nil); err == nil {
 		t.Fatal("want an error when the customer binding cannot be read, got nil")
 	}
 
@@ -191,7 +285,7 @@ func TestCheckoutURLRefusesToGuessOnAnAmbiguousSubscription(t *testing.T) {
 	userID := insertUser(t, pool, "ambiguous@example.com")
 	bindCustomer(t, pool, userID, "cus_ambiguous")
 
-	if _, _, err := s.CheckoutURL(ctx, userID, "price_pro_annual", Discount{}); err == nil {
+	if _, _, err := s.CheckoutURL(ctx, userID, "price_pro_annual", Discount{}, nil); err == nil {
 		t.Fatal("want an error refusing to guess which item to change, got nil")
 	}
 
@@ -200,5 +294,106 @@ func TestCheckoutURLRefusesToGuessOnAnAmbiguousSubscription(t *testing.T) {
 	}
 	if router.updateCalled {
 		t.Fatal("an item was updated despite the ambiguity")
+	}
+}
+
+// TestCheckoutURLAppliesNoDiscountToTheAPIProduct: promo codes and invite discounts are a
+// consumer offer for Pro and Ultra. The API product is sold to businesses at a flat price, so
+// an account's held discount must not reach its checkout — no coupon is minted, and the
+// applied discount reported back is none.
+func TestCheckoutURLAppliesNoDiscountToTheAPIProduct(t *testing.T) {
+	router := &checkoutRouter{
+		subscriptions: func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		},
+	}
+	s, pool := newTieredService(t, router.handler())
+	s.cfg.APIPrices = []string{apiPrice}
+	ctx := context.Background()
+
+	userID := insertUser(t, pool, "api-with-promo@example.com")
+	bindCustomer(t, pool, userID, "cus_api_promo")
+
+	url, applied, err := s.CheckoutURL(ctx, userID, apiPrice, Discount{PercentOff: 90, Label: "promo", Key: "k9"}, nil)
+	if err != nil {
+		t.Fatalf("CheckoutURL: %v", err)
+	}
+	if !router.checkoutCalled || url == "" {
+		t.Fatal("no Checkout Session was opened for the API price")
+	}
+	if router.couponCalled {
+		t.Fatal("a coupon was minted for an API purchase — the account's discount reached the API product")
+	}
+	var tracked bool
+	err = pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM checkout_feedback_sessions WHERE user_id = $1)", userID).Scan(&tracked)
+	if err != nil || tracked {
+		t.Fatalf("API checkout recorded for consumer feedback = %t, %v", tracked, err)
+	}
+	if applied != (Discount{}) {
+		t.Fatalf("applied discount = %+v, want none", applied)
+	}
+}
+
+// A declined card spends the coupon's one redemption at the provider. The checkout must carry
+// a replacement, not the spent coupon the idempotent create replays — which made every later
+// checkout fail outright.
+func TestCheckoutURLReplacesACouponADeclinedAttemptSpent(t *testing.T) {
+	router := &checkoutRouter{spent: map[string]bool{"co_test1": true}}
+	s, pool := newTieredService(t, router.handler())
+	userID := insertUser(t, pool, "declined-once@example.com")
+
+	offer := Discount{PercentOff: 90, Label: "promo", Key: "promo_k"}
+	_, applied, err := s.CheckoutURL(context.Background(), userID, "", offer, nil)
+	if err != nil {
+		t.Fatalf("CheckoutURL: %v", err)
+	}
+	if want := []string{"promo_k", "promo_k_after_co_test1"}; strings.Join(router.couponKeys, ",") != strings.Join(want, ",") {
+		t.Fatalf("coupon keys = %v, want %v", router.couponKeys, want)
+	}
+	if !strings.Contains(router.checkoutForm, "co_test2") {
+		t.Fatalf("checkout carried %q, want the replacement co_test2", router.checkoutForm)
+	}
+	if applied != offer {
+		t.Fatalf("applied = %+v, want %+v", applied, offer)
+	}
+}
+
+// Two checkouts opened after a decline must share ONE replacement: its single redemption is
+// what stops both from being paid at the discount.
+func TestCheckoutURLSharesOneReplacementAcrossCheckouts(t *testing.T) {
+	router := &checkoutRouter{spent: map[string]bool{"co_test1": true}}
+	s, pool := newTieredService(t, router.handler())
+	userID := insertUser(t, pool, "two-tabs@example.com")
+	offer := Discount{PercentOff: 90, Label: "promo", Key: "promo_t"}
+
+	var forms []string
+	for range 2 {
+		if _, _, err := s.CheckoutURL(context.Background(), userID, "", offer, nil); err != nil {
+			t.Fatalf("CheckoutURL: %v", err)
+		}
+		forms = append(forms, router.checkoutForm)
+	}
+	if len(router.couponByKey) != 2 {
+		t.Fatalf("coupons minted = %v, want the spent one and one replacement", router.couponByKey)
+	}
+	for _, f := range forms {
+		if !strings.Contains(f, "co_test2") {
+			t.Fatalf("a checkout carried %q, want the shared replacement co_test2", f)
+		}
+	}
+}
+
+// A replacement spent by a second decline is itself replaced: the chain is walked to its
+// first usable link.
+func TestCheckoutURLWalksPastASpentReplacement(t *testing.T) {
+	router := &checkoutRouter{spent: map[string]bool{"co_test1": true, "co_test2": true}}
+	s, pool := newTieredService(t, router.handler())
+	userID := insertUser(t, pool, "declined-twice@example.com")
+
+	if _, _, err := s.CheckoutURL(context.Background(), userID, "", Discount{PercentOff: 90, Label: "promo", Key: "promo_w"}, nil); err != nil {
+		t.Fatalf("CheckoutURL: %v", err)
+	}
+	if !strings.Contains(router.checkoutForm, "co_test3") {
+		t.Fatalf("checkout carried %q, want co_test3", router.checkoutForm)
 	}
 }

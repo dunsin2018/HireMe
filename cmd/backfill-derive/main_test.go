@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -11,10 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/job/jobhash"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/ingest/rederive"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/job/jobhash"
+	"github.com/strelov1/freehire/internal/job/reqextract"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // fakeStore serves one page of jobs (keyset paging: AfterID 0 returns all, then
@@ -128,7 +131,7 @@ func (f *fakeStore) UpdateJobDerived(_ context.Context, arg db.UpdateJobDerivedP
 // expectedDerived is the UpdateJobDerived the runner should write for a job: every
 // dictionary facet from jobderive.Derive (the six original plus the four synthetic
 // enrichment facets), the role_fingerprint computed from the freshly derived
-// company_slug, and the recomputed public_slug/company_slug.
+// company_slug, and the recomputed company_slug.
 // backfillAll and backfillProgress are the unbounded shorthands these tests read best
 // with: most of them assert on what a whole pass derived, and a scanWindow{} at every
 // call site would say nothing. They delegate straight to the entry points main uses, so
@@ -145,25 +148,28 @@ func backfillProgress(ctx context.Context, store deriveStore, concurrency, every
 }
 
 func expectedDerived(j db.Job) db.UpdateJobDerivedParams {
+	countries, regions := rederive.StoredGeography(j)
 	d := jobderive.Derive(jobderive.Input{
 		Title: j.Title, Company: j.Company, Source: j.Source, ExternalID: j.ExternalID,
 		Location: j.Location, Description: j.Description, WorkMode: j.WorkMode,
+		EmploymentType: jobderive.RetainEmploymentType(j.EmploymentType, j.Title, j.Description),
+		Countries:      countries, Regions: regions,
 	})
 	fingerprint := jobhash.RoleFingerprint(db.UpsertJobParams{
 		CompanySlug: d.CompanySlug, Title: j.Title, Description: j.Description,
 	})
 	return db.UpdateJobDerivedParams{
-		ID: j.ID, Countries: d.Countries, Regions: d.Regions, Cities: d.Cities, WorkMode: d.WorkMode,
+		ID: j.ID, Countries: d.Countries, Regions: d.Regions, Cities: d.Cities, Metros: d.Metros, WorkMode: d.WorkMode,
 		Skills: d.Skills, Seniority: d.Seniority, Category: d.Category,
-		IsTech:             pgconv.Bool(d.IsTech),
-		PostingLanguage:    d.PostingLanguage,
-		EmploymentType:     d.EmploymentType,
-		EducationLevel:     d.EducationLevel,
-		EnglishLevel:       d.EnglishLevel,
-		ExperienceYearsMin: pgconv.Int4(d.ExperienceYearsMin),
-		RoleFingerprint:    pgtype.Text{String: fingerprint, Valid: true},
-		PublicSlug:         d.PublicSlug,
-		CompanySlug:        d.CompanySlug,
+		IsTech:              pgconv.Bool(d.IsTech),
+		PostingLanguage:     d.PostingLanguage,
+		EmploymentType:      d.EmploymentType,
+		EducationLevel:      d.EducationLevel,
+		EnglishLevel:        d.EnglishLevel,
+		ExperienceYearsMin:  pgconv.Int4(d.ExperienceYearsMin),
+		RoleFingerprint:     pgtype.Text{String: fingerprint, Valid: true},
+		CompanySlug:         d.CompanySlug,
+		RequirementsDerived: reqextract.DeriveJSON(j.Description),
 	}
 }
 
@@ -171,11 +177,12 @@ func expectedDerived(j db.Job) db.UpdateJobDerivedParams {
 // pass over it must rewrite nothing (idempotence precondition).
 func seedDerived(j db.Job) db.Job {
 	d := expectedDerived(j)
-	j.Countries, j.Regions, j.Cities, j.WorkMode = d.Countries, d.Regions, d.Cities, d.WorkMode
+	j.Countries, j.Regions, j.Cities, j.Metros, j.WorkMode = d.Countries, d.Regions, d.Cities, d.Metros, d.WorkMode
 	j.Skills, j.Seniority, j.Category, j.IsTech = d.Skills, d.Seniority, d.Category, d.IsTech
 	j.PostingLanguage, j.EmploymentType = d.PostingLanguage, d.EmploymentType
 	j.EducationLevel, j.EnglishLevel, j.ExperienceYearsMin = d.EducationLevel, d.EnglishLevel, d.ExperienceYearsMin
-	j.RoleFingerprint, j.PublicSlug, j.CompanySlug = d.RoleFingerprint, d.PublicSlug, d.CompanySlug
+	j.RoleFingerprint, j.CompanySlug = d.RoleFingerprint, d.CompanySlug
+	j.RequirementsDerived = d.RequirementsDerived
 	return j
 }
 
@@ -215,9 +222,39 @@ func TestBackfill_RewritesAllDerivedInOnePass(t *testing.T) {
 		t.Errorf("synthetic facets not derived: lang=%q type=%q edu=%q exp=%v",
 			got.PostingLanguage, got.EmploymentType, got.EducationLevel, got.ExperienceYearsMin)
 	}
-	if got.RoleFingerprint.String == "" || got.PublicSlug == "" || got.CompanySlug == "" {
-		t.Errorf("fingerprint/slugs not derived: fp=%q public=%q company=%q",
-			got.RoleFingerprint.String, got.PublicSlug, got.CompanySlug)
+	if got.RoleFingerprint.String == "" || got.CompanySlug == "" {
+		t.Errorf("fingerprint/company slug not derived: fp=%q company=%q",
+			got.RoleFingerprint.String, got.CompanySlug)
+	}
+}
+
+func TestDeriveRow_EmploymentTypeSignal(t *testing.T) {
+	const disclaimer = "Salaries for part-time roles will be pro-rated based on number of hours regularly worked."
+	base := func(stored string) db.Job {
+		return db.Job{
+			ID: 1, Title: "Manager, Capital Data Analytics", Company: "Bank of Montreal",
+			Source: "workday", ExternalID: "bmo:1", Location: "Toronto, ON, CAN",
+			Description: disclaimer, EmploymentType: stored,
+		}
+	}
+	fullTime := base("full_time")
+	got, _, _ := rederive.Row(fullTime, nil)
+	if got.EmploymentType != "full_time" {
+		t.Errorf("ATS full_time = %q, want full_time", got.EmploymentType)
+	}
+	poisoned := base("part_time")
+	got, changed, _ := rederive.Row(poisoned, nil)
+	if got.EmploymentType != "" {
+		t.Errorf("disclaimer-only part_time = %q, want empty", got.EmploymentType)
+	}
+	if !changed {
+		t.Error("clearing the false part_time should count as a change")
+	}
+	atsOnly := base("part_time")
+	atsOnly.Description = "Build the risk platform."
+	got, _, _ = rederive.Row(atsOnly, nil)
+	if got.EmploymentType != "part_time" {
+		t.Errorf("ATS part_time with no phrase = %q, want part_time", got.EmploymentType)
 	}
 }
 
@@ -349,6 +386,40 @@ func TestBackfill_PreservesSetWorkMode(t *testing.T) {
 	}
 }
 
+func TestBackfill_PreservesStoredCountry(t *testing.T) {
+	// SEEK states countryCode AU for "Perth WA", while the location dictionary alone reads
+	// "WA" as Washington. The stored country came from the adapter and must survive the pass.
+	job := db.Job{
+		ID: 8, Title: "Oracle PL/SQL Developer", Company: "REM Consulting", Source: "seek",
+		ExternalID: "6287:95307527", Location: "Perth WA",
+		Countries: []string{"au"}, Regions: []string{"apac"},
+	}
+	store := &fakeStore{jobs: []db.Job{job}}
+	if _, _, _, err := backfillAll(context.Background(), store, 1); err != nil {
+		t.Fatalf("backfillAll: %v", err)
+	}
+	for _, u := range store.updates {
+		if !slices.Equal(u.Countries, []string{"au"}) || !slices.Equal(u.Regions, []string{"apac"}) {
+			t.Errorf("geography = %v / %v, want [au] / [apac] (preserved)", u.Countries, u.Regions)
+		}
+	}
+}
+
+func TestBackfill_FillsGeographyWhenNoCountryStored(t *testing.T) {
+	// No stored country: the pass is still how a dictionary fix reaches the row.
+	job := db.Job{
+		ID: 9, Title: "Developer", Company: "Acme", Source: "manual", ExternalID: "y",
+		Location: "Berlin, Germany",
+	}
+	store := &fakeStore{jobs: []db.Job{job}}
+	if _, _, _, err := backfillAll(context.Background(), store, 1); err != nil {
+		t.Fatalf("backfillAll: %v", err)
+	}
+	if len(store.updates) != 1 || !slices.Equal(store.updates[0].Countries, []string{"de"}) {
+		t.Fatalf("updates = %+v, want one write with countries [de]", store.updates)
+	}
+}
+
 // The worker pool must process every row exactly once regardless of concurrency:
 // each of N distinct jobs needing a write is updated exactly once, order aside.
 // Run with -race to catch a store or counter data race.
@@ -390,8 +461,8 @@ func TestBackfill_Concurrent(t *testing.T) {
 // working and a run that had wedged looked identical. The only way to tell them apart
 // was pg_stat_activity, and the only way to answer "how much longer" was to guess.
 //
-// cmd/prune's scan already learned this ("the first prod run was impossible to
-// distinguish from a hang"); this is the same fix on the other long worker.
+// The since-retired cmd/prune scan learned this first ("the first prod run was impossible
+// to distinguish from a hang"); this is the same fix here.
 func TestBackfill_ReportsProgressWhileItRuns(t *testing.T) {
 	jobs := make([]db.Job, 0, 25)
 	for i := 1; i <= 25; i++ {
@@ -516,5 +587,28 @@ func TestBackfill_ShortDegradedPageDoesNotEndTheScan(t *testing.T) {
 	}
 	if !sawLast {
 		t.Errorf("row %d (page 2) was never scanned", n)
+	}
+}
+
+// A public_slug is a published URL: search engines, shared links and every client that
+// cached a card address the posting by it, and nothing redirects the old one. So the pass
+// must never move it, even when the title it was minted from has since changed — a
+// source that retitles a posting under the same external_id is routine (HireMe#3284).
+func TestBackfill_NeverMovesPublicSlug(t *testing.T) {
+	job := seedDerived(db.Job{
+		ID: 7, Title: "Senior Go Developer", Company: "Acme",
+		Source: "manual", ExternalID: "x", Location: "Berlin, Germany",
+		Description: backfillJobDescription,
+	})
+	job.PublicSlug = "senior-solution-engineer-acme-abcd1234" // minted from an older title
+	store := &fakeStore{jobs: []db.Job{job}}
+
+	_, updated, slugsMoved, err := backfillAll(context.Background(), store, 1)
+	if err != nil {
+		t.Fatalf("backfillAll: %v", err)
+	}
+	if updated != 0 || slugsMoved != 0 || len(store.updates) != 0 {
+		t.Fatalf("updated=%d slugsMoved=%d writes=%d, want a stale public_slug left alone",
+			updated, slugsMoved, len(store.updates))
 	}
 }

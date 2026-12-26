@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/arch/layering"
+	"github.com/strelov1/freehire/internal/platform/arch/layering"
 )
 
 // testLayers is a miniature stand-in for the real table: three blocks over three layers.

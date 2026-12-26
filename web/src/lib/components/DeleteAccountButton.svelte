@@ -1,14 +1,15 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { ApiError, api } from '$lib/api';
-  import { currentUser } from '$lib/auth.svelte';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import { consumeReauthDraft } from '$lib/recentAuth';
-  import { Button, Dialog, Input } from '$lib/ui';
+  import { ApiError, api } from '#lib/api.js';
+  import { currentUser } from '#lib/auth.svelte.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import { consumeReauthDraft } from '#lib/recentAuth.js';
+  import { Button, Dialog, Input } from '#lib/ui/index.js';
   import ConfirmIdentity from './ConfirmIdentity.svelte';
   import { messages } from './DeleteAccountButton.messages';
+  import { announce } from '#lib/announce.svelte.js';
 
   // Account deletion, stated plainly. This is the one action on the site that cannot
   // be undone on either side — there is no soft-delete, no grace period and no
@@ -35,6 +36,12 @@
   let password = $state('');
   let busy = $state(false);
   let error = $state<string | null>(null);
+  // Whether the server refused the typed address itself (its 400), as opposed to the
+  // identity check or an outage — only then is the confirmation field the thing at fault.
+  let confirmationInvalid = $state(false);
+  const uid = $props.id();
+  const confirmId = `${uid}-confirm`;
+  const errorId = `${uid}-error`;
   let identity = $state<ConfirmIdentity | null>(null);
 
   // Reopen on return from a provider. The draft carries nothing but its own name: the
@@ -43,25 +50,6 @@
   // act, and restoring it would quietly lower it.
   $effect(() => {
     if (consumeReauthDraft('delete-account')) open = true;
-  });
-
-  // Where this member cancels: the payment provider's own page, asked for rather than
-  // composed here. A cancellation flow of our own would be one more thing that can disagree
-  // with what actually happened to the money.
-  //
-  // Fetched when the dialog OPENS, not on page load — it is a call to the provider, the link
-  // it returns is short-lived, and most people opening this settings tab are not deleting
-  // anything. Null (no subscription, billing off, provider unreachable) simply omits the
-  // link: the sentence beside it still says the subscription is not cancelled, and THAT must
-  // never depend on a network call succeeding.
-  let manageUrl = $state<string | null>(null);
-
-  $effect(() => {
-    if (!open) return;
-    api
-      .billingManageUrl()
-      .then(({ url }) => (manageUrl = url))
-      .catch(() => (manageUrl = null));
   });
 
   const s = $derived(t(messages, locale()));
@@ -82,6 +70,7 @@
     confirmation = '';
     password = '';
     error = null;
+    confirmationInvalid = false;
   });
 
   function messageFor(e: unknown): string {
@@ -95,6 +84,7 @@
     if (!matches || busy) return;
     busy = true;
     error = null;
+    confirmationInvalid = false;
     try {
       if (!(await identity?.prove())) {
         busy = false;
@@ -107,16 +97,21 @@
       await goto(resolve('/'));
     } catch (e) {
       // Identity refusals are worded once, by the component that asked for the proof.
-      error = identity?.handleRefusal(e) ?? messageFor(e);
+      const refusal = identity?.handleRefusal(e);
+      error = refusal ?? messageFor(e);
+      confirmationInvalid = !refusal && e instanceof ApiError && e.status === 400;
+      announce(error, 'assertive');
       busy = false;
     }
   }
 </script>
 
+<!-- Outline in the destructive tone: a bare ghost read as plain text inside the red-framed
+     danger zone. The filled destructive button stays for the dialog's final confirm. -->
 <Button
-  variant="ghost"
+  variant="outline"
   size="sm"
-  class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+  class="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
   onclick={() => (open = true)}
 >
   {s.trigger}
@@ -131,25 +126,20 @@
     {/each}
   </ul>
   <p class="mt-3 text-sm text-muted-foreground">{s.discussionsNote}</p>
-  <!-- Deleting here erases OUR side. The subscription is held by the payment provider,
-       which never hears about this, so somebody who does not cancel there keeps paying
-       for an account that no longer exists. -->
-  <p class="mt-3 text-sm text-muted-foreground">
-    {s.subscriptionNote}
-    {#if manageUrl}
-      <!-- eslint-disable svelte/no-navigation-without-resolve -- the payment provider's own management page, not a SvelteKit route -->
-      <a class="underline" href={manageUrl} target="_blank" rel="noopener noreferrer"
-        >{s.manageSubscription}</a
-      ><!-- eslint-enable svelte/no-navigation-without-resolve -->
-    {/if}
-  </p>
+  <!-- The server ends a web subscription with the account. An App Store one it cannot touch,
+       so that member has to hear about it before the account is gone. -->
+  <p class="mt-3 text-sm text-muted-foreground">{s.subscriptionNote}</p>
 
-  <label class="mt-4 block text-sm font-medium" for="delete-account-confirm">
-    {s.confirmPrefix} <span class="font-mono">{email}</span> {s.confirmSuffix}
+  <label class="mt-4 block text-sm font-medium" for={confirmId}>
+    {s.confirmPrefix} <span class="font-mono">{email}</span>
+    {s.confirmSuffix}
   </label>
   <Input
-    id="delete-account-confirm"
+    id={confirmId}
     class="mt-1.5"
+    aria-invalid={confirmationInvalid || undefined}
+    aria-describedby={confirmationInvalid ? errorId : undefined}
+    oninput={() => (confirmationInvalid = false)}
     autocomplete="off"
     bind:value={confirmation}
     placeholder={email}
@@ -160,7 +150,7 @@
     <ConfirmIdentity
       bind:this={identity}
       bind:password
-      returnTo="/my/security"
+      returnTo="/my/account"
       draft={() => ({ surface: 'delete-account' })}
       prompt={s.confirmPrompt}
       active={open}
@@ -169,7 +159,7 @@
   </div>
 
   {#if error}
-    <p class="mt-3 text-sm text-destructive">{error}</p>
+    <p id={errorId} class="mt-3 text-sm text-destructive">{error}</p>
   {/if}
 
   <div class="mt-5 flex items-center justify-end gap-2">

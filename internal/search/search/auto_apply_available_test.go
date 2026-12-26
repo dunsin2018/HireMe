@@ -1,10 +1,10 @@
 package search
 
 import (
-	"encoding/json"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The provider allow-list itself now lives in jobview (see
@@ -13,8 +13,8 @@ import (
 // jobview.Job, not as a document-only field. These tests cover FromJob's own
 // wiring: that the value jobview computed reaches the document JSON unchanged.
 func TestFromJob_AutoApplyAvailable(t *testing.T) {
-	for _, provider := range []string{"greenhouse", "lever", "ashby", "workable"} {
-		doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: provider})
+	for _, provider := range []string{"greenhouse", "lever", "ashby", "workable", "recruitee", "teamtailor", "manatal"} {
+		doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: provider}, "")
 		if err != nil {
 			t.Fatalf("FromJob(%q): %v", provider, err)
 		}
@@ -25,8 +25,8 @@ func TestFromJob_AutoApplyAvailable(t *testing.T) {
 }
 
 func TestFromJob_AutoApplyAvailable_NotEligibleProvider(t *testing.T) {
-	for _, provider := range []string{"recruitee", "djinni", ""} {
-		doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: provider})
+	for _, provider := range []string{"smartrecruiters", "djinni", ""} {
+		doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: provider}, "")
 		if err != nil {
 			t.Fatalf("FromJob(%q): %v", provider, err)
 		}
@@ -53,7 +53,7 @@ func marshalToMap(t *testing.T, doc JobDocument) map[string]any {
 }
 
 func TestFromJob_AutoApplyAvailable_OmittedFromJSONWhenFalse(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: "recruitee"})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: "smartrecruiters"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestFromJob_AutoApplyAvailable_OmittedFromJSONWhenFalse(t *testing.T) {
 }
 
 func TestFromJob_AutoApplyAvailable_PresentInJSONWhenTrue(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: "greenhouse"})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Source: "greenhouse"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}

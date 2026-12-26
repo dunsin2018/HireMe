@@ -2,13 +2,13 @@ package autofillagent_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ai/autofillagent"
+	"github.com/strelov1/freehire/internal/ai/autofillagent"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // fillCallFixture is the `fill_simple` frame this package emits, kept as a file the
@@ -75,7 +75,7 @@ func TestFillSimpleWireFixtureIsCurrent(t *testing.T) {
 	planner := plannerFunc(func(_ []autofillagent.Field, p autofillagent.Profile) ([]autofillagent.Fill, error) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
-	if _, err := autofillagent.Run(context.Background(), tools, planner, profile()); err != nil {
+	if _, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if tools.args == nil {

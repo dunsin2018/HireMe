@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/normalize"
 )
 
 func TestRegistry_HasV1Set(t *testing.T) {
@@ -124,17 +124,20 @@ func TestReconcile(t *testing.T) {
 	}
 }
 
-func TestParseYC_ExtractsNames(t *testing.T) {
+func TestParseYC_ExtractsNamesAndWebsitesAndDropsExits(t *testing.T) {
 	payload := []byte(`[
-		{"id": 1, "name": "Stripe", "slug": "stripe", "website": "https://stripe.com", "batch": "S09"},
-		{"id": 2, "name": "Airbnb", "slug": "airbnb", "website": "https://airbnb.com", "batch": "W09"}
+		{"id": 1, "name": "Stripe", "slug": "stripe", "website": "https://stripe.com", "batch": "S09", "status": "Active"},
+		{"id": 2, "name": "Airbnb", "slug": "airbnb", "website": "https://airbnb.com", "batch": "W09", "status": "Public"},
+		{"id": 3, "name": "Meta", "website": "http://www.metavision.com/", "status": "Inactive"},
+		{"id": 4, "name": "Benchmark", "website": "https://withbenchmark.com/", "status": "Acquired"}
 	]`)
-	names, err := ParseYC(payload)
+	got, err := ParseYC(payload)
 	if err != nil {
 		t.Fatalf("ParseYC: %v", err)
 	}
-	if !reflect.DeepEqual(names, []string{"Stripe", "Airbnb"}) {
-		t.Errorf("names = %#v, want [Stripe Airbnb]", names)
+	want := []Record{record("Stripe", "https://stripe.com"), record("Airbnb", "https://airbnb.com")}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("records = %#v, want %#v", got, want)
 	}
 }
 
@@ -394,7 +397,7 @@ func TestRegistry_BackersNameWhoSelectedTheCompany(t *testing.T) {
 	// An accelerator or fund that picked the company is a different sort of tag from a
 	// theme we curate ourselves: it names an outside selector, so it renders as that
 	// brand's mark rather than as one more filter chip.
-	for _, slug := range []string{"yc", "techstars", "a16z-portfolio", "a16z-speedrun"} {
+	for _, slug := range []string{"yc", "techstars", "a16z-portfolio", "a16z-speedrun", "sequoia", "accel", "greylock", "usv", "bond", "lightspeed", "index-ventures", "softbank-vision-fund", "founders-fund"} {
 		c, ok := Lookup(slug)
 		if !ok {
 			t.Errorf("registry missing %q", slug)
@@ -421,14 +424,11 @@ func TestRegistry_TheTwoA16zTagsAreSeparateCollections(t *testing.T) {
 	if !ok {
 		t.Fatal("a16z-speedrun missing")
 	}
-	for _, c := range []Collection{portfolio, speedrun} {
-		if c.Dataset == nil || c.Dataset.Records == nil {
-			t.Errorf("%s does not source its membership from the directory: %+v", c.Slug, c.Dataset)
-			continue
-		}
-		if !c.Dataset.Valid() {
-			t.Errorf("%s declares more than one payload source", c.Slug)
-		}
+	if speedrun.Dataset == nil || speedrun.Dataset.Records == nil {
+		t.Errorf("a16z-speedrun does not source its membership from the directory: %+v", speedrun.Dataset)
+	}
+	if portfolio.Dataset == nil || portfolio.Dataset.URL != a16zPortfolioURL {
+		t.Errorf("a16z-portfolio does not read the fund's own portfolio page: %+v", portfolio.Dataset)
 	}
 	if portfolio.Title == speedrun.Title {
 		t.Errorf("both a16z tags share the title %q — a reader cannot tell them apart", portfolio.Title)
@@ -523,83 +523,26 @@ func TestEasternRoots_EmbeddedDatasetResolves(t *testing.T) {
 // errBoom is a sentinel for the adapter's error-propagation test.
 var errBoom = errors.New("boom")
 
-// TestHandListSlugsAreCompanySlugStable guards the curated lists against the slug rule they
-// silently depend on.
-//
-// Editorial collections match by exact slug against the catalogue, and the catalogue now keys
-// companies by normalize.CompanySlug. An entry written in a spelling that rule would never
-// produce — one still carrying a corporate form — matches nothing, and nothing says so: the
-// collection just quietly holds fewer companies than it names.
-//
-// The test is that each entry is a fixed point of the rule. The embedded membership files
-// are included because they are the same kind of list, only larger and easier to add to
-// carelessly.
-func TestHandListSlugsAreCompanySlugStable(t *testing.T) {
-	lists := map[string][]string{
-		"AICompanySlugs":   AICompanySlugs,
-		"Mag7Slugs":        Mag7Slugs,
-		"BigTechSlugs":     BigTechSlugs,
-		"AINativeSlugs":    AINativeSlugs,
-		"easternRootsData": embeddedSlugList(t, easternRootsData),
-		"indianRootsData":  embeddedSlugList(t, indianRootsData),
-	}
-	var checked int
-	for name, slugs := range lists {
-		for _, slug := range slugs {
-			checked++
-			if got := normalize.CompanySlug(slug); got != slug {
-				t.Errorf("%s: %q is not what the slug rule produces (%q) — the catalogue keys "+
-					"companies by normalize.CompanySlug, so this entry matches nothing",
-					name, slug, got)
+func TestRegistry_ExcludeEntriesAreCatalogueSlugs(t *testing.T) {
+	// An entry must be a fixed point of the slug rule, or it can never equal the slug
+	// Members compares it against and silently excludes nothing.
+	for _, c := range All {
+		for _, slug := range c.Exclude {
+			if normalize.CompanySlug(slug) != slug {
+				t.Errorf("%s excludes %q, which CompanySlug would write as %q", c.Slug, slug, normalize.CompanySlug(slug))
 			}
 		}
 	}
-	// A detector that has stopped seeing the lists passes for the same reason a clean list
-	// does; count the population so the two are told apart.
-	if checked < 100 {
-		t.Errorf("checked only %d hand-list slugs, expected the curated lists to be far larger "+
-			"— has a list been renamed out from under this test?", checked)
-	}
 }
 
-// TestHandListCoversEmbeddedMembershipFiles pins which collections get their unmatched
-// entries named in the import log. The rule was "Slugs != nil" until 2026-08-31, which
-// read as "hand list" but excluded the embedded files — the two largest lists we author
-// — so a typo in one matched nothing and reported nothing. A fetched dataset must stay
-// out: it has thousands of unmatched names and would bury every hand list's few.
-func TestHandListCoversEmbeddedMembershipFiles(t *testing.T) {
-	want := map[string]bool{
-		"bigtech":        true, // static Slugs
-		"ai-native":      true, // static Slugs
-		"eastern-roots":  true, // embedded file
-		"indian-roots":   true, // embedded file
-		"yc":             false,
-		"unicorn":        false,
-		"us-h1b-sponsor": false,
+func TestMembers_HonoursExclude(t *testing.T) {
+	c := Collection{Slug: "lightspeed", Kind: KindBacker, Exclude: []string{"clark"}}
+	got, stat := c.Members([]Record{record("Clark", ""), record("Affirm", "")},
+		map[string]Company{"clark": {Slug: "clark"}, "affirm": {Slug: "affirm"}})
+	if want := []string{"affirm"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("members = %v, want %v", got, want)
 	}
-	for _, c := range All {
-		expected, ok := want[c.Slug]
-		if !ok {
-			continue
-		}
-		if got := c.HandList(); got != expected {
-			t.Errorf("%s: HandList() = %v, want %v", c.Slug, got, expected)
-		}
-		delete(want, c.Slug)
+	if stat.Mismatch != 1 {
+		t.Errorf("Mismatch = %d, want 1", stat.Mismatch)
 	}
-	for slug := range want {
-		t.Errorf("%q is no longer in the registry — this test has stopped covering it", slug)
-	}
-}
-
-// embeddedSlugList parses an embedded membership file to its slugs. A parse failure is
-// fatal rather than an empty list: the population floor above is summed across every list,
-// so one file silently yielding nothing would still clear it on the others' entries.
-func embeddedSlugList(t *testing.T, data []byte) []string {
-	t.Helper()
-	slugs, err := ParseSlugList(data)
-	if err != nil {
-		t.Fatalf("parse embedded membership file: %v", err)
-	}
-	return slugs
 }

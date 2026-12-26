@@ -6,7 +6,7 @@ import (
 )
 
 // joinShards is how many staggered runs sources/join.yml is split across on prod
-// (hireme-ingest-join-shard@N.timer, --shard=N/5, one firing per hour so only one is ever
+// (HireMe-ingest-join-shard@N.timer, --shard=N/5, one firing per hour so only one is ever
 // crawling and the pace below is the whole fleet's rate, not each shard's). Raised from 4 to
 // 5 alongside the pace drop to 1.5 req/s (issue #2094) — at 4 shards that pace misses the run
 // budget below.
@@ -21,7 +21,7 @@ func TestJoinPaceFitsTheRunBudget(t *testing.T) {
 	// hard pageSize cap of 5, and 10455 postings each costing one detail request.
 	const (
 		requestsPerRun = 5234 + 10455
-		unitTimeout    = 3000 * time.Second // hireme-ingest@.service TimeoutStartSec
+		unitTimeout    = 3000 * time.Second // HireMe-ingest@.service TimeoutStartSec
 		// A run that uses its whole budget has no room for a slow page or a retry, and a
 		// killed run is indistinguishable from an outage in board_health.
 		headroom = 0.8
@@ -51,7 +51,7 @@ func TestJoinIsPaced(t *testing.T) {
 	if !ok {
 		t.Fatal("join is not registered, or no longer the join type")
 	}
-	if _, paced := src.http.(rateLimitedJSONGetter); !paced {
+	if _, paced := src.http.(rateLimitedJSONPoster); !paced {
 		t.Errorf("registry join is not paced: got %T", src.http)
 	}
 }

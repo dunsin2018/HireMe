@@ -1,18 +1,14 @@
-import { error } from '@sveltejs/kit';
-import { ApiError } from '$lib/api';
-import { backerBadges } from '$lib/backers';
-import {
-  collectionBySlug,
-  jobFacetsFromJob,
-  relatedCollectionLinks,
-  type SeeAlsoCard,
-} from '$lib/collections';
-import { resolveSeeAlsoMark } from '$lib/seeAlsoMark';
-import { serverApi } from '$lib/server/api';
-import { rethrowUpstream } from '$lib/server/upstream';
-import type { FacetCounts, Job } from '$lib/types';
+import { error, redirect } from '@sveltejs/kit';
+import { ApiError } from '#lib/api.js';
+import { backerBadges } from '#lib/backers.js';
+import { collectionBySlug, jobFacetsFromJob, relatedCollectionLinks, type SeeAlsoCard } from '#lib/collections.js';
+import { resolveSeeAlsoMark } from '#lib/seeAlsoMark.js';
+import { serverApi } from '#lib/server/api.js';
+import { rethrowUpstream } from '#lib/server/upstream.js';
+import type { FacetCounts, Job } from '#lib/types.js';
+import type { paths } from '#lib/generated/api.js';
 import type { PageServerLoad } from './$types';
-import { must } from '$lib/utils';
+import { must } from '#lib/utils.js';
 
 type Api = ReturnType<typeof serverApi>;
 
@@ -68,13 +64,11 @@ async function buildSeeAlso(job: Job, api: Api): Promise<SeeAlsoCard[]> {
   }
   const groupedFacets = new Map<string, FacetCounts | null>(
     await Promise.all(
-      [...filterGroups.entries()].map(
-        async ([groupKey, { filter, keys }]): Promise<[string, FacetCounts | null]> => [
-          groupKey,
-          await api.facetCounts(new URLSearchParams(filter), { facets: [...keys] }).catch(() => null),
-        ]
-      )
-    )
+      [...filterGroups.entries()].map(async ([groupKey, { filter, keys }]): Promise<[string, FacetCounts | null]> => [
+        groupKey,
+        await api.facetCounts(new URLSearchParams(filter), { facets: [...keys] }).catch(() => null),
+      ]),
+    ),
   );
 
   return resolvedLinks.map(({ link, resolved }): SeeAlsoCard => {
@@ -99,11 +93,36 @@ async function buildSeeAlso(job: Job, api: Api): Promise<SeeAlsoCard[]> {
   });
 }
 
+// A single literal path segment: not nested ("a/b") and not a parameter ("{slug}").
+type LiteralSegment<W extends string> = W extends `${string}/${string}` | `{${string}` ? never : W;
+
+// Static API routes under /jobs/ (from the OpenAPI contract), e.g. "changes".
+type ContractJobRoute = {
+  [P in keyof paths]: P extends `/jobs/${infer W}` ? LiteralSegment<W> : never;
+}[keyof paths];
+
+// Backend routes under /jobs/ that are not job slugs. "sitemap" is served
+// outside the contract (sitemap.go), so it is listed by hand.
+const RESERVED_SLUGS = ['changes', 'find', 'search', 'facets', 'resolve', 'sitemap'] as const satisfies readonly (
+  | ContractJobRoute
+  | 'sitemap'
+)[];
+
+// Fails type-checking when the contract gains a /jobs/<word> route missing above.
+const reservedCoversContract: Exclude<ContractJobRoute, (typeof RESERVED_SLUGS)[number]> extends never ? true : never =
+  true;
+void reservedCoversContract;
+
+const isReservedSlug = (slug: string) => (RESERVED_SLUGS as readonly string[]).includes(slug.toLowerCase());
+
 // Server-render the job detail: fetch by slug so the article content is in the
 // initial HTML. All fetches stay awaited (not streamed) so every section is in
 // the SSR HTML for internal-link crawlability.
-export const load: PageServerLoad = async ({ params, fetch }) => {
+export const load: PageServerLoad = async ({ params, fetch, url }) => {
   const api = serverApi(fetch);
+  if (isReservedSlug(params.slug)) {
+    error(404, 'Job not found');
+  }
 
   const jobPromise = api.getJob(params.slug).catch((e) => {
     if (e instanceof ApiError && e.status === 404) error(404, 'Job not found');
@@ -111,28 +130,42 @@ export const load: PageServerLoad = async ({ params, fetch }) => {
   });
   const seeAlsoPromise = jobPromise.then((job) => buildSeeAlso(job, api));
 
-  // Similar jobs are a non-essential discovery aid: a failure (search disabled,
-  // no neighbours yet) must not break the page, so it degrades to an empty list.
-  //
   // The application form is known for a minority of postings — only a few ATS platforms
-  // publish one we can read — so its absence is the ordinary case, not a failure. It
-  // degrades to null for the same reason the two below degrade to empty: nothing on this
-  // page may be able to break the page.
-  const [job, similar, copiesResult, applyForm, seeAlso] = await Promise.all([
+  // publish one we can read — so its absence is the ordinary case, not a failure. The
+  // detail response already says whether one was captured: `apply_questions` is present
+  // (0 included) exactly when a form exists. So the form is fetched only then — asking for
+  // it on every page view made this the busiest API route, nearly all of it 404s, and a
+  // dead slug fired it too. It degrades to null for the same reason the two below degrade
+  // to empty: nothing on this page may be able to break the page.
+  const applyFormPromise = jobPromise.then((job) =>
+    job.apply_questions != null ? api.getApplyForm(params.slug).catch(() => null) : null,
+  );
+
+  // Similar jobs are NOT fetched here: the page is loaded in the browser (+page.svelte).
+  // Measured 2026-11-06, nearly every server render of this page is a crawler walking
+  // the long tail (99.4% distinct slugs, so no cache helps), and the similar lookup was
+  // ~92% of all Meilisearch searches. A reader who runs scripts still gets the list.
+  const [job, copiesResult, applyForm, seeAlso] = await Promise.all([
     jobPromise,
-    api.getSimilarJobs(params.slug).catch(() => []),
     // A small preview of the other-locations tab (the full list is /jobs/:slug/copies).
     // Non-essential and only meaningful for a mass-posted role, so it degrades to empty.
-    api.getJobCopies(params.slug, 10).catch(() => ({ copies: [], total: 0 })),
-    api.getApplyForm(params.slug).catch(() => null),
+    api.getJobCopies(params.slug, 10).catch(() => ({ copies: [], total: 0, totalCapped: false })),
+    applyFormPromise,
     seeAlsoPromise,
   ]);
 
+  // The API resolves a slug that no longer exists through its shortcode and answers with
+  // the posting under its CURRENT slug (HireMe#3284). A permanent redirect hands search
+  // engines and shared links the address that will keep working.
+  if (job.public_slug !== params.slug) {
+    redirect(301, `/jobs/${encodeURIComponent(job.public_slug)}${url.search}`);
+  }
+
   return {
     job,
-    similar,
     copies: copiesResult.copies,
     copiesTotal: copiesResult.total,
+    copiesTotalCapped: copiesResult.totalCapped,
     applyForm,
     seeAlso,
   };

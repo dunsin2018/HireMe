@@ -11,7 +11,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,9 +21,10 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // harnessInboxFixture is one signed-in user with an inbox, an app wired through the
@@ -65,13 +65,13 @@ func newHarnessInboxFixture(t *testing.T, email string) *harnessInboxFixture {
 		t.Fatalf("store key: %v", err)
 	}
 
-	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.HireMe.test")
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	h.register(app.Group("/api/v1"), middleware{
 		paidAI: markPaidAI,
 		cookie: auth.RequireAuth(iss, testVersions),
 		key:    auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}),
-	})
+	}, newContract(contractHandlers{inboxHandlers: h}))
 
 	return &harnessInboxFixture{t: t, pool: pool, q: queries, app: app, userID: uid, cookie: cookie, key: token}
 }

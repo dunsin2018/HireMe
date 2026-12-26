@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func TestClientGetJSONDecodesAndSendsUserAgent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := &Client{httpClient: srv.Client(), userAgent: "hireme-test"}
+	c := &Client{httpClient: srv.Client(), userAgent: "HireMe-test"}
 
 	var out struct {
 		Name string `json:"name"`
@@ -33,8 +34,8 @@ func TestClientGetJSONDecodesAndSendsUserAgent(t *testing.T) {
 	if out.Name != "acme" {
 		t.Errorf("decoded name = %q, want %q", out.Name, "acme")
 	}
-	if gotUA != "hireme-test" {
-		t.Errorf("User-Agent = %q, want %q", gotUA, "hireme-test")
+	if gotUA != "HireMe-test" {
+		t.Errorf("User-Agent = %q, want %q", gotUA, "HireMe-test")
 	}
 }
 
@@ -48,7 +49,7 @@ func TestClientGetJSONWithHeadersSendsCustomHeaderAlongsideStandard(t *testing.T
 	}))
 	defer srv.Close()
 
-	c := &Client{httpClient: srv.Client(), userAgent: "hireme-test"}
+	c := &Client{httpClient: srv.Client(), userAgent: "HireMe-test"}
 
 	var out struct {
 		OK bool `json:"ok"`
@@ -60,7 +61,7 @@ func TestClientGetJSONWithHeadersSendsCustomHeaderAlongsideStandard(t *testing.T
 	if gotKey != "secret" {
 		t.Errorf("X-Api-Key = %q, want secret", gotKey)
 	}
-	if gotUA != "hireme-test" {
+	if gotUA != "HireMe-test" {
 		t.Errorf("User-Agent = %q, want it preserved", gotUA)
 	}
 	if !strings.Contains(gotAccept, "json") {
@@ -175,6 +176,32 @@ func TestClientGetXMLDecodesAndSendsXMLAccept(t *testing.T) {
 	}
 	if !strings.Contains(gotAccept, "xml") {
 		t.Errorf("Accept = %q, want it to request xml", gotAccept)
+	}
+}
+
+// The Croatian Employment Service serves its RSS as text/xml in ISO-8859-2 and answers 406 to
+// an Accept naming only application/xml.
+func TestClientGetXMLAcceptsTextXMLAndDeclaredCharset(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept"), "text/xml") {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/xml")
+		// "Općina Šibenik" in ISO-8859-2: ć = 0xE6, Š = 0xA9.
+		_, _ = w.Write([]byte("<?xml version=\"1.0\" encoding=\"iso-8859-2\"?><root><name>Op\xe6ina \xa9ibenik</name></root>"))
+	}))
+	defer srv.Close()
+
+	c := &Client{httpClient: srv.Client()}
+	var out struct {
+		Name string `xml:"name"`
+	}
+	if err := c.GetXML(context.Background(), srv.URL, &out); err != nil {
+		t.Fatalf("GetXML: %v", err)
+	}
+	if out.Name != "Općina Šibenik" {
+		t.Errorf("decoded name = %q, want %q", out.Name, "Općina Šibenik")
 	}
 }
 
@@ -355,50 +382,6 @@ func TestClientMalformedBodyIsNotRetried(t *testing.T) {
 	}
 }
 
-func TestClientGetHTMLSurfacesWAFChallengeAsTypedError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// AWS-WAF Challenge action: a 202 carrying the challenge marker header and a
-		// tiny challenge shell (never the real posting).
-		w.Header().Set("x-amzn-waf-action", "challenge")
-		w.WriteHeader(http.StatusAccepted)
-		_, _ = w.Write([]byte(`<html><head><script>window.gokuProps={}</script></head><body></body></html>`))
-	}))
-	defer srv.Close()
-
-	c := &Client{httpClient: srv.Client(), maxRetries: 2}
-
-	node, err := c.GetHTML(context.Background(), srv.URL)
-	if err == nil {
-		t.Fatal("expected a challenge error, got nil")
-	}
-	var chErr *ChallengeError
-	if !errors.As(err, &chErr) {
-		t.Fatalf("error = %v, want a *ChallengeError", err)
-	}
-	if node != nil {
-		t.Error("expected nil node: the challenge shell must not be decoded as content")
-	}
-}
-
-func TestClientDoesNotRetryWAFChallenge(t *testing.T) {
-	var attempts int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
-		w.Header().Set("x-amzn-waf-action", "challenge")
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer srv.Close()
-
-	c := &Client{httpClient: srv.Client(), maxRetries: 2}
-
-	if _, err := c.GetHTML(context.Background(), srv.URL); err == nil {
-		t.Fatal("expected a challenge error, got nil")
-	}
-	if attempts != 1 {
-		t.Errorf("attempts = %d, want 1 (a challenge is not a transient failure)", attempts)
-	}
-}
-
 // A body past the size cap must name itself. Capping with a bare io.LimitReader hands the
 // decoder a truncated stream, which is indistinguishable from a dropped connection — that
 // is how a permanently oversized Greenhouse board (Anduril, 34.6 MiB against the old
@@ -560,5 +543,99 @@ func TestNewLongTimeoutClientKeepsTheOrdinaryStreamTimeout(t *testing.T) {
 	c := NewLongTimeoutClient()
 	if c.streamClient.Timeout != streamTimeout {
 		t.Errorf("streamClient.Timeout = %v, want the ordinary %v", c.streamClient.Timeout, streamTimeout)
+	}
+}
+
+// The cap is what keeps the host-wide hold bounded: workable has answered Retry-After ~65000
+// (18 h), which uncapped would freeze every board of the host until the run's deadline.
+func TestRetryAfter(t *testing.T) {
+	const fallback = 7 * time.Second
+	tests := []struct {
+		name   string
+		header string
+		want   time.Duration
+	}{
+		{"huge value is capped", "65000", 30 * time.Second},
+		{"small value is honoured", "5", 5 * time.Second},
+		{"zero is honoured", "0", 0},
+		{"exactly the cap", "30", 30 * time.Second},
+		{"surrounding space is trimmed", " 5 ", 5 * time.Second},
+		{"absent falls back", "", fallback},
+		{"garbage falls back", "soon", fallback},
+		{"http date falls back", "Wed, 21 Oct 2026 07:28:00 GMT", fallback},
+		{"negative falls back", "-3", fallback},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{Header: http.Header{}}
+			if tc.header != "" {
+				resp.Header.Set("Retry-After", tc.header)
+			}
+			if got := retryAfter(resp, fallback); got != tc.want {
+				t.Errorf("retryAfter(%q) = %v, want %v", tc.header, got, tc.want)
+			}
+		})
+	}
+}
+
+// France Travail answers an empty search with 204. Through the real client that must be one
+// request and a clean "nothing found", not an empty body retried and then failed as EOF.
+func TestClientGetJSONOrNoContentTreats204AsEmptySuccess(t *testing.T) {
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	c := &Client{httpClient: srv.Client(), maxRetries: 2}
+
+	var out struct{}
+	found, err := c.GetJSONOrNoContent(context.Background(), srv.URL, nil, &out)
+	if err != nil {
+		t.Fatalf("GetJSONOrNoContent: %v", err)
+	}
+	if found {
+		t.Error("found = true, want false for a 204")
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("hits = %d, want 1 — a 204 is final, not retried", got)
+	}
+}
+
+func TestClientGetXMLRequiresDocumentEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trailer string
+		valid   bool
+	}{
+		{name: "document end", valid: true},
+		{name: "whitespace", trailer: " \t\r\n", valid: true},
+		{name: "comment and processing instruction", trailer: "\n<!-- complete --> <?audit checked?>\n", valid: true},
+		{name: "extra root", trailer: `<error/>`},
+		{name: "trailing text", trailer: `temporarily unavailable`},
+		{name: "malformed trailing element", trailer: `<broken`},
+		{name: "malformed trailing comment", trailer: `<!-- broken`},
+		{name: "trailing XML declaration", trailer: `<?xml version="1.0"?>`},
+		{name: "trailing directive", trailer: `<!DOCTYPE error>`},
+		{name: "non XML whitespace", trailer: "\u00a0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`<root><name>acme</name></root>` + tc.trailer))
+			}))
+			defer srv.Close()
+			var out struct {
+				Name string `xml:"name"`
+			}
+			c := &Client{httpClient: srv.Client()}
+			err := c.GetXML(context.Background(), srv.URL, &out)
+			if (err == nil) != tc.valid {
+				t.Fatalf("GetXML error = %v, valid document = %v", err, tc.valid)
+			}
+			if tc.valid && out.Name != "acme" {
+				t.Fatalf("decoded name = %q, want acme", out.Name)
+			}
+		})
 	}
 }

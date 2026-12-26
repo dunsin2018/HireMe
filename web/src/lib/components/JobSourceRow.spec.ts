@@ -21,10 +21,10 @@ const profileStoreMock = vi.hoisted(() => ({
 
 const authMock = vi.hoisted(() => ({ signedIn: true }));
 
-vi.mock('$lib/profile.svelte', () => ({ profileStore: profileStoreMock }));
-vi.mock('$lib/auth.svelte', () => ({ isAuthenticated: () => authMock.signedIn }));
-vi.mock('$lib/profileAlertSync', () => ({ syncProfileAlert }));
-vi.mock('$lib/signin', () => ({ promptSignIn }));
+vi.mock('#lib/profile.svelte.js', () => ({ profileStore: profileStoreMock }));
+vi.mock('#lib/auth.svelte.js', () => ({ isAuthenticated: () => authMock.signedIn }));
+vi.mock('#lib/profileAlertSync.js', () => ({ syncProfileAlert }));
+vi.mock('#lib/signin.js', () => ({ promptSignIn }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -71,7 +71,7 @@ describe('JobSourceRow', () => {
     profileStoreMock.profile = { excluded_sources: ['smartrecruiters'] };
     render(JobSourceRow, props);
 
-    const undo = screen.getByRole('button', { name: /Stop avoiding/ });
+    const undo = screen.getByRole('button', { name: /Stop avoiding this source/ });
     await fireEvent.click(undo);
 
     expect(unavoidSource).toHaveBeenCalledWith('smartrecruiters');
@@ -83,16 +83,17 @@ describe('JobSourceRow', () => {
     profileStoreMock.profile = { excluded_sources: ['SmartRecruiters'] };
     render(JobSourceRow, props);
 
-    expect(screen.getByRole('button', { name: /Stop avoiding/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Stop avoiding this source/ })).toBeTruthy();
   });
 
-  it('says plainly that the scope is every posting, not this one', () => {
-    // Avoiding here edits the PROFILE. A control that reads as "hide this job" and instead
-    // hides thousands is the kind of surprise that gets undone by deleting the account.
+  it('is an icon inside the source chip, named for screen readers', () => {
+    // Icon-only: the visible words live in the tooltip, so the accessible name has to be
+    // on the button itself or a screen reader announces an unlabelled control.
     render(JobSourceRow, props);
 
-    const button = screen.getByRole('button', { name: /Avoid this source/ });
-    expect(button.getAttribute('title')).toMatch(/every SmartRecruiters posting/);
+    const button = screen.getByRole('button', { name: 'Avoid this source' });
+    expect(button.textContent?.trim()).toBe('');
+    expect(button.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('shows no control at all to a signed-out reader', () => {
@@ -111,6 +112,7 @@ describe('JobSourceRow', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Avoid this source/ }));
 
     expect(await screen.findByText(/Could not save that/)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(/Could not save that/);
   });
 
   it('carries the Adzuna attribution only for Adzuna', () => {
@@ -120,5 +122,49 @@ describe('JobSourceRow', () => {
 
     const other = render(JobSourceRow, props);
     expect(other.container.textContent).not.toContain('jobs by');
+  });
+
+  it('carries the Dev Global Jobs attribution only for Dev Global Jobs', () => {
+    // Required by Dev Global Jobs API terms.
+    const { container } = render(JobSourceRow, { ...props, source: 'devglobaljobs' });
+    expect(container.textContent).toContain('Powered by Dev Global Jobs');
+
+    const other = render(JobSourceRow, props);
+    expect(other.container.textContent).not.toContain('Powered by Dev Global Jobs');
+  });
+
+  it('shows, links and avoids a regional market as its brand', async () => {
+    // whatjobs-uk is one of WhatJobs' per-country accounts; to a reader it is WhatJobs, and
+    // the server expands the family name to every market in the filter and the avoid.
+    const { container } = render(JobSourceRow, { ...props, source: 'whatjobs-uk' });
+
+    expect(screen.getByText('WhatJobs')).toBeTruthy();
+    expect(container.querySelector('a')?.getAttribute('href')).toContain('source=whatjobs');
+    expect(container.querySelector('a')?.getAttribute('href')).not.toContain('whatjobs-uk');
+
+    await fireEvent.click(screen.getByRole('button', { name: /Avoid this source/ }));
+
+    expect(avoidSource).toHaveBeenCalledWith('whatjobs');
+  });
+
+  it('treats a stored regional avoid as the brand avoided, and undo clears it', async () => {
+    // Before markets were folded this control saved the regional key itself.
+    profileStoreMock.profile = { excluded_sources: ['whatjobs-uk', 'whatjobs'] };
+    render(JobSourceRow, { ...props, source: 'whatjobs-de' });
+
+    await fireEvent.click(screen.getByRole('button', { name: /Stop avoiding this source/ }));
+
+    expect(unavoidSource).toHaveBeenCalledWith('whatjobs-uk');
+    expect(unavoidSource).toHaveBeenCalledWith('whatjobs');
+  });
+
+  it('does not call the brand avoided when only one market is', async () => {
+    // The search hides whatjobs-uk alone for that entry, so "avoided" would be untrue.
+    profileStoreMock.profile = { excluded_sources: ['whatjobs-uk'] };
+    render(JobSourceRow, { ...props, source: 'whatjobs-de' });
+
+    await fireEvent.click(screen.getByRole('button', { name: /^Avoid this source/ }));
+
+    expect(avoidSource).toHaveBeenCalledWith('whatjobs');
   });
 });

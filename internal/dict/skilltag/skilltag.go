@@ -21,17 +21,15 @@
 package skilltag
 
 import (
-	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/dunsin2018/HireMe/internal/dict/wordmatch"
-	"github.com/dunsin2018/HireMe/internal/platform/stringset"
+	"github.com/strelov1/freehire/internal/dict/wordmatch"
+	"github.com/strelov1/freehire/internal/platform/regexp"
+	"github.com/strelov1/freehire/internal/platform/stringset"
 )
-
-// htmlTagRE matches an HTML tag; descriptions are raw ATS HTML, so tags are
-// replaced with a space before matching to keep markup tokens (div, href) out of
-// the result and to avoid gluing words across a tag boundary.
-var htmlTagRE = regexp.MustCompile(`<[^>]*>`)
 
 // wordTokenRE splits normalized text into bare alphanumeric tokens for the word
 // pass. Punctuated terms (c++, node.js) are handled separately by the phrase pass.
@@ -50,19 +48,148 @@ var wordTokenRE = regexp.MustCompile(`[\p{L}\p{N}]+`)
 // guards (a leading '-' is not a word start) are preserved.
 var sepRE = regexp.MustCompile(`[-_\s]+`)
 
-// urlRE matches an absolute URL — a scheme-prefixed or bare "www." link — up to the
-// next whitespace. Descriptions embed apply-links whose host and path segments
-// tokenize into skill aliases: the ".html" in "about-us.html", a ".php" query. Those
-// name a location, not a tech requirement, so URLs are dropped before matching (after
-// HTML tags, so hrefs inside <a …> are already gone and only visible link text remains).
-var urlRE = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
+const codingAssistant = `(?i:\b(?:claude(?:\s+code)?|github\s+copilot|codex|windsurf)\b)`
+const toolListSeparator = `[\s,、，・/&]+(?:(?i:and|or)\s+)?`
 
-// stripMarkup drops HTML tags and URLs from raw description text, replacing each
-// with a space (not empty) to preserve word boundaries so "<b>Go</b>Engineer"
-// cannot fuse and a URL's segments cannot tokenize into skill aliases. Used by
-// both the case-preserved acronym pass and normalize.
-func stripMarkup(text string) string {
-	return urlRE.ReplaceAllString(htmlTagRE.ReplaceAllString(text, " "), " ")
+// besideAnotherCodingTool is the context a bare "Cursor" needs: named in a list with another
+// AI coding tool, on either side.
+var besideAnotherCodingTool = regexp.MustCompile(codingAssistant + toolListSeparator + `\bCursor\b|\bCursor\b` + toolListSeparator + codingAssistant)
+
+const automationTool = `(?i:\b(?:zapier|n8n|integromat|gohighlevel|go\s+high\s*level|highlevel\s+crm|airtable|pipedream|workato|power\s+automate)\b)`
+
+// automationListSeparator is toolListSeparator without the bare space: "Zapier Make sure" is
+// two sentences that an inline tag joined, not a list. A line break is a boundary: stripMarkup
+// turns a list item's tags into one, and structured skill lists are joined with it.
+const automationListSeparator = `(?:\s*[,、，・/&;]\s*(?:(?i:and|or)\s+)?|\s+(?i:and|or)\s+|[ \t]*\n\s*)`
+
+// makeItemEnd closes "Make" as a list item, so a capitalised verb after a tool ("Zapier, Make
+// sure …") is not read as the product. A conjunction closes it only when another name follows
+// ("Make or n8n", "Make and HubSpot"): "Zapier, Make and test flows" is the verb.
+const makeItemEnd = `(?:\s*[,、，・/&;:)]|\s+(?i:and|or)\s+(?:\p{Lu}|` + automationTool + `)|\.(?:\s|$)|[ \t]*\n|\s*$)`
+
+// besideAnotherAutomationTool is the context a bare "Make" needs: the capitalised name as an
+// item in a list with another no-code automation tool ("Zapier, Make or n8n"), on either side.
+var besideAnotherAutomationTool = regexp.MustCompile(automationTool + automationListSeparator + `\bMake` + makeItemEnd + `|\bMake` + automationListSeparator + automationTool)
+
+// currencyCodes are the ISO 4217 codes a skill alias also spells: PHP is the
+// Philippine peso, CAD the Canadian dollar. A posting quoting pay as
+// "PHP 42,600-54,200/month" names money, not the language (HireMe#4980), and a
+// false php/cad also corroborates the gated broad tags (crm), so a support posting
+// read as technical. Only colliding codes are listed — stripping any other code
+// changes nothing — and TestCurrencyCodesCoverEveryAliasCollision fails when a new
+// alias collides with one that is missing.
+var currencyCodes = []string{"cad", "php"}
+
+// currencyAmountRE finds a currency code written next to a number, either way round,
+// with an optional pay period after it. Whether the number is MONEY is decided by
+// isMoneyAmount, because "PHP 8" and "Laravel 10 PHP 8.2" are the same shape as
+// "PHP 42,600" and name the language.
+var currencyAmountRE = func() *regexp.Regexp {
+	const (
+		bound  = `[$₱€£]?\d[\d.,]*(?:\s?k\b)?`
+		amount = bound + `(?:` + amountRangeSep + bound + `)?`
+		period = `(?:\s?/\s?|\s(?:per|an?|each)\s)(?:hour|hr|h|month|mo|year|yr|annum|week|wk|day)\b` +
+			`|\s(?:hourly|monthly|yearly|annually|weekly|daily)\b`
+	)
+	code := `(?:` + strings.Join(currencyCodes, "|") + `)`
+	return regexp.MustCompile(`(?i)(?:\b` + code + `\s?(` + amount + `)|(` + amount + `)\s?` + code + `\b)(` + period + `)?`)
+}()
+
+// amountRangeSep joins the two bounds of a range: "42,600-54,200", "20 to 25".
+const amountRangeSep = `\s?(?:-|–|—|to)\s?`
+
+// amountRangeRE splits an amount into its bounds.
+var amountRangeRE = regexp.MustCompile(`(?i)` + amountRangeSep)
+
+// stripCurrencyAmounts blanks every currency code that sits beside a money amount,
+// together with the amount. A candidate that is not money ("10 PHP" in
+// "Laravel 10 PHP 42,600/month") resumes the search one rune later rather than past
+// itself, so it cannot swallow the price that follows it.
+func stripCurrencyAmounts(text string) string {
+	// Most descriptions never write a colliding code, and looking for the bare code
+	// is far cheaper than the full pattern.
+	lower := strings.ToLower(text)
+	if !slices.ContainsFunc(currencyCodes, func(code string) bool { return strings.Contains(lower, code) }) {
+		return text
+	}
+	var b strings.Builder
+	last, pos := 0, 0
+	for pos < len(text) {
+		m := currencyAmountRE.FindStringSubmatchIndex(text[pos:])
+		if m == nil {
+			break
+		}
+		for i := range m {
+			if m[i] >= 0 {
+				m[i] += pos
+			}
+		}
+		at := 4 // the amount-first alternative
+		if m[2] >= 0 {
+			at = 2
+		}
+		amount := text[m[at]:m[at+1]]
+		// The match must start a token, or "v8 PHP" reads the 8 as a price; checked
+		// against the whole text because the slice has lost what precedes it.
+		prev, _ := utf8.DecodeLastRuneInString(text[:m[0]])
+		startsToken := m[0] == 0 || (!unicode.IsLetter(prev) && !unicode.IsDigit(prev))
+		if !startsToken || !isMoneyAmount(amount, m[6] >= 0) {
+			_, size := utf8.DecodeRuneInString(text[m[0]:])
+			pos = m[0] + size
+			continue
+		}
+		b.WriteString(text[last:m[0]])
+		b.WriteByte(' ')
+		last, pos = m[1], m[1]
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}
+
+// isMoneyAmount reports whether an amount written beside a currency code is a price
+// rather than a version number. A pay period settles it outright; otherwise one bound
+// must look like money (moneyBound), or a range must span a two-digit number — a
+// version range is "7.4-8.3", a pay range "20-25" or "5.50-7.00".
+func isMoneyAmount(amount string, hasPeriod bool) bool {
+	if hasPeriod {
+		return true
+	}
+	bounds := amountRangeRE.Split(amount, -1)
+	for _, bound := range bounds {
+		intDigits, money := moneyBound(bound)
+		if money || (len(bounds) > 1 && intDigits >= 2) {
+			return true
+		}
+	}
+	return false
+}
+
+// moneyBound reads one bound of an amount and reports how many integer digits it has
+// and whether it reads as money on its own: a currency sign, a "k" suffix, four or
+// more integer digits ("42,600", "1.234"), or exactly two decimals ("5.50"). A
+// separator followed by three digits groups thousands; any other one starts the
+// fraction, so "8.2" is a one-digit number with one decimal, i.e. a version. A bare
+// year ("SolidWorks 2024 CAD") is four digits too, so 19xx/20xx written without a
+// separator is not money on its own.
+func moneyBound(bound string) (intDigits int, money bool) {
+	bound = strings.TrimRight(bound, ".,")
+	if strings.ContainsAny(bound, "$₱€£") || strings.HasSuffix(strings.ToLower(bound), "k") {
+		return 0, true
+	}
+	intPart, frac := bound, ""
+	if i := strings.LastIndexAny(bound, ".,"); i >= 0 && len(bound)-i-1 != 3 {
+		intPart, frac = bound[:i], bound[i+1:]
+	}
+	for _, r := range intPart {
+		if unicode.IsDigit(r) {
+			intDigits++
+		}
+	}
+	year := len(bound) == 4 && (strings.HasPrefix(bound, "19") || strings.HasPrefix(bound, "20"))
+	return intDigits, (intDigits >= 4 && !year) || len(frac) == 2
 }
 
 // normalize strips markup (see stripMarkup), lowercases the text, and trims.
@@ -115,13 +242,15 @@ func compilePhraseMatcher(canonical, alias string) phraseMatcher {
 }
 
 // phraseMatchers compiles phraseAliases once at startup.
-var phraseMatchers = func() []phraseMatcher {
-	out := make([]phraseMatcher, 0, len(phraseAliases))
-	for _, p := range phraseAliases {
+var phraseMatchers = compilePhraseMatchers(phraseAliases)
+
+func compilePhraseMatchers(aliases []phraseAlias) []phraseMatcher {
+	out := make([]phraseMatcher, 0, len(aliases))
+	for _, p := range aliases {
 		out = append(out, compilePhraseMatcher(p.canonical, strings.ToLower(p.alias)))
 	}
 	return out
-}()
+}
 
 // nonEmpty drops empty segments (a leading/trailing separator splits to "").
 func nonEmpty(in []string) []string {
@@ -145,6 +274,13 @@ type Option func(*options)
 type options struct {
 	resumeAcronyms  bool
 	acronymCategory string
+	skillList       bool
+	jobTitle        string
+}
+
+// WithJobTitle also checks the title for language-work phrases.
+func WithJobTitle(title string) Option {
+	return func(o *options) { o.jobTitle = title }
 }
 
 // WithResumeAcronyms enables the résumé-scoped acronym tier (resumeAcronyms, e.g.
@@ -165,6 +301,67 @@ func WithAcronymCategory(category string) Option {
 	return func(o *options) { o.acronymCategory = category }
 }
 
+// WithSkillList tells a Parse call that the text is a list of skill names — a CV's
+// Skills section, an aggregator's structured skill tags — rather than prose. It turns
+// off the proper-noun capital rule (properNounWords): a list carries no English verb
+// for "react" to be, so a lowercase "react, typescript" names the framework. The
+// corroboration rule still applies.
+func WithSkillList() Option {
+	return func(o *options) { o.skillList = true }
+}
+
+// dddAreaCodeRE matches "DDD" written as a Brazilian telephone area code ("DDD 11", "DDD (21)"),
+// on one line: "DDD\n12-factor apps" is the method.
+var dddAreaCodeRE = regexp.MustCompile(`\bDDD:?[ \t]*\(?\d{2}\b`)
+
+// phraseGate is the condition a phrase canonical matches under. Each field is optional; a
+// canonical with no entry in phraseGates always matches.
+type phraseGate struct {
+	// excludes erases its matches from the normalized text before the phrase is read: the
+	// phrases that spell one of the canonical's aliases and name another thing.
+	excludes *regexp.Regexp
+	// requiresContext must also hold on that text for the phrase to count.
+	requiresContext func(string) bool
+	// allowedCategories satisfies the gate for a call whose WithAcronymCategory is on the
+	// list, standing in for requiresContext there. The same allow-list notion
+	// categoryScopedAcronyms uses.
+	allowedCategories map[string]bool
+}
+
+// phraseGates is the per-canonical condition a phrase resolves under, keyed by canonical so the
+// dictionary entry stays a plain {alias, canonical} pair. Every canonical here must be one some
+// phrase alias emits (a gate on nothing would be a typo that silently never fires).
+var phraseGates = map[string]phraseGate{
+	// A site reliability engineer is no equipment reliability engineer: the site-reliability
+	// phrase is erased, and what remains counts only in an industrial category or beside the
+	// equipment qualification.
+	"reliability-engineering": {
+		excludes:          siteReliabilityEngineeringRE,
+		requiresContext:   equipmentReliabilityEngineering.matches,
+		allowedCategories: industrialMaintenanceCategories,
+	},
+	// An ITIL change request is no organisational change, an API's service design no
+	// service-design practice, and so on: each is erased before its canonical is read.
+	"change-management":      {excludes: itilChangeManagementRE},
+	"service-design":         {excludes: engineeringServiceDesignRE},
+	"learning-design":        {excludes: machineLearningMethodRE},
+	"learning-strategy":      {excludes: machineLearningMethodRE},
+	"learning-analytics":     {excludes: machineLearningMethodRE},
+	"training-evaluation":    {excludes: machineLearningMethodRE},
+	"facilitation":           {excludes: paymentFacilitatorRE},
+	"leadership-development": {excludes: leadershipDevelopmentPerkRE},
+	"sound-design":           {excludes: adjectiveSoundDesignRE, requiresContext: audioDesignContextRE.MatchString},
+	"system-design":          {excludes: brandSystemDesignRE, requiresContext: softwareDesignContextRE.MatchString},
+	"solid-principles":       {requiresContext: softwareDesignContextRE.MatchString},
+	// Also a fire drill and a warehouse exercise: "incident response" is the technical
+	// discipline only beside a security context.
+	"incident-response": {requiresContext: incidentResponseContextRE.MatchString},
+}
+
+// Separators are any run of space, hyphen or underscore: markup and line breaks reach this
+// text as whitespace, and normalize keeps them as they came.
+var incidentResponseContextRE = regexp.MustCompile(`\b(?:cyber[-_\s]*security|(?:cyber|security)[-_\s]+incident[-_\s]+response|information[-_\s]+security|security[-_\s]+operations|infosec|threat[-_\s]+hunting|siem|csoc)\b`)
+
 // Parse scans free text and returns the curated canonical skill slugs it contains,
 // sorted and deduplicated. Returns nil when nothing resolves. It runs three passes
 // that union into a set: a case-preserving acronym pass over the HTML-stripped
@@ -176,7 +373,9 @@ func WithAcronymCategory(category string) Option {
 // ambiguousWords (react/swift/spring/networking/…) — an English word that doubles
 // as a tech name — and it tags ONLY when the text also carries at least one strong
 // match (corroboration). So "must react to changes" on a non-tech post drops react,
-// while "React and TypeScript" keeps it. Unambiguous forms (reactjs, "react native",
+// while "React and TypeScript" keeps it. The proper-noun subset (properNounWords)
+// must also be written with a leading capital somewhere in the text, because a
+// non-tech post that names Zendesk still says "react quickly" in lowercase. Unambiguous forms (reactjs, "react native",
 // "spring boot") stay strong, so a genuinely-named stack never needs corroboration.
 func Parse(text string, opts ...Option) []string {
 	var o options
@@ -196,38 +395,83 @@ func Parse(text string, opts ...Option) []string {
 	// carries no punctuation, so the dotted/hyphenated-suffix guard has nothing to
 	// protect here.
 	cased := stripMarkup(text)
-	matchAcronyms(cased, sharedAcronyms, strong)
+	for _, p := range casedContextPhrases {
+		// A capital is a fact here, not a preference: "cursor" lowercase is the pointer.
+		if strings.Contains(cased, p.surface) && p.requiresContext.MatchString(cased) {
+			strong[p.canonical] = struct{}{}
+		}
+	}
+	matchAcronyms(cased, sharedAcronyms, strong, standalone)
 	if o.resumeAcronyms {
-		matchAcronyms(cased, resumeAcronyms, strong)
+		matchAcronyms(cased, resumeAcronyms, strong, standalone)
 	}
 	// Inlined rather than routed through matchAcronyms: its map value is a bare
 	// canonical string, but a categoryScopedAcronym also carries the allow-list
 	// matchAcronyms has no way to consult.
 	if o.acronymCategory != "" {
+		// "DDD 11" is a Brazilian telephone area code, not domain-driven design.
+		scoped := dddAreaCodeRE.ReplaceAllString(cased, " ")
 		for surface, ca := range categoryScopedAcronyms {
-			if ca.allowedCategories[o.acronymCategory] && wordmatch.Contains(cased, surface, wordmatch.UnicodeBoundary) {
-				strong[ca.canonical] = struct{}{}
+			if ca.allowedCategories[o.acronymCategory] && wordmatch.Contains(scoped, surface, wordmatch.UnicodeBoundary) {
+				if nonCorroboratingPhrases[ca.canonical] {
+					standalone[ca.canonical] = struct{}{}
+				} else {
+					strong[ca.canonical] = struct{}{}
+				}
 			}
 		}
 	}
 
-	norm := normalize(text)
+	norm := normalize(maskIndustrialAPI(text))
+	if o.jobTitle != "" {
+		tagLanguageWorkTitle(o.jobTitle, standalone)
+	}
 	for _, m := range phraseMatchers {
-		if m.matches(norm) {
-			// A phrase that names a discipline rather than a technology tags itself
-			// but must not rescue the gated single-word canonicals: "AI-powered
-			// content marketing" describes the prose, not an AI requirement.
-			if nonCorroboratingPhrases[m.canonical] {
-				standalone[m.canonical] = struct{}{}
-			} else {
-				strong[m.canonical] = struct{}{}
-			}
+		// A gated canonical (phraseGates): its excluded occurrences are erased, and the
+		// remaining match counts only when the call's category is allowed or the required
+		// context is present.
+		phraseText := norm
+		gate, gated := phraseGates[m.canonical]
+		if gated && gate.excludes != nil {
+			phraseText = gate.excludes.ReplaceAllString(norm, " ")
+		}
+		if !m.matches(phraseText) {
+			continue
+		}
+		if gated && gate.requiresContext != nil && !gate.allowedCategories[o.acronymCategory] &&
+			!gate.requiresContext(phraseText) {
+			continue
+		}
+		// A phrase that names a discipline rather than a technology tags itself
+		// but must not rescue the gated single-word canonicals: "AI-powered
+		// content marketing" describes the prose, not an AI requirement.
+		if nonCorroboratingPhrases[m.canonical] {
+			standalone[m.canonical] = struct{}{}
+		} else {
+			strong[m.canonical] = struct{}{}
 		}
 	}
+	// Whether a proper-noun word is written only in lowercase, decided once per word
+	// however often it recurs.
+	lowercaseOnly := map[string]bool{}
 	for _, tok := range wordTokens(norm) {
 		if c, ok := wordAliases[tok]; ok {
 			if ambiguousWords[tok] {
+				if properNounWords[tok] && !o.skillList {
+					lower, seen := lowercaseOnly[tok]
+					if !seen {
+						lower = !writtenCapitalized(cased, tok)
+						lowercaseOnly[tok] = lower
+					}
+					if lower {
+						continue
+					}
+				}
 				weak[c] = struct{}{}
+			} else if nonCorroboratingPhrases[c] {
+				// The phrase and acronym passes route these to standalone; a word alias
+				// ("m365", "prince2") must not vouch either.
+				standalone[c] = struct{}{}
 			} else {
 				strong[c] = struct{}{}
 			}
@@ -247,32 +491,25 @@ func Parse(text string, opts ...Option) []string {
 	return stringset.Sorted(strong)
 }
 
-// HasEngineering reports whether any of the canonicals in skills names engineering
-// work. It exists because "carries a tagged skill" is not the same claim as "is a
-// technical posting": the dictionary deliberately covers the recruiting, HR, finance,
-// legal, operations and customer-success roles a technical company hires for, so a
-// recruiting coordinator comes back tagged {stakeholder-management,
-// candidate-experience} — a correct facet, and no evidence at all about the employer.
-//
-// A canonical the dictionary does not place is treated as engineering. Every caller so
-// far is deciding whether to act against a company on the grounds that it has never
-// posted anything technical, and for that decision an unrecognised skill must not read
-// as proof of absence.
-func HasEngineering(skills []string) bool {
-	for _, s := range skills {
-		if !nonEngineeringCanonicals[s] {
-			return true
-		}
-	}
-	return false
+// writtenCapitalized reports whether the case-preserved text carries word as a
+// standalone token with a leading capital — Title case ("React") or all caps
+// ("REACT"). word is a lowercase ASCII properNounWords key.
+func writtenCapitalized(cased, word string) bool {
+	title := strings.ToUpper(word[:1]) + word[1:]
+	return wordmatch.Contains(cased, title, wordmatch.UnicodeBoundary) ||
+		wordmatch.Contains(cased, strings.ToUpper(word), wordmatch.UnicodeBoundary)
 }
 
 // matchAcronyms adds the canonical of each acronym whose exact surface form occurs
 // as a standalone token in cased (case-preserved) text.
-func matchAcronyms(cased string, acronyms map[string]string, set map[string]struct{}) {
+func matchAcronyms(cased string, acronyms map[string]string, set, standalone map[string]struct{}) {
 	for surface, canonical := range acronyms {
 		if wordmatch.Contains(cased, surface, wordmatch.UnicodeBoundary) {
-			set[canonical] = struct{}{}
+			if nonCorroboratingPhrases[canonical] {
+				standalone[canonical] = struct{}{}
+			} else {
+				set[canonical] = struct{}{}
+			}
 		}
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
+	"time"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // jobvite adapts Jobvite career sites (jobs.jobvite.com/<company>). The board is the company's
@@ -28,7 +30,7 @@ func (jobvite) Provider() string { return "jobvite" }
 
 // fullBoardListing: the public careersite renders the whole job list in one page (no server
 // pagination). See the fullBoardListing interface for the bar.
-func (jobvite) fullBoardListing() {}
+func (jobvite) FullBoardListing() {}
 
 func (j jobvite) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	base, err := url.Parse(fmt.Sprintf("https://jobs.jobvite.com/%s/", e.Board))
@@ -68,6 +70,13 @@ func (j jobvite) detail(ctx context.Context, e CompanyEntry, jobURL string) (Job
 	if !ldJobPosting(root, &p) {
 		return unreadableDetail(id, jobURL, e.Company), true
 	}
+	posted := parseDate(p.DatePosted)
+	// An abandoned careersite keeps serving its frozen job list, job pages and all, so the
+	// board sweep never reaches its years-old postings: age is the only staleness signal and
+	// it gates on the way in, like instaffo.
+	if posted != nil && time.Since(*posted) > jobviteMaxAge {
+		return Job{}, false
+	}
 	location := p.location()
 	return Job{
 		ExternalID: id,
@@ -81,19 +90,25 @@ func (j jobvite) detail(ctx context.Context, e CompanyEntry, jobURL string) (Job
 		// Jobvite states no structured jobLocationType, so remote is inferred from the location
 		// text alone; WorkMode stays empty (the pipeline parses the location).
 		Remote:   isRemote(location),
-		PostedAt: parseDate(p.DatePosted),
+		PostedAt: posted,
 	}, true
 }
 
-// jobviteJobIDPattern captures the alphanumeric posting code from a /<board>/job/<code> path,
+// jobviteMaxAge is how old a posting may be and still be ingested (HireMe#5313). Jobvite
+// never retires a posting from a careersite its employer stopped using, and nothing
+// downstream can close one it keeps listing; a year is the instaffo precedent.
+const jobviteMaxAge = 365 * 24 * time.Hour
+
+// JobviteJobIDPattern captures the alphanumeric posting code from a /<board>/job/<code> path,
 // terminated by a slash, query, fragment, or end of string. The /<board>/jobs listing and the
-// /<board>/jobAlerts nav link carry no /job/<code> segment and yield no match.
-var jobviteJobIDPattern = regexp.MustCompile(`/job/([A-Za-z0-9]+)(?:[/?#]|$)`)
+// /<board>/jobAlerts nav link carry no /job/<code> segment and yield no match. Exported for
+// cmd/harvest-boards, whose prober counts postings by the same rule.
+var JobviteJobIDPattern = regexp.MustCompile(`/job/([A-Za-z0-9]+)(?:[/?#]|$)`)
 
 // jobviteJobID extracts the native posting code from a job page URL, or "" when the URL is not a
 // job posting.
 func jobviteJobID(loc string) string {
-	return firstSubmatch(jobviteJobIDPattern, loc)
+	return firstSubmatch(JobviteJobIDPattern, loc)
 }
 
 // jobvitePosting is the schema.org JobPosting decoded from a Jobvite job page's ld+json. It

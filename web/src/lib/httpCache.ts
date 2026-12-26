@@ -58,7 +58,7 @@ export const NO_CACHE = 'no-store';
 
 /** Route trees that are never shared, whoever asks. An anonymous hit here is a
  *  sign-in screen or a redirect, which is not worth handing to the next visitor. */
-const PRIVATE_ROOTS = new Set(['my', 'auth', 'moderation', 'delete-account']);
+const PRIVATE_ROOTS = new Set(['my', 'buddies', 'auth', 'moderation', 'delete-account']);
 
 /** Route families whose SECOND segment names one entity. Only `/<root>/<slug>`
  *  qualifies, never a deeper child: `/jobs/<slug>/discussion` carries comments
@@ -101,7 +101,7 @@ export function cachePolicy({
  *  Only a signed-in response varies by cookie, so only it is labelled. Saying it
  *  unconditionally reads as the safer claim and is the opposite: Cloudflare will not
  *  store a response that varies on Cookie at all without a custom cache key, which is
- *  Enterprise-only on this zone (hireme-ops' infra/cloudflare/README.md). Labelling
+ *  Enterprise-only on this zone (freehire-ops' infra/cloudflare/README.md). Labelling
  *  every page with it emptied the edge cache the zone exists for — measured 2026-09-23,
  *  every public page answered `cf-cache-status: DYNAMIC` while host2 rendered the whole
  *  anonymous catalogue itself.

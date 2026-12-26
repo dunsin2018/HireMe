@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/screeninganswers"
+	"github.com/strelov1/freehire/internal/ingest/screeninganswers"
 )
 
 func TestAutofillFields_EmptyRecordYieldsNoFields(t *testing.T) {

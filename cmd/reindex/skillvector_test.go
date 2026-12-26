@@ -4,9 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skillvec"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/dict/skillvec"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // A rebuild is the only path that reaches every posting, so it is the one that has to
@@ -25,7 +24,7 @@ func TestSplitJobs_CarriesTheSkillVector(t *testing.T) {
 	if len(docs) != 1 {
 		t.Fatalf("docs = %d, want 1", len(docs))
 	}
-	if got := len(docs[0].Vectors[search.SkillEmbedder]); got != skillvec.Dimensions {
+	if got := len(docs[0].Vectors.Skills); got != skillvec.Dimensions {
 		t.Errorf("vector width = %d, want %d", got, skillvec.Dimensions)
 	}
 }

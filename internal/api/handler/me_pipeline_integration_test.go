@@ -9,7 +9,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,10 +18,12 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/application/userjob"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
+
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/application/userjob"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestMyPipelineEndpoint(t *testing.T) {
@@ -89,7 +90,7 @@ func TestMyPipelineEndpoint(t *testing.T) {
 	}
 	h := &trackingHandlers{tracking: jobtracking.New(jobtracking.NewQueriesRepository(queries, pool))}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/tracking/pipeline", auth.RequireAuth(iss, testVersions), h.TrackingPipeline)
+	app.Get("/api/v1/me/tracking/pipeline", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{trackingHandlers: h}))
 
 	t.Run("counts applications by stage", func(t *testing.T) {
 		req := httptest.NewRequest(fiber.MethodGet, "/api/v1/me/tracking/pipeline", nil)
@@ -141,7 +142,7 @@ func TestMyPipelineEndpoint(t *testing.T) {
 		// read a count of nothing without telling it apart from a key the server forgot.
 		var sum int64
 		for _, s := range userjob.Stages {
-			n, ok := body.Data.Stages[s]
+			n, ok := body.Data.Stages[string(s)]
 			if !ok {
 				t.Errorf("stages is missing %q; every stage key is always present", s)
 			}

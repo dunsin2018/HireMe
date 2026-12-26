@@ -10,8 +10,7 @@ import (
 // Boardless (one public API, no per-tenant board) and multi-company, so it stays in the
 // source facet and takes each posting's company from the API. The v2 jobs endpoint carries
 // every posting's body inline and paginates by page, so there is no per-posting detail
-// request. The portal is large (~85k postings, all sectors), so a full crawl is sizeable —
-// the cron schedule governs how often it runs.
+// request. The portal is large, so a full crawl is sizeable.
 type mycareersfuture struct {
 	http JSONGetter
 }
@@ -29,9 +28,9 @@ func NewMyCareersFuture(c JSONGetter) Source { return mycareersfuture{http: c} }
 
 func (mycareersfuture) Provider() string { return "mycareersfuture" }
 
-func (mycareersfuture) boardless() {}
+func (mycareersfuture) Boardless() {}
 
-func (mycareersfuture) aggregator() {}
+func (mycareersfuture) Aggregator() {}
 
 // mcfPosting is one job from the v2 list, body inline (no detail call).
 type mcfPosting struct {
@@ -48,10 +47,38 @@ type mcfPosting struct {
 	Metadata struct {
 		NewPostingDate string `json:"newPostingDate"`
 	} `json:"metadata"`
+	// Salary is the employer's stated range in Singapore dollars — MyCareersFuture
+	// requires one on every posting, in SGD, overseas roles included.
+	Salary struct {
+		Minimum float64 `json:"minimum"`
+		Maximum float64 `json:"maximum"`
+		Type    struct {
+			SalaryType string `json:"salaryType"`
+		} `json:"type"`
+	} `json:"salary"`
+}
+
+// mcfSalaryPeriod maps MyCareersFuture's salary type onto HireMeToday's salary_period. An
+// unrecognised type maps to "" and the salary is dropped rather than published against a guessed
+// period.
+func mcfSalaryPeriod(t string) string {
+	switch t {
+	case "Monthly":
+		return "month"
+	case "Annually", "Yearly":
+		return "year"
+	case "Daily":
+		return "day"
+	case "Hourly":
+		return "hour"
+	default:
+		return ""
+	}
 }
 
 func (s mycareersfuture) Fetch(ctx context.Context, _ CompanyEntry) ([]Job, error) {
 	var jobs []Job
+	seen := make(map[string]bool)
 	for page := 0; page < mcfMaxPages; page++ {
 		var resp struct {
 			Results []mcfPosting `json:"results"`
@@ -72,7 +99,10 @@ func (s mycareersfuture) Fetch(ctx context.Context, _ CompanyEntry) ([]Job, erro
 			break
 		}
 		for _, p := range resp.Results {
-			if job, ok := p.toJob(); ok {
+			// Offset pages can overlap as the live catalogue changes. Keep the first
+			// usable row so one identity cannot race through the parallel save workers.
+			if job, ok := p.toJob(); ok && !seen[job.ExternalID] {
+				seen[job.ExternalID] = true
 				jobs = append(jobs, job)
 			}
 		}
@@ -85,7 +115,7 @@ func (s mycareersfuture) Fetch(ctx context.Context, _ CompanyEntry) ([]Job, erro
 
 // toJob maps an inline posting to a Job, returning ok=false for an unusable posting (no
 // uuid, which would collide on the dedup key, or no company which would break the slug).
-// The public job page is keyed by uuid (verified to resolve).
+// The public job page is keyed by uuid.
 func (p mcfPosting) toJob() (Job, bool) {
 	if p.UUID == "" || p.PostedCompany.Name == "" {
 		return Job{}, false
@@ -94,7 +124,7 @@ func (p mcfPosting) toJob() (Job, bool) {
 	if p.Address.IsOverseas && p.Address.OverseasCountry != "" {
 		location = p.Address.OverseasCountry
 	}
-	return Job{
+	job := Job{
 		ExternalID:  p.UUID,
 		URL:         fmt.Sprintf(mcfJobURL, p.UUID),
 		Title:       p.Title,
@@ -103,5 +133,12 @@ func (p mcfPosting) toJob() (Job, bool) {
 		Description: sanitizeHTML(p.Description),
 		Remote:      isRemote(p.Title),
 		PostedAt:    parseDate(p.Metadata.NewPostingDate),
-	}, true
+	}
+	if period := mcfSalaryPeriod(p.Salary.Type.SalaryType); period != "" {
+		salMin, salMax := roundSalaryPart(p.Salary.Minimum), roundSalaryPart(p.Salary.Maximum)
+		if salMin != nil || salMax != nil {
+			job.SalaryMin, job.SalaryMax, job.SalaryCurrency, job.SalaryPeriod = salMin, salMax, "SGD", period
+		}
+	}
+	return job, true
 }

@@ -8,19 +8,14 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
-// countingClient records what the probers deliberately throw away. A prober turns every
-// transport failure into ("", 0, nil) — "no such board" — which is right for a dead host and
-// wrong for a platform that refused to answer. Because the error never reaches probeAll, its
-// all-probes-failed guard can never fire for those probers: they do not fail, they report
-// absence. So the transport is the last place that still knows the difference, and it counts
-// it here.
-//
-// This matters more than it sounds. A harvest run against a rate-limiting platform otherwise
-// ends with a confident "found=N" that is short by an unknown amount, indistinguishable from
-// a run that genuinely found nothing new.
+// countingClient records what the probers deliberately throw away. A prober turns every transport
+// failure into ("", 0, nil), which is right for a dead host and wrong for a platform that refused to
+// answer. That error never reaches probeAll, so its all-probes-failed guard cannot fire; the transport
+// is the last place that knows the difference. Without it, a run against a rate-limiting platform ends
+// with a confident "found=N" that is short by an unknown amount.
 type countingClient struct {
 	inner httpClient
 	mu    sync.Mutex
@@ -34,17 +29,16 @@ func newCountingClient(inner httpClient) *countingClient {
 	return &countingClient{inner: inner}
 }
 
-// record classifies one transport outcome. Only a 429 is a refusal: it is the one status that
-// unambiguously means "the platform is there and is declining". Every other status is the
-// platform answering — a 404, or a 503, which reads like a refusal but is not one. Traffit
-// answers an unknown tenant with 503 and a live board with 200, so counting it turned a run
-// where every candidate was simply absent into "refused=15467, nothing written, exit 1".
-// Anything that is not an HTTP status at all — a timeout, a DNS failure, a closed connection
-// — is a dead host, which is neither refused nor answered.
+// record classifies one transport outcome. Only a 429 is a refusal. Any other status is the platform
+// answering, including a 503: Traffit answers an unknown tenant with 503, and counting it turned an
+// all-absent run into "refused=15467". A body past the size cap was answered too: a prober may count
+// the postings in the part that was read. A non-HTTP failure (timeout, DNS, closed connection) is a
+// dead host, neither refused nor answered.
 func (c *countingClient) record(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err == nil {
+	var tooLarge *sources.BodyTooLargeError
+	if err == nil || errors.As(err, &tooLarge) {
 		c.answeredN++
 		return
 	}
@@ -71,9 +65,16 @@ func (c *countingClient) answered() int {
 	return c.answeredN
 }
 
-// refusalsDominated reports whether a run was mostly turned away rather than answered. Such a
-// run is not a harvest that found little; it is a harvest that did not happen, and reporting
-// it as the former is how a truncated board file gets committed.
+// reset forgets what has been counted so far. A seedless run discovers through the same client
+// (Common Crawl answers by the hundred), and those answers would outvote the platform's refusals.
+func (c *countingClient) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refusedN, c.answeredN = 0, 0
+}
+
+// refusalsDominated reports whether a run was mostly turned away rather than answered. Such a run
+// did not happen, and reporting it as a harvest that found little gets a truncated board file committed.
 func refusalsDominated(refused, answered int) bool {
 	return refused > 0 && refused > answered
 }
@@ -118,4 +119,11 @@ func (c *countingClient) PostJSONWithHeaders(ctx context.Context, url string, he
 	err := c.inner.PostJSONWithHeaders(ctx, url, headers, body, v)
 	c.record(err)
 	return err
+}
+
+// boardGone reports whether err is the platform saying the thing asked for does not exist —
+// the one error a prober may read as "not a board" rather than surface as a probe failure.
+func boardGone(err error) bool {
+	var se *sources.StatusError
+	return errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusGone)
 }

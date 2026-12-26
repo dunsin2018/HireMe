@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -11,9 +10,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
 )
 
 // fakeProfileRepo is a userprofile.Repository that returns canned rows and records the
@@ -28,31 +29,66 @@ type profileUpsert struct {
 	Seniorities         []string
 	ExcludedSkills      []string
 	ExcludedSources     []string
-	ExcludedCompanies   []string
+	JobLanguages        []string
 	LocationPreferences json.RawMessage
 }
 
 type fakeProfileRepo struct {
 	getRet    userprofile.Profile
 	getErr    error
+	getFn     func() (userprofile.Profile, error)
+	createErr error
+	creates   int
 	upsertRet userprofile.Profile
 	upserted  profileUpsert
 	delErr    error
+
+	excluded, unexcluded []string
+	excludeRet           userprofile.Profile
+	excludeErr           error
+
+	titles    []string
+	titlesSet bool
 }
 
 func (f *fakeProfileRepo) Get(context.Context, int64) (userprofile.Profile, error) {
+	if f.getFn != nil {
+		return f.getFn()
+	}
 	return f.getRet, f.getErr
 }
-func (f *fakeProfileRepo) Upsert(_ context.Context, userID int64, specializations, skills, seniorities, excludedSkills, excludedSources, excludedCompanies []string, locationPreferences json.RawMessage) (userprofile.Profile, error) {
-	f.upserted = profileUpsert{UserID: userID, Specializations: specializations, Skills: skills, Seniorities: seniorities, ExcludedSkills: excludedSkills, ExcludedSources: excludedSources, ExcludedCompanies: excludedCompanies, LocationPreferences: locationPreferences}
+
+func (f *fakeProfileRepo) CreateIfAbsent(ctx context.Context, userID int64, specializations, skills, seniorities, excludedSkills, excludedSources, jobLanguages []string, locationPreferences json.RawMessage) (userprofile.Profile, error) {
+	f.creates++
+	if f.createErr != nil {
+		return userprofile.Profile{}, f.createErr
+	}
+	return f.Upsert(ctx, userID, specializations, skills, seniorities, excludedSkills, excludedSources, jobLanguages, locationPreferences)
+}
+func (f *fakeProfileRepo) Upsert(_ context.Context, userID int64, specializations, skills, seniorities, excludedSkills, excludedSources, jobLanguages []string, locationPreferences json.RawMessage) (userprofile.Profile, error) {
+	f.upserted = profileUpsert{UserID: userID, Specializations: specializations, Skills: skills, Seniorities: seniorities, ExcludedSkills: excludedSkills, ExcludedSources: excludedSources, JobLanguages: jobLanguages, LocationPreferences: locationPreferences}
 	return f.upsertRet, nil
 }
 
-// UpsertIfUnchanged is exercised by userprofile's own tests (MergeSkills' retry loop);
-// no handler here calls MergeSkills, so this fake just satisfies the interface.
-func (f *fakeProfileRepo) UpsertIfUnchanged(_ context.Context, userID int64, specializations, skills, seniorities, excludedSkills, excludedSources, excludedCompanies []string, locationPreferences json.RawMessage, _ time.Time) (userprofile.Profile, error) {
-	f.upserted = profileUpsert{UserID: userID, Specializations: specializations, Skills: skills, Seniorities: seniorities, ExcludedSkills: excludedSkills, ExcludedSources: excludedSources, ExcludedCompanies: excludedCompanies, LocationPreferences: locationPreferences}
+// UpsertIfUnchanged records the merged partial update just as Upsert records a full save.
+func (f *fakeProfileRepo) UpsertIfUnchanged(_ context.Context, userID int64, specializations, skills, seniorities, excludedSkills, excludedSources, jobLanguages []string, locationPreferences json.RawMessage, _ time.Time) (userprofile.Profile, error) {
+	f.upserted = profileUpsert{UserID: userID, Specializations: specializations, Skills: skills, Seniorities: seniorities, ExcludedSkills: excludedSkills, ExcludedSources: excludedSources, JobLanguages: jobLanguages, LocationPreferences: locationPreferences}
 	return f.upsertRet, nil
+}
+func (f *fakeProfileRepo) ExcludeCompany(_ context.Context, _ int64, slug string, _ int32) (userprofile.Profile, error) {
+	f.excluded = append(f.excluded, slug)
+	return f.excludeRet, f.excludeErr
+}
+func (f *fakeProfileRepo) UnexcludeCompany(_ context.Context, _ int64, slug string) (userprofile.Profile, error) {
+	f.unexcluded = append(f.unexcluded, slug)
+	return f.excludeRet, f.excludeErr
+}
+func (f *fakeProfileRepo) SetTitles(_ context.Context, userID int64, titles []string) (userprofile.Profile, error) {
+	f.titles, f.titlesSet = titles, true
+	f.getRet.Titles = titles // a later read sees the write
+	p := f.getRet
+	p.UserID = userID
+	return p, nil
 }
 func (f *fakeProfileRepo) Delete(context.Context, int64) error { return f.delErr }
 
@@ -68,9 +104,13 @@ func profileApp(t *testing.T, repo *fakeProfileRepo) (*fiber.App, string) {
 	h := &profileHandlers{userProfile: userprofile.New(repo)}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	g := auth.RequireAuth(iss, testVersions)
-	app.Get("/me/profile", g, h.GetProfile)
-	app.Put("/me/profile", g, h.PutProfile)
-	app.Delete("/me/profile", g, h.DeleteProfile)
+	contract := newContract(contractHandlers{profileHandlers: h})
+	app.Get("/api/v1/me/profile", g, contract)
+	app.Put("/api/v1/me/profile", g, contract)
+	app.Delete("/api/v1/me/profile", g, contract)
+	app.Post("/api/v1/me/profile/excluded-companies", g, contract)
+	app.Delete("/api/v1/me/profile/excluded-companies/:company_slug", g, contract)
+	app.Put("/api/v1/me/profile/titles", g, contract)
 	return app, token
 }
 
@@ -78,9 +118,9 @@ func doProfile(t *testing.T, app *fiber.App, method, body, token string) *http.R
 	t.Helper()
 	var r *http.Request
 	if body == "" {
-		r = httptest.NewRequestWithContext(context.Background(), method, "/me/profile", nil)
+		r = httptest.NewRequestWithContext(context.Background(), method, "/api/v1/me/profile", nil)
 	} else {
-		r = httptest.NewRequestWithContext(context.Background(), method, "/me/profile", strings.NewReader(body))
+		r = httptest.NewRequestWithContext(context.Background(), method, "/api/v1/me/profile", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 	}
 	if token != "" {
@@ -108,13 +148,16 @@ func TestPutProfile_ValidationErrors(t *testing.T) {
 		body string
 		want int
 	}{
-		{"empty specializations", `{"specializations":[],"skills":["go"]}`, fiber.StatusBadRequest},
+		{"missing lists", `{}`, fiber.StatusBadRequest},
+		{"missing skills", `{"specializations":[]}`, fiber.StatusBadRequest},
+		{"missing specializations", `{"skills":[]}`, fiber.StatusBadRequest},
+		{"null skills", `{"specializations":[],"skills":null}`, fiber.StatusBadRequest},
+		{"null specializations", `{"specializations":null,"skills":[]}`, fiber.StatusBadRequest},
 		{"unknown specialization", `{"specializations":["wizardry"],"skills":["go"]}`, fiber.StatusBadRequest},
 		// One past userprofile.MaxSpecializations. The set below the cap is exercised by
 		// TestPutProfile_AcceptsSpecializationsUpToTheCap — a cap only holds if both sides
 		// of it are checked.
 		{"too many specializations", `{"specializations":["backend","frontend","fullstack","mobile","devops","sre","qa","security","hardware","embedded","blockchain"],"skills":["go"]}`, fiber.StatusBadRequest},
-		{"empty skills", `{"specializations":["backend"],"skills":[]}`, fiber.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -211,7 +254,7 @@ func TestPutProfile_EchoesExcludedSkills(t *testing.T) {
 	}
 }
 
-func TestPutProfile_SavesAndEchoesExcludedSourcesAndCompanies(t *testing.T) {
+func TestPutProfile_SavesExcludedSourcesAndReportsLegacyCompaniesIgnored(t *testing.T) {
 	ret := userprofile.Profile{UserID: 1, Specializations: []string{"backend"}, Skills: []string{"go"}, ExcludedSources: []string{"greenhouse"}, ExcludedCompanies: []string{"acme"}}
 	repo := &fakeProfileRepo{upsertRet: ret}
 	app, token := profileApp(t, repo)
@@ -224,11 +267,11 @@ func TestPutProfile_SavesAndEchoesExcludedSourcesAndCompanies(t *testing.T) {
 	if strings.Join(repo.upserted.ExcludedSources, ",") != "greenhouse" {
 		t.Errorf("excluded_sources upserted = %v, want [greenhouse] (normalized)", repo.upserted.ExcludedSources)
 	}
-	if strings.Join(repo.upserted.ExcludedCompanies, ",") != "acme" {
-		t.Errorf("excluded_companies upserted = %v, want [acme] (normalized)", repo.upserted.ExcludedCompanies)
-	}
 	var got struct {
 		Data profileResponse `json:"data"`
+		Meta struct {
+			IgnoredFields []string `json:"ignored_fields"`
+		} `json:"meta"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -237,7 +280,10 @@ func TestPutProfile_SavesAndEchoesExcludedSourcesAndCompanies(t *testing.T) {
 		t.Errorf("excluded_sources in response = %v, want [greenhouse]", got.Data.ExcludedSources)
 	}
 	if strings.Join(got.Data.ExcludedCompanies, ",") != "acme" {
-		t.Errorf("excluded_companies in response = %v, want [acme]", got.Data.ExcludedCompanies)
+		t.Errorf("excluded_companies in response = %v, want the stored [acme]", got.Data.ExcludedCompanies)
+	}
+	if strings.Join(got.Meta.IgnoredFields, ",") != "excluded_companies" {
+		t.Errorf("meta.ignored_fields = %v, want [excluded_companies]", got.Meta.IgnoredFields)
 	}
 }
 
@@ -259,27 +305,6 @@ func TestPutProfile_RejectsTooManyExcludedSources(t *testing.T) {
 	}
 	if repo.upserted.UserID != 0 {
 		t.Error("repo.Upsert should not be called past the excluded-sources cap")
-	}
-}
-
-func TestPutProfile_RejectsTooManyExcludedCompanies(t *testing.T) {
-	repo := &fakeProfileRepo{}
-	app, token := profileApp(t, repo)
-	companies := make([]string, 201)
-	for i := range companies {
-		companies[i] = "company" + strconv.Itoa(i)
-	}
-	body, err := json.Marshal(map[string]any{"specializations": []string{"backend"}, "skills": []string{"go"}, "excluded_companies": companies})
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	resp := doProfile(t, app, fiber.MethodPut, string(body), token)
-	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusBadRequest {
-		t.Errorf("status = %d, want 400", resp.StatusCode)
-	}
-	if repo.upserted.UserID != 0 {
-		t.Error("repo.Upsert should not be called past the excluded-companies cap")
 	}
 }
 
@@ -444,5 +469,103 @@ func TestDeleteProfile_Idempotent(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != fiber.StatusNoContent {
 		t.Errorf("status = %d, want 204", resp.StatusCode)
+	}
+}
+
+func TestPutProfile_AcceptsIncompleteProfile(t *testing.T) {
+	for _, body := range []string{
+		`{"specializations":[],"skills":[]}`,
+		`{"specializations":["backend"],"skills":[]}`,
+		`{"specializations":[],"skills":["go"]}`,
+		`{"specializations":[],"skills":[],"location_preferences":{"work_modes":["remote"]}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			repo := &fakeProfileRepo{}
+			app, token := profileApp(t, repo)
+			resp := doProfile(t, app, fiber.MethodPut, body, token)
+			defer resp.Body.Close()
+			if resp.StatusCode != fiber.StatusOK {
+				t.Fatalf("status = %d, want 200 for incomplete profile", resp.StatusCode)
+			}
+			if repo.upserted.UserID == 0 {
+				t.Fatal("incomplete profile was not persisted")
+			}
+		})
+	}
+}
+
+func TestPutProfile_JobLanguages(t *testing.T) {
+	repo := &fakeProfileRepo{upsertRet: userprofile.Profile{JobLanguages: []string{"en", "ru"}}}
+	app, token := profileApp(t, repo)
+	resp := doProfile(t, app, fiber.MethodPut, `{"specializations":[],"skills":[],"job_languages":[" EN ","ru","en"]}`, token)
+	defer resp.Body.Close()
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if strings.Join(repo.upserted.JobLanguages, ",") != "en,ru" {
+		t.Fatalf("languages = %v", repo.upserted.JobLanguages)
+	}
+	var body struct {
+		Data struct {
+			JobLanguages []string `json:"job_languages"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(body.Data.JobLanguages, ",") != "en,ru" {
+		t.Fatalf("response languages = %v", body.Data.JobLanguages)
+	}
+}
+
+func TestPutProfile_RejectsMalformedJobLanguage(t *testing.T) {
+	repo := &fakeProfileRepo{}
+	app, token := profileApp(t, repo)
+	resp := doProfile(t, app, fiber.MethodPut, `{"specializations":[],"skills":[],"job_languages":["English"]}`, token)
+	defer resp.Body.Close()
+	if resp.StatusCode != fiber.StatusBadRequest || repo.upserted.UserID != 0 {
+		t.Fatalf("status = %d, persisted = %v", resp.StatusCode, repo.upserted)
+	}
+}
+
+// profileResponse is the profile as the API serves it, for the tests to decode.
+type profileResponse struct {
+	Specializations     []string                    `json:"specializations"`
+	Skills              []string                    `json:"skills"`
+	Seniorities         []string                    `json:"seniorities"`
+	ExcludedSkills      []string                    `json:"excluded_skills"`
+	ExcludedSources     []string                    `json:"excluded_sources"`
+	JobLanguages        []string                    `json:"job_languages"`
+	ExcludedCompanies   []string                    `json:"excluded_companies"`
+	Titles              []string                    `json:"titles"`
+	LocationPreferences json.RawMessage             `json:"location_preferences"`
+	DerivedLocation     *derivedLocation            `json:"derived_location"`
+	CV                  *resumeextract.Professional `json:"cv"`
+	CreatedAt           *time.Time                  `json:"created_at"`
+	UpdatedAt           *time.Time                  `json:"updated_at"`
+}
+
+// The stored block goes out byte for byte, as it did before the contract: an old shape —
+// a field nothing reads any more, a value of an unexpected type — is passed through, not a
+// 500 and not trimmed to what the contract names.
+func TestGetProfile_PassesAnOldStoredLocationShapeThrough(t *testing.T) {
+	stored := `{"work_modes":"remote","legacy_radius_km":50}`
+	ret := userprofile.Profile{UserID: 1, Specializations: []string{"backend"}, Skills: []string{"go"}, LocationPreferences: json.RawMessage(stored)}
+	app, token := profileApp(t, &fakeProfileRepo{getRet: ret})
+	resp := doProfile(t, app, fiber.MethodGet, "", token)
+	defer resp.Body.Close()
+	if resp.StatusCode != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	var got struct {
+		Data struct {
+			LocationPreferences json.RawMessage `json:"location_preferences"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if string(got.Data.LocationPreferences) != stored {
+		t.Errorf("location_preferences = %s, want %s unchanged", got.Data.LocationPreferences, stored)
 	}
 }

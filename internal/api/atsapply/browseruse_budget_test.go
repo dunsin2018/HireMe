@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/autoapply"
+	"github.com/strelov1/freehire/internal/application/autoapply"
 )
 
 // Measured 2026-09-15 across every cloud run this deployment has made. The useful ones — the

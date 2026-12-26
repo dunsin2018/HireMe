@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
 )
 
 // fakeSuggestionResume is a mentorSuggestionResume returning a canned StructureForSeed

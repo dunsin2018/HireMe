@@ -40,6 +40,16 @@ func TestClassify(t *testing.T) {
 			wantReason:  "http_gone",
 		},
 		{
+			// nodesk.co and cryptocurrencyjobs.co keep an expired posting up under 200.
+			name:     "expired nodesk posting",
+			status:   200,
+			finalURL: "https://nodesk.co/remote-jobs/acme-account-manager/",
+			body: `<p>Looks like this career opportunity is no longer available. We know this
+isn't what you were hoping for.</p>` + healthyBody,
+			wantVerdict: Expired,
+			wantReason:  "expired_body",
+		},
+		{
 			name:        "redirect to error url",
 			status:      200,
 			finalURL:    "https://boards.example.com/jobs/123?error=true",
@@ -68,6 +78,20 @@ func TestClassify(t *testing.T) {
 			status:      200,
 			finalURL:    "https://remoteok.com/remote-jobs/123",
 			body:        "This job post is closed and the position is probably filled. Please do not apply.",
+			wantVerdict: Expired,
+			wantReason:  "expired_body",
+		},
+		{
+			// djinni serves a removed posting as a healthy 200 whose only death signal is
+			// this alert, rendered with the template's own indentation around it.
+			name:     "djinni inactive-ad banner",
+			status:   200,
+			finalURL: "https://djinni.co/jobs/797771-digital-design-fpga-engineer/",
+			body: `<div class="alert alert-secondary" role="alert">
+      <div class="fw-medium">
+        The job ad is no longer active
+      </div>
+      <div>Look at the current <a href="/jobs/?primary_keyword=FPGA">FPGA jobs</a></div>`,
 			wantVerdict: Expired,
 			wantReason:  "expired_body",
 		},

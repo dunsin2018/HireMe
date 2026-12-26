@@ -48,11 +48,11 @@ func (r *fakeRepo) GetByUserID(_ context.Context, userID int64) (Account, error)
 	return acc, nil
 }
 
-func (r *fakeRepo) ListPending(_ context.Context) ([]Account, error) {
-	var out []Account
+func (r *fakeRepo) ListPending(_ context.Context) ([]PendingAccount, error) {
+	var out []PendingAccount
 	for _, acc := range r.accounts {
 		if acc.Status == StatusPending && acc.EmailConfirmed() {
-			out = append(out, acc)
+			out = append(out, PendingAccount{Account: acc, Website: r.companies[acc.CompanySlug].website})
 		}
 	}
 	return out, nil
@@ -219,6 +219,38 @@ func TestClaim_MintsANewSlugForAnUnknownCompany(t *testing.T) {
 	}
 	if acc.CompanyName != "Brand New Co" {
 		t.Errorf("company_name = %q, want the claimant's own typed name for a brand-new company", acc.CompanyName)
+	}
+}
+
+func TestClaimBySlug_UsesTheCataloguesCompany(t *testing.T) {
+	repo := newFakeRepo()
+	repo.aliases["acme-corp"] = "acme"
+	repo.companies["acme"] = struct{ name, website string }{name: "Acme Inc."}
+	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
+
+	// A retired alias resolves to the canonical company, like a typed name does.
+	acc, err := s.ClaimBySlug(context.Background(), 1, "acme-corp", "hr@acme.test")
+	if err != nil {
+		t.Fatalf("ClaimBySlug: %v", err)
+	}
+	if acc.CompanySlug != "acme" || acc.CompanyName != "Acme Inc." {
+		t.Errorf("account = %+v, want the catalogue's acme / Acme Inc.", acc)
+	}
+}
+
+func TestClaimBySlug_RefusesAnUnknownCompanyAndWebmail(t *testing.T) {
+	repo := newFakeRepo()
+	repo.companies["acme"] = struct{ name, website string }{name: "Acme"}
+	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
+
+	if _, err := s.ClaimBySlug(context.Background(), 1, "ghost", "hr@ghost.test"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown slug err = %v, want ErrInvalid", err)
+	}
+	if _, err := s.ClaimBySlug(context.Background(), 1, "acme", "me@gmail.com"); !errors.Is(err, ErrPublicWebmailDomain) {
+		t.Errorf("webmail err = %v, want ErrPublicWebmailDomain", err)
+	}
+	if len(repo.accounts) != 0 {
+		t.Errorf("accounts = %+v, want none reserved", repo.accounts)
 	}
 }
 
@@ -563,118 +595,5 @@ func TestRevokeAccount_KeepsTheSlugReserved(t *testing.T) {
 	}
 	if _, err := s.Claim(context.Background(), 2, "Acme", "founder@acme.test"); !errors.Is(err, ErrCompanyAlreadyClaimed) {
 		t.Errorf("err = %v, want ErrCompanyAlreadyClaimed — a revoked slug must not be self-service claimable", err)
-	}
-}
-
-func TestUpdateCompanyProfile_AppliesThePatchForAnActiveAccount(t *testing.T) {
-	repo := newFakeRepo()
-	repo.companies["acme"] = struct{ name, website string }{name: "Acme", website: "https://acme.test"}
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@acme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	if _, err := s.ConfirmClaim(context.Background(), 1, "654321"); err != nil {
-		t.Fatalf("ConfirmClaim: %v", err)
-	}
-
-	tagline := "We build things"
-	if _, err := s.UpdateCompanyProfile(context.Background(), 1, CompanyProfilePatch{Tagline: &tagline}); err != nil {
-		t.Fatalf("UpdateCompanyProfile: %v", err)
-	}
-	if len(repo.profilePatches) != 1 || repo.profilePatches[0].Tagline == nil || *repo.profilePatches[0].Tagline != tagline {
-		t.Errorf("profilePatches = %+v, want one patch carrying the tagline", repo.profilePatches)
-	}
-}
-
-func TestUpdateCompanyProfile_RefusesAPendingAccount(t *testing.T) {
-	repo := newFakeRepo()
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@notacme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	if _, err := s.ConfirmClaim(context.Background(), 1, "654321"); err != nil {
-		t.Fatalf("ConfirmClaim: %v", err)
-	}
-
-	tagline := "We build things"
-	if _, err := s.UpdateCompanyProfile(context.Background(), 1, CompanyProfilePatch{Tagline: &tagline}); !errors.Is(err, ErrNotActive) {
-		t.Fatalf("err = %v, want ErrNotActive", err)
-	}
-	if len(repo.profilePatches) != 0 {
-		t.Error("a refused edit must not reach the repository")
-	}
-}
-
-func TestMyAccount_ReturnsAPendingAccountWithoutRefusing(t *testing.T) {
-	repo := newFakeRepo()
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@notacme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	acc, err := s.MyAccount(context.Background(), 1)
-	if err != nil {
-		t.Fatalf("MyAccount: %v, want no error for a pending account", err)
-	}
-	if acc.Status != StatusPending {
-		t.Errorf("status = %q, want pending", acc.Status)
-	}
-}
-
-func TestMyAccount_ReportsErrNotFoundForNoAccount(t *testing.T) {
-	repo := newFakeRepo()
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.MyAccount(context.Background(), 1); !errors.Is(err, ErrNotFound) {
-		t.Errorf("err = %v, want ErrNotFound", err)
-	}
-}
-
-func TestActiveAccount_RefusesAPendingAccount(t *testing.T) {
-	repo := newFakeRepo()
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@acme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	if _, err := s.ActiveAccount(context.Background(), 1); !errors.Is(err, ErrNotActive) {
-		t.Errorf("err = %v, want ErrNotActive for a pending account", err)
-	}
-}
-
-func TestActiveAccount_RefusesARevokedAccount(t *testing.T) {
-	repo := newFakeRepo()
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@acme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	if _, err := s.RevokeAccount(context.Background(), 1); err != nil {
-		t.Fatalf("RevokeAccount: %v", err)
-	}
-	if _, err := s.ActiveAccount(context.Background(), 1); !errors.Is(err, ErrNotActive) {
-		t.Errorf("err = %v, want ErrNotActive for a revoked account", err)
-	}
-}
-
-func TestActiveAccount_ReturnsAnActiveAccount(t *testing.T) {
-	repo := newFakeRepo()
-	repo.companies["acme"] = struct{ name, website string }{name: "Acme", website: "https://acme.test"}
-	s := New(repo, newFakeCodeIssuer(), &fakeClaimMailer{}, nil, nil)
-
-	if _, err := s.Claim(context.Background(), 1, "Acme", "hr@acme.test"); err != nil {
-		t.Fatalf("Claim: %v", err)
-	}
-	if _, err := s.ConfirmClaim(context.Background(), 1, "654321"); err != nil {
-		t.Fatalf("ConfirmClaim: %v", err)
-	}
-	acc, err := s.ActiveAccount(context.Background(), 1)
-	if err != nil {
-		t.Fatalf("ActiveAccount: %v", err)
-	}
-	if acc.CompanySlug != "acme" {
-		t.Errorf("company_slug = %q, want acme", acc.CompanySlug)
 	}
 }

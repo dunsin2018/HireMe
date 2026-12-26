@@ -2,14 +2,16 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/search/search"
-	"github.com/dunsin2018/HireMe/internal/search/suggest"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/suggest"
 )
 
 type fakeSearcher struct {
@@ -24,9 +26,12 @@ func (f *fakeSearcher) Search(_ context.Context, p search.SearchParams) (search.
 }
 
 func searchApp(s searcher) *fiber.App {
-	h := &searchHandlers{search: s}
+	return searchHandlerApp(&searchHandlers{search: s})
+}
+
+func searchHandlerApp(h *searchHandlers) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/jobs/search", h.SearchJobs)
+	app.Get("/api/v1/jobs/search", newContract(contractHandlers{searchHandlers: h}))
 	return app
 }
 
@@ -42,7 +47,7 @@ func doGet(t *testing.T, app *fiber.App, target string) (int, map[string]any) {
 
 func TestSearchJobs_DisabledReturns503(t *testing.T) {
 	app := searchApp(nil) // search not configured
-	status, _ := doGet(t, app, "/jobs/search?q=go")
+	status, _ := doGet(t, app, "/api/v1/jobs/search?q=go")
 	if status != fiber.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", status)
 	}
@@ -50,14 +55,20 @@ func TestSearchJobs_DisabledReturns503(t *testing.T) {
 
 func TestSearchJobs_PassesParamsAndShapesResponse(t *testing.T) {
 	fake := &fakeSearcher{res: search.SearchResult{
-		Hits:  []search.JobDocument{{ID: 1, Job: jobview.Job{PublicSlug: "go-dev-acme-x", Title: "Go Dev"}}},
+		Hits: []search.JobDocument{{
+			ID: 1, SourceType: "ats",
+			Job: jobview.Job{PublicSlug: "go-dev-acme-x", Title: "Go Dev"},
+		}},
 		Total: 5,
 	}}
 	app := searchApp(fake)
 
-	status, body := doGet(t, app, "/jobs/search?q=golang&limit=10&offset=20&seniority=senior&regions=eu")
+	status, body := doGet(t, app, "/api/v1/jobs/search?q=golang&limit=10&offset=20&seniority=senior&regions=latam")
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
+	}
+	if sourceType := body["data"].([]any)[0].(map[string]any)["source_type"]; sourceType != "ats" {
+		t.Fatalf("source_type = %v, want ats from the index", sourceType)
 	}
 
 	// Params mapped onto SearchParams.
@@ -71,7 +82,7 @@ func TestSearchJobs_PassesParamsAndShapesResponse(t *testing.T) {
 	if !ok {
 		t.Fatalf("Filter = %#v, want [][]string", fake.got.Filter)
 	}
-	if !filterHas(groups, `enrichment.seniority = "senior"`) || !filterHas(groups, `regions = "eu"`) {
+	if !filterHas(groups, `enrichment.seniority = "senior"`) || !filterHas(groups, `regions = "latam"`) {
 		t.Errorf("Filter missing facets: %#v", groups)
 	}
 
@@ -98,7 +109,7 @@ func TestSearchJobs_DeepPaginationRejected(t *testing.T) {
 	app := searchApp(fake)
 
 	// offset+limit past the window must be refused before the backend is touched.
-	status, body := doGet(t, app, "/jobs/search?offset=10000&limit=100")
+	status, body := doGet(t, app, "/api/v1/jobs/search?offset=10000&limit=100")
 	if status != fiber.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", status)
 	}
@@ -115,7 +126,7 @@ func TestSearchJobs_PaginationAtWindowBoundaryAllowed(t *testing.T) {
 	app := searchApp(fake)
 
 	// offset+limit exactly at the window is still allowed and reaches the backend.
-	status, _ := doGet(t, app, "/jobs/search?offset=9900&limit=100")
+	status, _ := doGet(t, app, "/api/v1/jobs/search?offset=9900&limit=100")
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -124,10 +135,31 @@ func TestSearchJobs_PaginationAtWindowBoundaryAllowed(t *testing.T) {
 	}
 }
 
+type deadlineSearcher struct {
+	deadline time.Time
+}
+
+func (s *deadlineSearcher) Search(ctx context.Context, _ search.SearchParams) (search.SearchResult, error) {
+	s.deadline, _ = ctx.Deadline()
+	return search.SearchResult{}, context.DeadlineExceeded
+}
+
+func TestSearchJobs_BoundsBackendWorkAndReportsTimeout(t *testing.T) {
+	fake := &deadlineSearcher{}
+	started := time.Now()
+	status, body := doGet(t, searchApp(fake), "/api/v1/jobs/search?q=go")
+	if status != fiber.StatusServiceUnavailable || body["error"] != "search is busy, try again shortly" {
+		t.Fatalf("status = %d, body = %v, want a temporary search failure", status, body)
+	}
+	if fake.deadline.Before(started) || fake.deadline.After(time.Now().Add(8*time.Second)) {
+		t.Fatalf("search deadline = %v, want a deadline within eight seconds", fake.deadline)
+	}
+}
+
 func TestSearchJobs_BackendErrorMaps500(t *testing.T) {
-	fake := &fakeSearcher{err: context.DeadlineExceeded}
+	fake := &fakeSearcher{err: errors.New("search backend failed")}
 	app := searchApp(fake)
-	status, _ := doGet(t, app, "/jobs/search?q=go")
+	status, _ := doGet(t, app, "/api/v1/jobs/search?q=go")
 	if status != fiber.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", status)
 	}
@@ -137,7 +169,7 @@ func TestSearchJobs_ExcludeAndAndMode(t *testing.T) {
 	fake := &fakeSearcher{}
 	app := searchApp(fake)
 
-	doGet(t, app, "/jobs/search?seniority=senior&seniority_exclude=junior&skills=go&skills=react&skills_mode=and")
+	doGet(t, app, "/api/v1/jobs/search?seniority=senior&seniority_exclude=junior&skills=go&skills=react&skills_mode=and")
 
 	groups, ok := fake.got.Filter.([][]string)
 	if !ok {
@@ -181,7 +213,7 @@ func TestSearchJobs_DefaultSortIsPostedAtForEmptyQuery(t *testing.T) {
 	app := searchApp(fake)
 
 	// No query text, no sort → freshest by posting date first.
-	if status, _ := doGet(t, app, "/jobs/search"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if len(fake.got.Sort) != 1 || fake.got.Sort[0] != "posted_at:desc" {
@@ -189,7 +221,7 @@ func TestSearchJobs_DefaultSortIsPostedAtForEmptyQuery(t *testing.T) {
 	}
 
 	// Text query, no sort → relevance (nil sort).
-	if status, _ := doGet(t, app, "/jobs/search?q=golang"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search?q=golang"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if fake.got.Sort != nil {
@@ -197,7 +229,7 @@ func TestSearchJobs_DefaultSortIsPostedAtForEmptyQuery(t *testing.T) {
 	}
 
 	// Explicit sort always wins, q or not — and created_at is still accepted.
-	if status, _ := doGet(t, app, "/jobs/search?q=golang&sort=created_at&order=asc"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search?q=golang&sort=created_at&order=asc"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if len(fake.got.Sort) != 1 || fake.got.Sort[0] != "created_at:asc" {
@@ -213,7 +245,7 @@ func TestSearchJobs_ReportsIgnoredParams(t *testing.T) {
 	// The query still runs — old links and saved searches must keep working —
 	// but the response has to say the param was dropped, or an unfiltered
 	// result set reads as a real answer about Italy.
-	status, body := doGet(t, app, "/jobs/search?country=it")
+	status, body := doGet(t, app, "/api/v1/jobs/search?country=it")
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -229,11 +261,39 @@ func TestSearchJobs_ReportsIgnoredParams(t *testing.T) {
 	}
 }
 
+func TestSearchJobs_ReportsIgnoredValues(t *testing.T) {
+	fake := &fakeSearcher{}
+	app := searchApp(fake)
+
+	// `foo` is no work mode, so the filter narrows to nothing and `total: 0` would
+	// read as an empty market. The filter still receives it — the report describes
+	// the answer, it does not change it.
+	status, body := doGet(t, app, "/api/v1/jobs/search?work_mode=foo")
+	if status != fiber.StatusOK {
+		t.Fatalf("status = %d, want 200", status)
+	}
+	if fake.got.Filter == nil {
+		t.Error("Filter = nil, want the unknown value still applied")
+	}
+	meta, _ := body["meta"].(map[string]any)
+	values, _ := meta["ignored_values"].(map[string]any)
+	got, _ := values["work_mode"].([]any)
+	if len(got) != 1 || got[0] != "foo" {
+		t.Errorf("meta.ignored_values = %v, want {work_mode: [foo]}", meta["ignored_values"])
+	}
+
+	_, body = doGet(t, app, "/api/v1/jobs/search?work_mode=remote")
+	meta, _ = body["meta"].(map[string]any)
+	if _, present := meta["ignored_values"]; present {
+		t.Errorf("meta.ignored_values = %v, want the key absent on a clean request", meta["ignored_values"])
+	}
+}
+
 func TestSearchJobs_QFieldsRestrictsSearchableAttributes(t *testing.T) {
 	fake := &fakeSearcher{}
 	app := searchApp(fake)
 
-	status, body := doGet(t, app, "/jobs/search?q=systems&q_fields=title")
+	status, body := doGet(t, app, "/api/v1/jobs/search?q=systems&q_fields=title")
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -248,11 +308,34 @@ func TestSearchJobs_QFieldsRestrictsSearchableAttributes(t *testing.T) {
 	}
 }
 
+func TestSearchJobs_QPrefixOnlyWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		url  string
+		want bool
+	}{
+		{"/api/v1/jobs/search?q=data+eng&q_prefix=true", true},
+		{"/api/v1/jobs/search?q=data+engineer", false},
+	} {
+		fake := &fakeSearcher{}
+		status, body := doGet(t, searchApp(fake), tc.url)
+		if status != fiber.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", tc.url, status)
+		}
+		if fake.got.Prefix != tc.want {
+			t.Errorf("%s: Prefix = %v, want %v", tc.url, fake.got.Prefix, tc.want)
+		}
+		meta, _ := body["meta"].(map[string]any)
+		if _, present := meta["ignored_params"]; present {
+			t.Errorf("%s: meta.ignored_params = %v, want q_prefix read", tc.url, meta["ignored_params"])
+		}
+	}
+}
+
 func TestSearchJobs_QFieldsAbsentLeavesAllFieldsSearchable(t *testing.T) {
 	fake := &fakeSearcher{}
 	app := searchApp(fake)
 
-	doGet(t, app, "/jobs/search?q=golang")
+	doGet(t, app, "/api/v1/jobs/search?q=golang")
 	if fake.got.QFields != nil {
 		t.Errorf("QFields = %v, want nil when q_fields is absent", fake.got.QFields)
 	}
@@ -262,7 +345,7 @@ func TestSearchJobs_UnrecognizedQFieldsIsReportedAndAppliesNoRestriction(t *test
 	fake := &fakeSearcher{}
 	app := searchApp(fake)
 
-	status, body := doGet(t, app, "/jobs/search?q=systems&q_fields=salary")
+	status, body := doGet(t, app, "/api/v1/jobs/search?q=systems&q_fields=salary")
 	if status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
@@ -286,7 +369,7 @@ func TestSearchJobs_CleanQueryReportsNothingIgnored(t *testing.T) {
 
 	// Transport params belong to the handler rather than to the filter
 	// vocabulary; a well-formed query must not accuse them of anything.
-	_, body := doGet(t, app, "/jobs/search?q=go&limit=10&offset=0&sort=posted_at&order=asc&countries=it")
+	_, body := doGet(t, app, "/api/v1/jobs/search?q=go&limit=10&offset=0&sort=posted_at&order=asc&countries=it")
 
 	meta, _ := body["meta"].(map[string]any)
 	if _, present := meta["ignored_params"]; present {
@@ -303,7 +386,7 @@ func TestSearchJobs_ViewCountSortDefaultsToDescending(t *testing.T) {
 	fake := &fakeSearcher{}
 	app := searchApp(fake)
 
-	if status, _ := doGet(t, app, "/jobs/search?sort=view_count"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search?sort=view_count"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if len(fake.got.Sort) != 1 || fake.got.Sort[0] != "view_count:desc" {
@@ -311,7 +394,7 @@ func TestSearchJobs_ViewCountSortDefaultsToDescending(t *testing.T) {
 	}
 
 	// Ascending is reachable, so "least viewed first" needs no separate parameter.
-	if status, _ := doGet(t, app, "/jobs/search?sort=view_count&order=asc"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search?sort=view_count&order=asc"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if len(fake.got.Sort) != 1 || fake.got.Sort[0] != "view_count:asc" {
@@ -320,7 +403,7 @@ func TestSearchJobs_ViewCountSortDefaultsToDescending(t *testing.T) {
 
 	// It ranks by a stored figure, so it survives query text rather than yielding to
 	// relevance the way an unrecognised value would.
-	if status, _ := doGet(t, app, "/jobs/search?q=golang&sort=view_count"); status != fiber.StatusOK {
+	if status, _ := doGet(t, app, "/api/v1/jobs/search?q=golang&sort=view_count"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	if len(fake.got.Sort) != 1 || fake.got.Sort[0] != "view_count:desc" {

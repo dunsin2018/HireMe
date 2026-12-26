@@ -9,10 +9,10 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // companyInfoString reads a string value by key out of the stored company_info
@@ -130,7 +130,7 @@ func TestRefreshCompanyFacetsLeavesYCFacets(t *testing.T) {
 		t.Fatalf("upsert yc: %v", err)
 	}
 
-	if _, err := q.RefreshCompanyFacets(ctx, RefreshCompanyFacetsParams{}); err != nil {
+	if _, err := q.refreshCompanyFacets(ctx, refreshCompanyFacetsParams{}); err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 

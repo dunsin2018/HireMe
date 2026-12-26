@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  RECENT_PULL_REQUEST_LIMIT,
-  assembleEntries,
-  assertUsable,
-  serializeSnapshot,
-} from './build-contributors.mjs';
+import { RECENT_PULL_REQUEST_LIMIT, assembleEntries, assertUsable, serializeSnapshot } from './build-contributors.mjs';
 
 const author = (login, over = {}) => ({
   login,
@@ -19,7 +14,7 @@ const pr = (login, number, mergedAt, over = {}) => ({
   number,
   title: `pull request ${number}`,
   mergedAt,
-  url: `https://github.com/dunsin2018/HireMe/pull/${number}`,
+  url: `https://github.com/strelov1/freehire/pull/${number}`,
 });
 
 const issue = (login, createdAt, over = {}) => ({
@@ -75,10 +70,10 @@ describe('assembleEntries', () => {
   // commit to restate the same history, so the detail is bounded and the totals are not.
   it('keeps only the most recent pull requests, newest first, but counts them all', () => {
     const many = Array.from({ length: RECENT_PULL_REQUEST_LIMIT + 5 }, (_, i) =>
-      pr('dunsin2018', i + 1, `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00Z`),
+      pr('strelov1', i + 1, `2026-01-${String(i + 1).padStart(2, '0')}T00:00:00Z`),
     );
 
-    const entry = find(assembleEntries({ pullRequests: many, issues: [], admins: [] }), 'dunsin2018');
+    const entry = find(assembleEntries({ pullRequests: many, issues: [], admins: [] }), 'strelov1');
 
     expect(entry.mergedPullRequests).toBe(RECENT_PULL_REQUEST_LIMIT + 5);
     expect(entry.recentPullRequests).toHaveLength(RECENT_PULL_REQUEST_LIMIT);
@@ -87,12 +82,12 @@ describe('assembleEntries', () => {
 
   it('marks an admin collaborator as a maintainer and everyone else as a contributor', () => {
     const entries = assembleEntries({
-      pullRequests: [pr('dunsin2018', 1, '2026-01-01T00:00:00Z'), pr('aleganza', 2, '2026-01-02T00:00:00Z')],
+      pullRequests: [pr('strelov1', 1, '2026-01-01T00:00:00Z'), pr('aleganza', 2, '2026-01-02T00:00:00Z')],
       issues: [],
-      admins: ['dunsin2018'],
+      admins: ['strelov1'],
     });
 
-    expect(find(entries, 'dunsin2018').role).toBe('maintainer');
+    expect(find(entries, 'strelov1').role).toBe('maintainer');
     expect(find(entries, 'aleganza').role).toBe('contributor');
   });
 
@@ -102,7 +97,7 @@ describe('assembleEntries', () => {
     const entries = assembleEntries({
       pullRequests: [pr('Strelov1', 1, '2026-01-01T00:00:00Z')],
       issues: [],
-      admins: ['dunsin2018'],
+      admins: ['strelov1'],
     });
 
     expect(find(entries, 'Strelov1').role).toBe('maintainer');
@@ -234,10 +229,6 @@ describe('serializeSnapshot', () => {
       }).at(0),
     );
 
-    expect(JSON.parse(serializeSnapshot(entries)).people.map((p) => p.login)).toEqual([
-      'ada',
-      'Bea',
-      'cy',
-    ]);
+    expect(JSON.parse(serializeSnapshot(entries)).people.map((p) => p.login)).toEqual(['ada', 'Bea', 'cy']);
   });
 });

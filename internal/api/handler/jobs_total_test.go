@@ -5,11 +5,11 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/catalogstats"
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/ingest/catalogstats"
+	"github.com/strelov1/freehire/internal/platform/cache"
 )
 
-// The list's meta.total is the most-quoted number hireme publishes — the /about strip,
+// The list's meta.total is the most-quoted number HireMeToday publishes — the /about strip,
 // the /open page and every API consumer read it. It must be the exact published count
 // when one exists, and must still answer when nothing does.
 func TestOpenJobTotal_PrefersThePublishedSnapshot(t *testing.T) {

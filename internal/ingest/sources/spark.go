@@ -21,8 +21,8 @@ const (
 	sparkPageSize   = 100
 	// sparkMaxPages bounds the page walk well above any single workspace's postings.
 	sparkMaxPages = 100
-	// sparkActive is the vacancyStatusId marking a live posting (the platform's status enum
-	// is Upcoming=10, Active=20, Closed=30, Discarded=40, Expired=50); anything else is skipped.
+	// sparkActive is the vacancyStatusId marking a live posting (the status enum is Upcoming=10,
+	// Active=20, Closed=30, Discarded=40, Expired=50); anything else is skipped.
 	sparkActive = 20
 )
 
@@ -58,7 +58,7 @@ func (s spark) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 			break // partial: keep what earlier pages yielded
 		}
 		for _, it := range resp.Items {
-			if it.VacancyStatusID != sparkActive {
+			if it.VacancyStatusID != sparkActive || sparkStandingApplication(it.Name) {
 				continue
 			}
 			mode := sparkMode(it.Fields)
@@ -121,4 +121,9 @@ func sparkMode(fields map[string]string) string {
 // page resolves by id alone, so the slug is cosmetic; a best-effort rendering suffices.
 func sparkSlug(name string) string {
 	return strings.Join(strings.Fields(name), "-")
+}
+
+func sparkStandingApplication(title string) bool {
+	title = strings.ReplaceAll(strings.ToLower(strings.TrimSpace(title)), "’", "'")
+	return strings.HasPrefix(title, "didn't see the right role?")
 }

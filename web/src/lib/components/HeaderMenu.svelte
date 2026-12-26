@@ -2,27 +2,31 @@
   import { page } from '$app/state';
   import { afterNavigate } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { Menu, X, Sun, Moon, CircleUser, SquarePlus, ShieldCheck, LogOut, LogIn } from '@lucide/svelte';
-  import { isAuthenticated, currentUser, logout as doLogout } from '$lib/auth.svelte';
-  import { promptSignIn } from '$lib/signin';
-  import { themeStore } from '$lib/theme.svelte';
-  import { lockScroll, unlockScroll } from '$lib/scrollLock';
-  import { openedOverlay, closedOverlay } from '$lib/headerOverlay';
-  import { cn } from '$lib/ui';
+  import { toPath } from '#lib/pathname.js';
+  import { Menu, X, Sun, Moon, SquarePlus, ShieldCheck, LogOut, LogIn } from '@lucide/svelte';
+  import { isAuthenticated, currentUser, logout as doLogout } from '#lib/auth.svelte.js';
+  import { promptLogin } from '#lib/signin.js';
+  import { themeStore } from '#lib/theme.svelte.js';
+  import { lockScroll, unlockScroll } from '#lib/ui/index.js';
+  import { openedOverlay, closedOverlay } from '#lib/headerOverlay.js';
+  import { cn } from '#lib/ui/index.js';
+  import { menuNav } from '#lib/actions/menuNav.js';
   import BrandMark from './BrandMark.svelte';
   import GithubStars from './GithubStars.svelte';
   import NotificationBell from './NotificationBell.svelte';
   import HeaderProfileMenu from './HeaderProfileMenu.svelte';
-  import { ensureAccountSetupLoaded, setupOutstanding } from '$lib/accountSetup.svelte';
-  import { ProviderIcon } from '$lib/ui';
-  import { NAV } from '$lib/siteNav';
-  import { accountLinks } from '$lib/headerAccountLinks';
+  import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
+  import { ensureAccountSetupLoaded, setupOutstanding } from '#lib/accountSetup.svelte.js';
+  import { MATCHES_LINK, NAV } from '#lib/siteNav.js';
+  import { PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS, PUBLIC_MATCHES } from '$app/env/public';
+  import { hiremeFeatureEnabled, matchesEnabled } from '#lib/features.js';
+  import { isAccountArea } from '#lib/shellLayout.js';
 
   // This menu carries the site nav and the theme toggle on every viewport; on
-  // mobile it additionally carries the signed-in account items and the auth
+  // mobile it additionally carries the workspace switcher and the auth
   // action (Sign in/Log out) — on desktop those live in HeaderProfileMenu, the
   // bar's separate profile trigger, so Log out is reachable without scrolling
-  // past the whole site nav first (openspec/changes/split-header-profile-menu).
+  // past the whole site nav first (openspec/changes/archive/2026-09-16-split-header-profile-menu).
   //
   // Two layouts from one markup: on mobile the panel is a full-screen drawer
   // (own top bar · scrollable sectioned links · pinned bottom action bar); on
@@ -41,14 +45,13 @@
   const linkClass = (href: string) =>
     cn(rowBase, isActive(href) ? 'font-medium text-foreground' : 'text-muted-foreground');
   // Shared icon-button treatment for this component's own bar controls
-  // (Discord, menu) — HeaderProfileMenu defines its own copy for its trigger.
+  // (menu) — HeaderProfileMenu defines its own copy for its trigger.
   const iconButton =
     'size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
   // The theme button only renders inside the open panel (client-only), so no
   // SSR mounted-guard is needed — read the store directly.
   const isDark = $derived(themeStore.isDark);
-  const email = $derived(currentUser()?.email ?? '');
   const isModerator = $derived(currentUser()?.role === 'moderator');
 
   // Static nav (always shown) and the signed-in account items (shown only when
@@ -59,6 +62,7 @@
 
   // About and Open are rendered on their own at the foot of the list, so their
   // glyphs are lifted out of NAV here rather than spelled a second time.
+  const matchesOn = matchesEnabled({ PUBLIC_MATCHES });
   const AboutIcon = NAV.about.icon;
   const OpenIcon = NAV.open.icon;
 
@@ -77,8 +81,10 @@
   // too, but only there and only above 640px — this is where it is always reachable.
   const navLinks = [
     NAV.collections,
-    NAV.talent,
+    NAV.events,
+    ...(hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS }, 'TALENT_RECRUITER_ACCESS') ? [NAV.talent] : []),
     NAV.howItWorks,
+    NAV.tools,
     NAV.cvTailoring,
     NAV.jobNotifications,
     NAV.analytics,
@@ -101,6 +107,11 @@
     return () => unlockScroll();
   });
 
+  // Inside /my the visitor came to work: the project's own links (stars) and the
+  // setup nudge (Profile already carries the checklist) step out of the bar there. Both
+  // stay in the drawer.
+  const inAccount = $derived(isAccountArea(page.url.pathname));
+
   function closeSelf() {
     open = false;
   }
@@ -113,8 +124,9 @@
     return () => closedOverlay(closeSelf);
   });
 
-  afterNavigate(() => {
-    open = false;
+  afterNavigate(({ shallow }) => {
+    // SvelteKit 3 fires this for shallow routing too; a URL write is not a page change.
+    if (!shallow) open = false;
   });
 
   function onWindowClick(e: MouseEvent) {
@@ -123,7 +135,7 @@
 
   function signIn() {
     open = false;
-    promptSignIn();
+    promptLogin();
   }
 
   function logout() {
@@ -132,10 +144,7 @@
   }
 </script>
 
-<svelte:window
-  onclick={onWindowClick}
-  onkeydown={(e) => e.key === 'Escape' && (open = false)}
-/>
+<svelte:window onclick={onWindowClick} onkeydown={(e) => e.key === 'Escape' && (open = false)} />
 
 <!-- Theme toggle: reused across layouts, in the mobile bottom bar and, on
      desktop, inline at the end of the link list. Auth action: reused only on
@@ -179,15 +188,17 @@
 {/snippet}
 
 <div class="relative flex items-center gap-1" bind:this={root}>
-  <!-- Desktop bar order: GitHub stars, Discord, then the visitor's OWN two controls —
+  <!-- Desktop bar order: GitHub stars, then the visitor's OWN two controls —
        the bell and profile/sign-in — then the menu button pinned to the far right. The
        bell used to sit ahead of the project's links, which put two icons about the site
        between it and the account it notifies about. On mobile the two about the site
        collapse into the drawer (below) and the two that are the visitor's stay: the
        bell is how they learn something happened, and it cannot be a tap deeper than
        the menu that would tell them. -->
-  <GithubStars class="hidden sm:inline-flex" />
+  {#if !inAccount}
+    <GithubStars outline class="hidden sm:inline-flex" />
 
+  {/if}
 
   <NotificationBell />
 
@@ -197,7 +208,7 @@
 
   <button
     type="button"
-    aria-label={setupOutstanding() > 0 ? 'Menu — account setup unfinished' : 'Menu'}
+    aria-label={setupOutstanding() > 0 && !inAccount ? 'Menu — account setup unfinished' : 'Menu'}
     aria-haspopup="menu"
     aria-expanded={open}
     onclick={(e) => {
@@ -228,10 +239,8 @@
          The screen-reader equivalent is in this button's aria-label, not an sr-only span
          in here: an aria-label REPLACES an element's contents as its accessible name, so
          a span would have been silently unreadable. -->
-    {#if isAuthenticated() && !open && setupOutstanding() > 0}
-      <span
-        class="absolute right-1.5 top-1.5 size-2 rounded-full bg-brand ring-2 ring-background"
-        aria-hidden="true"
+    {#if isAuthenticated() && !open && !inAccount && setupOutstanding() > 0}
+      <span class="absolute right-1.5 top-1.5 size-2 rounded-full bg-brand ring-2 ring-background" aria-hidden="true"
       ></span>
     {/if}
   </button>
@@ -239,6 +248,8 @@
   {#if open}
     <div
       role="menu"
+      aria-label="Menu"
+      {@attach menuNav({ onclose: closeSelf })}
       class="z-50 bg-background
              max-sm:fixed max-sm:inset-0 max-sm:flex max-sm:flex-col
              sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:max-h-[80vh] sm:w-64 sm:overflow-y-auto sm:rounded-md sm:border sm:border-border sm:py-1 sm:shadow-lg"
@@ -247,10 +258,11 @@
       <div class="flex h-14 shrink-0 items-center justify-between border-b border-border px-4 sm:hidden">
         <span class="flex items-center gap-2 text-sm font-semibold tracking-tight">
           <BrandMark />
-          hireme
+          HireMeToday
         </span>
         <button
           type="button"
+          role="menuitem"
           aria-label="Close menu"
           onclick={() => (open = false)}
           class="inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
@@ -260,12 +272,29 @@
       </div>
 
       <!-- Middle: scrollable, sectioned links. -->
-      <div class="max-sm:flex-1 max-sm:overflow-y-auto max-sm:px-2 max-sm:pb-3">
+      <div class="max-sm:flex-1 max-sm:overflow-y-auto max-sm:overscroll-contain max-sm:px-2 max-sm:pb-3">
+        {#if matchesOn}
+          <a
+            href={resolve(MATCHES_LINK.href)}
+            role="menuitem"
+            onclick={() => (open = false)}
+            class={linkClass(MATCHES_LINK.href)}
+            aria-current={isActive(MATCHES_LINK.href) ? 'page' : undefined}
+          >
+            <MATCHES_LINK.icon class="size-4 shrink-0" />
+            {MATCHES_LINK.label}
+          </a>
+        {/if}
         <!-- Primary destinations pinned to the top, then a divider before the
              signed-in personal items and the rest of the site nav. -->
         {#each primaryLinks as link (link.href)}
           {@const Icon = link.icon}
-          <a href={resolve(link.href)} role="menuitem" onclick={() => (open = false)} class={linkClass(link.href)}>
+          <a
+            href={resolve(toPath(link.href))}
+            role="menuitem"
+            onclick={() => (open = false)}
+            class={linkClass(link.href)}
+          >
             <Icon class="size-4 shrink-0" />
             {link.label}
           </a>
@@ -273,34 +302,15 @@
         <div class="my-1 h-px bg-border"></div>
 
         <!-- Mobile-only: the account section moved to HeaderProfileMenu on desktop
-             (openspec/changes/split-header-profile-menu), so this stays scoped to
+             (openspec/changes/archive/2026-09-16-split-header-profile-menu), so this stays scoped to
              the drawer via sm:hidden rather than removed — the mobile drawer's
-             markup and item list are otherwise unchanged. accountLinks — the
-             personal items in the same order as the account sidebar (Profile is
-             rendered separately just above them, so the full run reads Profile ·
-             Activity · Tracking · Inbox · …) — is shared with HeaderProfileMenu's
-             desktop panel via $lib/headerAccountLinks, so the two cannot drift
-             apart. "Submit a job" below is a create action, split off from the
+             markup is otherwise unchanged. The account entry is the same
+             WorkspaceSwitcher HeaderProfileMenu's desktop panel renders, so a phone and a
+             laptop offer the same way into each workspace. "Submit a job" below is a create action, split off from the
              "My submissions" reading item it used to sit next to. -->
         <div class="sm:hidden">
           {#if isAuthenticated()}
-            <a
-              href={resolve('/my/profile')}
-              role="menuitem"
-              onclick={() => (open = false)}
-              class={linkClass('/my/profile')}
-              title={email}
-            >
-              <CircleUser class="size-4 shrink-0" />
-              Profile
-            </a>
-            {#each accountLinks as link (link.href)}
-              {@const Icon = link.icon}
-              <a href={resolve(link.href)} role="menuitem" onclick={() => (open = false)} class={linkClass(link.href)}>
-                <Icon class="size-4 shrink-0" />
-                {link.label}
-              </a>
-            {/each}
+            <WorkspaceSwitcher rowClass={rowBase} onselect={() => (open = false)} />
 
             <!-- Create/action items, split off from the account reading items above. -->
             <div class="my-1 h-px bg-border"></div>
@@ -325,7 +335,12 @@
 
         {#each navLinks as link (link.href)}
           {@const Icon = link.icon}
-          <a href={resolve(link.href)} role="menuitem" onclick={() => (open = false)} class={linkClass(link.href)}>
+          <a
+            href={resolve(toPath(link.href))}
+            role="menuitem"
+            onclick={() => (open = false)}
+            class={linkClass(link.href)}
+          >
             <Icon class="size-4 shrink-0" />
             {link.label}
           </a>
@@ -367,7 +382,7 @@
 
       <!-- Mobile-only: GitHub + theme + auth pinned to the bottom of the drawer. -->
       <div class="shrink-0 border-t border-border p-2 sm:hidden">
-        <GithubStars variant="row" class={cn(rowBase, 'text-muted-foreground')} />
+        <GithubStars variant="row" outline class={cn(rowBase, 'text-muted-foreground')} />
         {@render themeButton()}
         {@render authButton()}
       </div>

@@ -1,21 +1,13 @@
 package classify
 
 import (
+	"html"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/wordmatch"
+	"github.com/strelov1/freehire/internal/dict/wordmatch"
 )
 
-// descriptionSeniorityPhrases maps a seniority grade to intent-anchored phrases
-// that signal it in a job description, checked in precedence order (highest grade
-// first, mirroring seniorityOrder). Unlike the title aliases — short, role-focused,
-// safe as bare whole words — these are tuned for PRECISION in long prose: a bare
-// "senior"/"lead"/"head of"/"staff" matches incidental text ("senior management",
-// "lead the team", "report to the head of product", "our staff"), so every phrase
-// is anchored to an unambiguous grade statement. Matching uses wordmatch, so a
-// phrase only fires on word boundaries ("as a lead" never matches "as a leading
-// provider", "technical lead" never matches "technical leadership"). The detector
-// emits nothing on a weak signal and never infers a grade from a years figure.
+// descriptionSeniorityPhrases maps a seniority grade to intent-anchored phrases that signal it in a job description, checked highest grade first (mirroring seniorityOrder). Tuned for PRECISION in long prose: a bare "senior"/"lead"/"head of"/"staff" matches incidental text ("senior management", "lead the team", "our staff"), so every phrase anchors an unambiguous grade statement. Word boundaries keep "as a lead" off "as a leading provider". The detector emits nothing on a weak signal and never infers a grade from a years figure.
 var descriptionSeniorityPhrases = []struct {
 	grade   string
 	phrases []string
@@ -54,17 +46,7 @@ var descriptionSeniorityPhrases = []struct {
 	}},
 }
 
-// descriptionNonTechPhrases maps a confidently non-technical category to
-// role-statement phrases that signal it in a job description, checked in order
-// (first match wins). Like the seniority phrases — and unlike the bare title
-// aliases — these are tuned for PRECISION in long prose: a bare "sales"/"support"
-// matches incidental text ("work with our sales team", "our support engineers"),
-// so every phrase is a full role noun. Anchors that could shadow a technical role
-// are deliberately absent: there is no loose "hiring a sales" (it would fire on
-// "sales engineer"), and the management phrases name only administrative roles —
-// engineering/product/project/data manager forms are never listed, because those
-// are technical categories, not `management`. Matching uses wordmatch on word
-// boundaries. Values are the vocab.NonTechCategories members.
+// descriptionNonTechPhrases maps a confidently non-technical category to role-statement phrases, checked in order (first match wins). Tuned for PRECISION like the seniority phrases: a bare "sales"/"support" matches incidental text ("work with our sales team"), so every phrase is a full role noun. Anchors that could shadow a technical role are absent: no loose "hiring a sales" (it would fire on "sales engineer"), and the manager phrases name only back-office roles, never engineering/product/project/data manager. Each manager phrase resolves the function it names, as the title dictionary files it ("Office Manager" is `operations`, "HR Manager" `hr`); "general manager" names no function and is absent. Values are vocab.NonTechCategories members.
 var descriptionNonTechPhrases = []struct {
 	category string
 	phrases  []string
@@ -82,20 +64,15 @@ var descriptionNonTechPhrases = []struct {
 	{"support", []string{
 		"customer support representative", "customer support specialist",
 		"customer success manager", "customer success specialist",
-		"support representative", "help desk technician", "help desk specialist",
+		"support representative",
+		// No help desk phrase: the help desk is `it_support`, a technical category,
+		// and this detector resolves only non-technical ones.
 	}},
-	{"management", []string{
-		"office manager", "operations manager", "general manager", "hr manager",
-	}},
+	{"operations", []string{"office manager", "operations manager"}},
+	{"hr", []string{"hr manager"}},
 }
 
-// NonTechFromDescription derives a confidently non-technical category
-// (vocab.NonTechCategories) from a job description's prose, returning "" when no
-// anchored non-technical role statement is present. It resolves ONLY non-technical
-// categories — a technical role yields "" — and never guesses: it is the
-// lowest-priority category source (after the structured signal and the title
-// dictionary), so it only fills a category the title left empty, feeding the
-// AI-enrichment cost gate without risking a technical job's enrichment.
+// NonTechFromDescription derives a confidently non-technical category (vocab.NonTechCategories) from a job description's prose, "" when no anchored role statement is present. A technical role yields "". It is the lowest-priority category source (after the structured signal and the title dictionary): it only fills a category the title left empty, feeding the AI-enrichment cost gate without risking a technical job's enrichment.
 func NonTechFromDescription(desc string) string {
 	lower := strings.ToLower(desc)
 	for _, c := range descriptionNonTechPhrases {
@@ -111,15 +88,71 @@ func NonTechFromDescription(desc string) string {
 // SeniorityFromDescription derives a seniority grade from a job description's prose,
 // returning "" when no anchored grade statement is present. It is the lower-priority
 // seniority source (after the title dictionary), so it only fills a value the title
-// left empty. Values are from vocab.SeniorityValues.
+// left empty. Values are from vocab.SeniorityValues. An entry grade a mentoring verb
+// governs is passed over (notMentored).
 func SeniorityFromDescription(desc string) string {
 	lower := strings.ToLower(desc)
 	for _, g := range descriptionSeniorityPhrases {
+		boundary := wordmatch.UnicodeBoundary
+		if g.grade == "junior" || g.grade == "intern" {
+			boundary = notMentored
+		}
 		for _, p := range g.phrases {
-			if wordmatch.Contains(lower, p, wordmatch.UnicodeBoundary) {
+			if wordmatch.Contains(lower, p, boundary) {
 				return g.grade
 			}
 		}
 	}
 	return ""
+}
+
+// mentorVerbs are the words that make an entry grade the people a role looks after rather than the role itself ("serves as a guide and mentor for junior-level software development engineers" is not a junior role). Every senior posting that mentors says so, so the guard reads only the two entry grades.
+var mentorVerbs = []string{
+	// No "mentorship": the noun is a benefit the role receives ("we offer mentorship in
+	// this entry-level position"), not a role it plays.
+	"mentor", "mentors", "mentoring", "mentored",
+	"coach", "coaches", "coaching", "coached",
+	"guide", "guides", "guiding", "guided",
+	"supervise", "supervises", "supervising", "supervised",
+	"teach", "teaches", "teaching", "taught",
+}
+
+// mentorWindow is how far before a grade phrase a mentoring verb still governs it.
+const mentorWindow = 40
+
+// clauseBreaks end the stretch a mentoring verb governs: sentence punctuation, a line
+// break, and the block-level tags a list item or paragraph opens and closes with. An
+// inline tag ("mentor <strong>junior-level</strong> engineers") is not one.
+var clauseBreaks = []string{".", ";", "!", "?", "\n", "<li", "</li", "<p", "</p", "<br", "<div", "</div"}
+
+// notMentored is wordmatch.UnicodeBoundary that also refuses a match a mentoring verb
+// governs: one within mentorWindow bytes before it, with no clauseBreaks between them.
+func notMentored(s string, start, end int) bool {
+	if !wordmatch.UnicodeBoundary(s, start, end) {
+		return false
+	}
+	lo := max(0, start-mentorWindow)
+	for lo > 0 && wordByte(s[lo-1]) { // never start the window inside a word
+		lo--
+	}
+	// Decoded first, so an entity's own semicolon ("mentor&nbsp;junior-level") is not
+	// taken for a clause break.
+	before := html.UnescapeString(s[lo:start])
+	for _, b := range clauseBreaks {
+		if i := strings.LastIndex(before, b); i >= 0 {
+			before = before[i+len(b):]
+		}
+	}
+	for _, v := range mentorVerbs {
+		if wordmatch.Contains(before, v, wordmatch.UnicodeBoundary) {
+			return false
+		}
+	}
+	return true
+}
+
+// wordByte reports whether b can sit inside a word: an ASCII letter or digit, or a byte
+// of a multi-byte rune. Anything else (a space, the "&" and ";" of an entity) ends one.
+func wordByte(b byte) bool {
+	return b >= 0x80 || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }

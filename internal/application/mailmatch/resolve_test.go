@@ -53,7 +53,7 @@ func TestResolve(t *testing.T) {
 	})
 
 	t.Run("unresolvable email is TierNone", func(t *testing.T) {
-		email := Email{Subject: "Jane, we've received your resume"}
+		email := Email{Subject: "Ilya, we've received your resume"}
 		m := Resolve(email, candidates)
 		if m.Tier != TierNone {
 			t.Fatalf("got tier=%v, want TierNone", m.Tier)

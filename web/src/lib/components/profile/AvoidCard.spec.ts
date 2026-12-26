@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UserProfile } from '$lib/types';
+import type { UserProfile } from '#lib/types.js';
 import AvoidCard from './AvoidCard.svelte';
 
 const baseProfile: UserProfile = {
@@ -10,6 +10,8 @@ const baseProfile: UserProfile = {
   excluded_skills: ['java'],
   excluded_sources: ['greenhouse'],
   excluded_companies: ['acme'],
+  titles: [],
+  job_languages: [],
   location_preferences: null,
   derived_location: null,
   cv: null,
@@ -29,7 +31,7 @@ const { avoidSkill, unavoidSkill, avoidSource, unavoidSource, avoidCompany, unav
   }));
 
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
-vi.mock('$lib/profile.svelte', () => ({
+vi.mock('#lib/profile.svelte.js', () => ({
   profileStore: {
     get profile() {
       return baseProfile;
@@ -45,14 +47,17 @@ vi.mock('$lib/profile.svelte', () => ({
 
 // Both dictionary fetches are real network in production; stubbed here so the pickers'
 // mount effects resolve instantly with no candidates to search.
-vi.mock('$lib/skillDictionary', () => ({ loadSkillDistribution }));
-vi.mock('$lib/sourceDictionary', () => ({
+vi.mock('#lib/skillDictionary.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/skillDictionary.js')>()),
+  loadSkillDistribution,
+}));
+vi.mock('#lib/sourceDictionary.js', () => ({
   loadSourceDistribution: vi.fn().mockResolvedValue([]),
 }));
 // Only companySearch is stubbed (real network in production); dynamicLabel is real so
 // the fallback-label behavior (raw slug vs. resolved name) is exercised as written.
-vi.mock('$lib/facets', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/facets')>()),
+vi.mock('#lib/facets.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#lib/facets.js')>()),
   companySearch: vi.fn().mockResolvedValue([]),
 }));
 
@@ -90,7 +95,7 @@ describe('AvoidCard', () => {
     expect(onProfileChanged).toHaveBeenCalledTimes(1);
   });
 
-  it('notifies onProfileChanged after un-avoiding a company succeeds', async () => {
+  it('restores a company through the store, which syncs the alert itself', async () => {
     const onProfileChanged = vi.fn();
     render(AvoidCard, { props: { onProfileChanged } });
 
@@ -98,7 +103,7 @@ describe('AvoidCard', () => {
     await fireEvent.click(screen.getByTitle('Acme', { exact: true }));
 
     expect(unavoidCompany).toHaveBeenCalledWith('acme');
-    expect(onProfileChanged).toHaveBeenCalledTimes(1);
+    expect(onProfileChanged).not.toHaveBeenCalled();
   });
 
   it('does not notify onProfileChanged when the save fails', async () => {

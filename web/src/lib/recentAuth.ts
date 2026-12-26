@@ -1,11 +1,15 @@
-import { api } from '$lib/api';
+import { api } from '#lib/api.js';
 
-const verifierKey = 'hireme.reauth.verifier';
-const returnKey = 'hireme.reauth.return';
-const draftKey = 'hireme.reauth.draft';
-const expiryKey = 'hireme.reauth.expires';
+const verifierKey = 'HireMe.reauth.verifier';
+const returnKey = 'HireMe.reauth.return';
+const draftKey = 'HireMe.reauth.draft';
+const expiryKey = 'HireMe.reauth.expires';
+// Which kind of provider trip is out: absent for a re-authentication, 'link' for attaching a
+// provider. Both come back to the one registered web callback (/my/reauth), which reads this
+// to know which exchange the code is for.
+const purposeKey = 'HireMe.reauth.purpose';
 
-export type ReauthReturnPath = '/my/api-keys' | '/my/security';
+export type ReauthReturnPath = '/my/integrations/api-keys' | '/my/api/keys' | '/my/account';
 
 // This module used to be reachable only from a click handler, so it could touch
 // `sessionStorage` bare. `recentAuthExpiry()` broke that: it is read at component INIT,
@@ -14,7 +18,7 @@ export type ReauthReturnPath = '/my/api-keys' | '/my/security';
 //
 // Reading is also not safe in a browser: Safari with site data blocked THROWS on access
 // rather than answering null, which is why `typeof` alone is not the guard. Same shape as
-// autoApplyPauseStorage.ts and cvRefreshOffer.ts.
+// cvRefreshOffer.ts.
 //
 // Every read degrades to "nothing carried, no proof held" — the correct reading on a
 // server and in a locked-down browser alike. Writes deliberately do NOT degrade: see
@@ -47,7 +51,10 @@ export type ReauthDraft =
   | { surface: 'create-api-key'; name: string; days: number; scope: string }
   | { surface: 'revoke-api-key'; keyId: number }
   | { surface: 'revoke-oauth-grant'; grantId: number }
-  | { surface: 'delete-account' };
+  | { surface: 'delete-account' }
+  | { surface: 'change-email'; email: string }
+  | { surface: 'link-provider'; provider: string }
+  | { surface: 'unlink-provider'; provider: string };
 
 /** When the proof obtained by the last provider round trip stops being valid, as the SERVER
  *  stated it — both issuing routes answer with `recent_auth_expires_at`, so this is a
@@ -62,6 +69,22 @@ export function recentAuthExpiry(): Date | null {
   if (!raw) return null;
   const at = Number(raw);
   if (!Number.isFinite(at) || at <= Date.now()) return null;
+  return new Date(at);
+}
+
+/** Record the expiry a direct proof (password or mailed code) was answered with, and return
+ *  it as `recentAuthExpiry` would read it back. Only the parsed instant is kept, as for the
+ *  provider round trip; an unparseable answer records nothing. */
+export function rememberRecentAuthExpiry(answer: string): Date | null {
+  const at = Date.parse(answer);
+  if (!Number.isFinite(at) || at <= Date.now()) return null;
+  // Best effort: the proof cookie is already set, so a storage that refuses the write must
+  // not turn a confirmed identity into a failure.
+  try {
+    sessionStorage.setItem(expiryKey, String(at));
+  } catch {
+    // Private mode or quota: the hint just will not survive a reload.
+  }
   return new Date(at);
 }
 
@@ -85,13 +108,16 @@ function isDraftFor<S extends ReauthDraft['surface']>(
   // real type guard rather than a cast wearing a boolean.
   switch (surface) {
     case 'create-api-key':
-      return (
-        typeof d.name === 'string' && typeof d.days === 'number' && typeof d.scope === 'string'
-      );
+      return typeof d.name === 'string' && typeof d.days === 'number' && typeof d.scope === 'string';
     case 'revoke-api-key':
       return typeof d.keyId === 'number';
     case 'revoke-oauth-grant':
       return typeof d.grantId === 'number';
+    case 'change-email':
+      return typeof d.email === 'string';
+    case 'link-provider':
+    case 'unlink-provider':
+      return typeof d.provider === 'string';
     default:
       // `delete-account` carries nothing but its own name, on purpose: the typed address
       // that arms it is a barrier, not a field to be remembered.
@@ -141,6 +167,19 @@ export async function beginProviderReauthentication(
   returnTo: ReauthReturnPath,
   draft?: ReauthDraft,
 ): Promise<void> {
+  await startProviderTrip(provider, 'reauth', returnTo, draft);
+}
+
+/** Leave for `provider` with PKCE, recording what the return leg needs. Exported for the
+ *  provider-link flow (`providerLink.ts`), which shares this transport but lives in its own
+ *  module: this one is loaded on every page that can ask for confirmation, the link flow
+ *  only on the account page and the callback. */
+export async function startProviderTrip(
+  provider: string,
+  purpose: 'reauth' | 'link',
+  returnTo: ReauthReturnPath,
+  draft?: ReauthDraft,
+): Promise<void> {
   if (!/^[a-z][a-z0-9_-]{1,31}$/.test(provider)) throw new Error('invalid provider');
   const verifierBytes = new Uint8Array(32);
   crypto.getRandomValues(verifierBytes);
@@ -158,12 +197,16 @@ export async function beginProviderReauthentication(
   // otherwise ride along with this one and reopen a surface nobody asked for.
   if (draft) sessionStorage.setItem(draftKey, JSON.stringify(draft));
   else forgetSession(draftKey);
+  // Same rule as the draft: a marker left by an abandoned link trip must not turn a later
+  // re-authentication into a link exchange.
+  if (purpose === 'link') sessionStorage.setItem(purposeKey, purpose);
+  else forgetSession(purposeKey);
   const query = new URLSearchParams({
     platform: 'web',
     code_challenge: challenge,
     code_challenge_method: 'S256',
     callback_target: 'web',
-    purpose: 'reauth',
+    purpose,
   });
   window.location.assign(`/api/v2/auth/oauth/${encodeURIComponent(provider)}/start?${query}`);
 }
@@ -195,5 +238,23 @@ export async function completeProviderReauthentication(code: string): Promise<Re
   }
   const storedTarget = readSession(returnKey);
   forgetSession(returnKey);
-  return storedTarget === '/my/api-keys' ? storedTarget : '/my/security';
+  // '/my/api-keys' is what a tab opened before API keys moved under Integrations stored.
+  if (storedTarget === '/my/api/keys') return storedTarget;
+  if (storedTarget === '/my/integrations/api-keys' || storedTarget === '/my/api-keys') {
+    return '/my/integrations/api-keys';
+  }
+  return '/my/account';
+}
+
+/** Whether the trip coming back to /my/reauth was started by `beginProviderLink`. */
+export function pendingProviderLink(): boolean {
+  return readSession(purposeKey) === 'link';
+}
+
+/** End a provider-link trip: hand back its PKCE verifier (null when none survived) and
+ *  forget everything the trip stored, so nothing outlives it. */
+export function takeProviderLinkTrip(): string | null {
+  const verifier = readSession(verifierKey);
+  for (const key of [verifierKey, purposeKey, returnKey, draftKey]) forgetSession(key);
+  return verifier;
 }

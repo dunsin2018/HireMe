@@ -10,18 +10,22 @@ package linkimport
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/jobhash"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/jobhash"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func startPostgres(t *testing.T) *pgxpool.Pool {
@@ -220,7 +224,15 @@ func TestImport_CollapsesOntoAPostingTheCatalogAlreadyCarries(t *testing.T) {
 		t.Fatalf("seed the crawled posting: %v", err)
 	}
 
-	im := New(pool, q, nil, pageClient{body: jobPostingPage}, nil, nil)
+	var engineCalls atomic.Int32
+	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		engineCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = w.Write([]byte(`{"taskUid":1}`))
+	}))
+	defer engine.Close()
+	im := New(pool, q, search.NewClient(engine.URL, "test"), pageClient{body: jobPostingPage}, nil, nil)
 
 	res, ok, err := im.Import(ctx, pageURL, Board{})
 	if err != nil || !ok {
@@ -253,6 +265,17 @@ func TestImport_CollapsesOntoAPostingTheCatalogAlreadyCarries(t *testing.T) {
 	if queued != 0 {
 		t.Errorf("enrichment queue holds %d rows for the duplicate, want 0 — it never reaches search", queued)
 	}
+	if got := engineCalls.Load(); got != 0 {
+		t.Errorf("duplicate import sent %d direct engine requests instead of using the durable queue", got)
+	}
+	var pending bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM search_delete_outbox o JOIN jobs j ON j.id=o.job_id WHERE j.source='weblink' AND j.external_id=$1)`, pageURL).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if !pending {
+		t.Error("duplicate import did not atomically queue its visibility update")
+	}
+
 }
 
 func TestImport_ABoardIdentityIsNeverCollapsed(t *testing.T) {
@@ -304,4 +327,74 @@ func (b boardServing) Fetch(_ context.Context, e sources.CompanyEntry) ([]source
 		Title:      string(b),
 		Company:    "Acme",
 	}}, nil
+}
+
+// catalogueBoard is an ingest adapter that names the employer the way most real adapters do:
+// from the catalogue entry it was handed (CompanyEntry.Company), not from the posting.
+type catalogueBoard struct{}
+
+func (catalogueBoard) Provider() string { return "recruitee" }
+
+func (catalogueBoard) Fetch(_ context.Context, e sources.CompanyEntry) ([]sources.Job, error) {
+	return []sources.Job{{
+		ExternalID:  "senior-go",
+		URL:         "https://acme.recruitee.com/o/senior-go",
+		Title:       "Senior Go Engineer",
+		Company:     e.Company,
+		Description: "Build the backend.",
+	}}, nil
+}
+
+func TestImport_KeepsTheEmployerACrawlOfTheBoardRecorded(t *testing.T) {
+	// A crawl of a board hands the adapter the catalogue's employer name. Resolving a link to
+	// one of that board's postings must hand it the same name, or the import rewrites the
+	// crawled row's company — and its company_slug — to nothing (HireMe#3913).
+	cases := []struct {
+		name  string
+		link  string
+		known Board
+	}{
+		{"board coverage", "https://acme.recruitee.com/o/senior-go", Board{}},
+		{"a board the caller resolved", "https://careers.acme.test/jobs/senior-go",
+			Board{Source: "recruitee", Board: "acme"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := startPostgres(t)
+			q := db.New(pool)
+			ctx := context.Background()
+
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO boards (provider, board, company, status)
+				VALUES ('recruitee', 'acme', 'Acme Robotics', 'active')`); err != nil {
+				t.Fatalf("seed the board: %v", err)
+			}
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO jobs (source, external_id, url, title, public_slug, company, company_slug)
+				VALUES ('recruitee', 'acme:senior-go', 'https://acme.recruitee.com/o/senior-go',
+				        'Senior Go Engineer', 'senior-go-acme-robotics', 'Acme Robotics', 'acme-robotics')`); err != nil {
+				t.Fatalf("seed the crawled posting: %v", err)
+			}
+
+			im := New(pool, q, nil, pageClient{body: plainPage},
+				map[string]sources.Source{"recruitee": catalogueBoard{}}, nil)
+			res, ok, err := im.Import(ctx, tc.link, tc.known)
+			if err != nil || !ok {
+				t.Fatalf("import = (ok %v, err %v), want the board posting written", ok, err)
+			}
+			if res.CompanySlug != "acme-robotics" {
+				t.Errorf("Result.CompanySlug = %q, want acme-robotics", res.CompanySlug)
+			}
+
+			var company, slug string
+			if err := pool.QueryRow(ctx,
+				`SELECT company, company_slug FROM jobs WHERE source = 'recruitee' AND external_id = 'acme:senior-go'`).
+				Scan(&company, &slug); err != nil {
+				t.Fatalf("read the posting: %v", err)
+			}
+			if company != "Acme Robotics" || slug != "acme-robotics" {
+				t.Errorf("company, company_slug = %q, %q, want the crawl's Acme Robotics, acme-robotics", company, slug)
+			}
+		})
+	}
 }

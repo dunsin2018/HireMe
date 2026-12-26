@@ -11,7 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/api/ojcp"
+	"github.com/strelov1/freehire/internal/api/ojcp"
 )
 
 func manifestApp(t *testing.T, signer *ojcp.Signer) *fiber.App {

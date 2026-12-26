@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/migrate"
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/migrate"
+	"github.com/strelov1/freehire/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // repoRoot is modroot.Find with the test's own failure handling, so this test can Load()

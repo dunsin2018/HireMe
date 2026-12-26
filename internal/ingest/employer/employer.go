@@ -17,10 +17,12 @@ import (
 
 // Account status values. company_accounts.status is CHECK-constrained to exactly these
 // three (migration 0174).
+type Status string
+
 const (
-	StatusPending = "pending"
-	StatusActive  = "active"
-	StatusRevoked = "revoked"
+	StatusPending Status = "pending"
+	StatusActive  Status = "active"
+	StatusRevoked Status = "revoked"
 )
 
 // Sentinel errors, mapped to HTTP statuses by the handler.
@@ -54,18 +56,37 @@ var (
 	ErrMailUnavailable = errors.New("employer: claim-mail delivery is not configured")
 )
 
-// Account is one user's claim on one company, decoupled from the generated db row.
+// Account is one claim on one company, decoupled from the generated db row, as the user
+// reading it acts for it. UserID is always the claimant's — the account's address in the
+// moderator and admin actions. For a member of the company's team (team.go) Member is true
+// and WorkEmail is the member's own address, since that is where the member's vacancies'
+// applications go and what candidates reply to.
 type Account struct {
 	UserID      int64
 	CompanySlug string
 	CompanyName string
 	WorkEmail   string
-	Status      string
+	Member      bool
+	Role        string
+	Status      Status
 	VerifiedAt  *time.Time
 	// EmailConfirmedAt is when the claimant consumed the code mailed to WorkEmail; nil
 	// until then. An unconfirmed claim is invisible to moderators and cannot be activated.
 	EmailConfirmedAt *time.Time
 	CreatedAt        time.Time
+}
+
+const RoleRecruiter = "recruiter"
+
+// AccessRole describes the caller's permissions, including legacy members.
+func (a Account) AccessRole() string {
+	if !a.Member {
+		return "owner"
+	}
+	if a.Role == RoleRecruiter {
+		return RoleRecruiter
+	}
+	return "manager"
 }
 
 // EmailConfirmed reports whether the claimant has proven they can read WorkEmail.
@@ -85,8 +106,10 @@ type Repository interface {
 	// when the user holds none.
 	GetByUserID(ctx context.Context, userID int64) (Account, error)
 	// ListPending is the moderator review queue, oldest first: pending claims whose work
-	// email is confirmed.
-	ListPending(ctx context.Context) ([]Account, error)
+	// email is confirmed, each with the catalogue's current website for its company (""
+	// when it has no companies row). A pure read model — the review reason is not stored
+	// and is never a repository's to fill in; Service.ListPendingClaims derives it.
+	ListPending(ctx context.Context) ([]PendingAccount, error)
 	// ConfirmEmail records that the claimant consumed the work-email code.
 	// ErrClaimNotPending when the account is missing or not pending.
 	ConfirmEmail(ctx context.Context, userID int64) (Account, error)

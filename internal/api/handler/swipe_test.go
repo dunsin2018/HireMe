@@ -9,10 +9,10 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // deckRepo is stubTrackingRepo with a controllable exclusion set, so the deck
@@ -87,7 +87,7 @@ func TestSwipeDeck_NoExclusionWhenNothingJudged(t *testing.T) {
 	fake := &fakeSearcher{}
 	app, iss := deckApp(fake, nil)
 
-	if status, _ := deckGet(t, app, iss, "/api/v1/me/tracking/swipe?regions=eu"); status != fiber.StatusOK {
+	if status, _ := deckGet(t, app, iss, "/api/v1/me/tracking/swipe?regions=latam"); status != fiber.StatusOK {
 		t.Fatalf("status = %d, want 200", status)
 	}
 	groups, _ := fake.got.Filter.([][]string)
@@ -98,7 +98,7 @@ func TestSwipeDeck_NoExclusionWhenNothingJudged(t *testing.T) {
 			}
 		}
 	}
-	if !filterHas(groups, `regions = "eu"`) {
+	if !filterHas(groups, `regions = "latam"`) {
 		t.Errorf("facet filter not forwarded: %#v", groups)
 	}
 }

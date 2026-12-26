@@ -1,43 +1,23 @@
 import { fireEvent, render } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { UserProfile } from '$lib/types';
 import ProfileForm from './ProfileForm.svelte';
 
-// Today's fixture always passes a non-null `profile`, so the `{#if !editing}` branch
-// (SkillsPicker + LocationPreferencesFields, both now locale()-aware) never mounts —
-// but it exists in this file, and without this mock the shared `$app/state` stub
-// (only `{ url }`, no `data`) would throw the moment a future test exercises it.
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
 
-const { extractResumeProfile, getPhoto, mergeResumeExtraction, profile } = vi.hoisted(() => ({
-  extractResumeProfile: vi.fn(),
+const { uploadCvIntoProfile, getPhoto, mergeResumeExtraction } = vi.hoisted(() => ({
+  uploadCvIntoProfile: vi.fn(),
   getPhoto: vi.fn(),
   mergeResumeExtraction: vi.fn(),
-  profile: {
-    specializations: ['backend'],
-    skills: ['go'],
-    seniorities: [],
-    excluded_skills: [],
-    excluded_sources: [],
-    excluded_companies: [],
-    location_preferences: null,
-    derived_location: null,
-    cv: null,
-    created_at: null,
-    updated_at: null,
-  } as UserProfile,
 }));
 
-vi.mock('$lib/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('$lib/api')>();
-  return { ...actual, api: { ...actual.api, extractResumeProfile, getPhoto } };
+vi.mock('#lib/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#lib/api.js')>();
+  return { ...actual, api: { ...actual.api, getPhoto } };
 });
 
-vi.mock('$lib/profile.svelte', () => ({
+vi.mock('#lib/profile.svelte.js', () => ({
+  uploadCvIntoProfile,
   profileStore: {
-    get profile() {
-      return profile;
-    },
     mergeResumeExtraction,
   },
 }));
@@ -50,32 +30,49 @@ function uploadResume(file: File) {
 
 beforeEach(() => {
   getPhoto.mockReset().mockRejectedValue(new Error('no photo'));
-  mergeResumeExtraction.mockReset().mockResolvedValue(profile);
+  mergeResumeExtraction
+    .mockReset()
+    .mockResolvedValue({ addedSkills: 1, addedSpecializations: 0, droppedSpecializations: 0 });
 });
 
 describe('ProfileForm', () => {
-  it('calls onSaved after a CV re-upload merges new skills into an existing profile', async () => {
-    extractResumeProfile.mockReset().mockResolvedValue({ skills: ['rust'], categories: [] });
+  it('uses the shared upload result without merging it again', async () => {
+    uploadCvIntoProfile.mockReset().mockResolvedValue({
+      skills: ['rust'],
+      categories: ['backend'],
+      profile: { added_skills: 1, added_specializations: 1, dropped_specializations: 0 },
+    });
     const onSaved = vi.fn();
-    render(ProfileForm, { props: { profile, hasCv: false, onSaved } });
+    render(ProfileForm, { props: { hasCv: false, onSaved } });
 
     await uploadResume(new File(['pdf'], 'cv.pdf', { type: 'application/pdf' }));
-    await vi.waitFor(() => expect(mergeResumeExtraction).toHaveBeenCalledWith(['rust'], ['backend']));
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+
+    expect(uploadCvIntoProfile).toHaveBeenCalledOnce();
+    expect(mergeResumeExtraction).not.toHaveBeenCalled();
+  });
+
+  it('calls onSaved after a CV re-upload merges new skills into an existing profile', async () => {
+    uploadCvIntoProfile.mockReset().mockResolvedValue({ skills: ['rust'], categories: [] });
+    const onSaved = vi.fn();
+    render(ProfileForm, { props: { hasCv: false, onSaved } });
+
+    await uploadResume(new File(['pdf'], 'cv.pdf', { type: 'application/pdf' }));
+    await vi.waitFor(() => expect(mergeResumeExtraction).toHaveBeenCalledWith(['rust'], []));
 
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
   it('does not call onSaved when the extraction adds nothing new', async () => {
-    // The profile already has 'go'; extracting the same skill again adds nothing, so
-    // analyzeResume's `editing` branch never reaches profileStore.mergeResumeExtraction.
-    extractResumeProfile.mockReset().mockResolvedValue({ skills: ['go'], categories: [] });
+    uploadCvIntoProfile.mockReset().mockResolvedValue({ skills: ['go'], categories: [] });
+    mergeResumeExtraction.mockResolvedValue({ addedSkills: 0, addedSpecializations: 0, droppedSpecializations: 0 });
     const onSaved = vi.fn();
-    render(ProfileForm, { props: { profile, hasCv: false, onSaved } });
+    render(ProfileForm, { props: { hasCv: false, onSaved } });
 
     await uploadResume(new File(['pdf'], 'cv.pdf', { type: 'application/pdf' }));
-    await vi.waitFor(() => expect(extractResumeProfile).toHaveBeenCalled());
+    await vi.waitFor(() => expect(uploadCvIntoProfile).toHaveBeenCalled());
 
-    expect(mergeResumeExtraction).not.toHaveBeenCalled();
+    expect(mergeResumeExtraction).toHaveBeenCalledWith(['go'], []);
     expect(onSaved).not.toHaveBeenCalled();
   });
 });

@@ -3,7 +3,8 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // workingnomads adapts workingnomads.com, a remote-jobs aggregator. Boardless (one public
@@ -27,9 +28,9 @@ func NewWorkingNomads(c JSONGetter) Source { return workingnomads{http: c} }
 
 func (workingnomads) Provider() string { return "workingnomads" }
 
-func (workingnomads) boardless() {}
+func (workingnomads) Boardless() {}
 
-func (workingnomads) aggregator() {}
+func (workingnomads) Aggregator() {}
 
 // workingNomadsPosting is one posting from the /api/exposed_jobs/ feed, body inline.
 type workingNomadsPosting struct {

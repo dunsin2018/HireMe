@@ -2,15 +2,15 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // stubFreshSitemapIndex is deliberately a SEPARATE stub from stubSitemapIndex rather

@@ -8,9 +8,9 @@
 
 import { invalidateAll } from '$app/navigation';
 import { page } from '$app/state';
-import { api } from '$lib/api';
-import { forgetRecentAuthExpiry } from '$lib/recentAuth';
-import type { User } from '$lib/types';
+import { api } from '#lib/api.js';
+import { forgetRecentAuthExpiry } from '#lib/recentAuth.js';
+import type { User } from '#lib/types.js';
 
 /** The current signed-in user, or null. Reactive: reads `page.data.user`. */
 export function currentUser(): User | null {
@@ -32,6 +32,14 @@ export async function register(email: string, password: string) {
   await invalidateAll();
 }
 
+/** Spends a mailed sign-in code — signing in, or creating the account — and re-resolves the
+ *  session. `created` is true when the code made a new account. */
+export async function signInWithCode(email: string, code: string): Promise<{ created: boolean }> {
+  const { created } = await api.signInWithCode(email, code);
+  await invalidateAll();
+  return { created };
+}
+
 /** Sets the account's IANA timezone and re-resolves the session so
  *  `currentUser()` reflects it everywhere (the notification-settings hint,
  *  a future re-render of this same field). */
@@ -40,20 +48,30 @@ export async function updateTimezone(timezone: string) {
   await invalidateAll();
 }
 
+/** Best-effort default for accounts without a timezone, including OAuth sign-ups.
+ * Password registration already captures it. The server preserves any preference
+ * saved since this session snapshot; failures retry on the next full page load. */
+export async function adoptBrowserTimezone(user: User) {
+  if (user.timezone) return;
+  let zone: string;
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return;
+  }
+  if (!zone) return;
+  try {
+    await api.updateTimezone(zone, true);
+    await invalidateAll();
+  } catch {
+    // ignore
+  }
+}
+
 /** Sets the account's preferred interface language and re-resolves the session
  *  so `currentUser()` reflects it everywhere. */
 export async function updateLanguage(language: string) {
   await api.updateLanguage(language);
-  await invalidateAll();
-}
-
-/** Records that this account has been through the onboarding wizard and re-resolves the
- *  session, so `currentUser().onboarding_completed_at` — which IS the layout's routing gate
- *  — reflects it immediately. Without the re-resolve the gate would keep reading a stale
- *  null and depend entirely on `onboardingGate.dismissed` to avoid re-capturing the user,
- *  which only holds for the current visit. */
-export async function completeOnboarding() {
-  await api.completeOnboarding();
   await invalidateAll();
 }
 

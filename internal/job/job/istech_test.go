@@ -5,7 +5,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/job/jobderive"
 )
 
 func TestNew_IsTechThreadedToFieldsAndParams(t *testing.T) {

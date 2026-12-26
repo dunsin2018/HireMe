@@ -3,7 +3,7 @@ package atsapply
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 func TestReconcile_MatchedFieldGetsTheAPIsLabelAndOptions(t *testing.T) {

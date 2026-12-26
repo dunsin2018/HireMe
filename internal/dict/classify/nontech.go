@@ -1,18 +1,15 @@
 package classify
 
 import (
-	"slices"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
-	"github.com/dunsin2018/HireMe/internal/dict/wordmatch"
+	"github.com/strelov1/freehire/internal/dict/wordmatch"
 )
 
 // nonTechTitleTerms is a curated set of confidently non-technical role nouns
-// found in job titles, beyond the four non-tech categories the categoryTable
-// already resolves (marketing/sales/support/management). It exists to place the
-// large tail of non-engineering roles that generic ATS boards pour into the
-// catalogue — healthcare, trades, hospitality, retail, logistics, education,
+// found in job titles, beyond the business functions the categoryTable already
+// resolves (marketing/sales/support). It places the tail of non-engineering roles
+// that generic ATS boards carry — healthcare, trades, hospitality, retail, logistics, education,
 // personal care, facilities — which the tech-focused categoryTable leaves empty.
 //
 // The same doctrine as the rest of classify: whole-word match, never guess. Two
@@ -26,9 +23,8 @@ import (
 var nonTechTitleTerms = []string{
 	// Healthcare & care. "…technician" collides with IT/field-service technician, so
 	// only anchored forms ("pharmacy technician", "surgical technician") are listed.
-	// The behavior-technician cluster is the largest single unclassified group in the
-	// catalogue (~26k), all ABA therapy; "rbt" is its universal abbreviation and is not
-	// a word in any technical title.
+	// Behavior technician is ABA therapy; "rbt" is its abbreviation and is not a word
+	// in any technical title.
 	"behavior technician", "registered behavior technician", "rbt",
 	"behavioral health", "speech language pathologist", "language pathologist",
 	"therapy assistant", "care aide", "care assistant", "social worker",
@@ -128,23 +124,20 @@ var nonTechTitleTerms = []string{
 	"babá", "motorista", "motoboy", "entregador", "vigilante", "camareira",
 	"recepcionista",
 
-	// ---- Second mining wave (cmd/mine-titles over the residual mass, 2026-07-28) ----
+	// ---- Second mining wave (cmd/mine-titles over the residual mass) ----
 	//
-	// The report ranks clusters by volume, and volume alone would have wrecked the
-	// catalogue: its largest groups were "team member", "systems engineer" (80
-	// sources), "team lead" (93), "tech lead" (78), "technical lead" (65),
-	// "software engineering" (55), "product management", "data center", and the bare
-	// seniorities "vice president"/"senior director"/"senior associate". Those name
-	// the roles this board exists to carry and are deliberately absent. So are the
+	// Deliberately absent although frequent: "team member", "systems engineer", "team
+	// lead", "tech lead", "technical lead", "software engineering", "product
+	// management", "data center" and the bare seniorities "vice president"/"senior
+	// director"/"senior associate" — they name roles this board exists to carry. So are the
 	// borderline "quality/process/project/service engineer" and "service technician",
 	// which are mostly industrial but collide with QA and IT field-service titles;
 	// they need their own decision, not a bulk import.
 	//
-	// Absent for a different reason: "banco de talentos" (29 sources), "general
-	// application" (34), "ausbildung zum" (18), "jovem aprendiz", "sökes till". These
-	// are not non-technical roles but ABSENT ones — speculative-application
-	// placeholders — and a technical company's talent pool matches them exactly.
-	// "são paulo" (23 sources) is a city, and "and older" is the tail of an age
+	// Absent for a different reason: "banco de talentos", "general application",
+	// "ausbildung zum", "jovem aprendiz", "sökes till". These are not non-technical
+	// roles but speculative-application placeholders, and a technical company's talent
+	// pool matches them exactly. "são paulo" is a city, and "and older" is the tail of an age
 	// requirement; neither is a role at all.
 	//
 	// Non-software engineering. Anchored to a physical discipline, so a software role
@@ -182,37 +175,6 @@ var nonTechTitleTerms = []string{
 	"environmental services", "community liaison",
 	// The Spanish/Portuguese and Russian tails of the same wave
 	"auxiliar administrativo", "охране труда", "охрана труда",
-}
-
-// ConfirmedNonTech reports whether a title states a non-technical role AND nothing
-// technical overrides it. It exists because IsNonTech alone is not a safe basis for
-// removing a posting: the dictionary matches its terms anywhere in a title, and it was
-// written on the contract stated above — consulted only after the tech check. Callers
-// that DELETE on this signal (the ingest filter, the prune rule) must go through here,
-// so the precedence cannot be forgotten in one of them and not the other.
-//
-// A resolved NON-TECHNICAL CRAFT category vetoes deletion on its own, without technical
-// evidence. Those categories and this dictionary describe the same physical trades from
-// two sides — the list anchors "hvac", "sheet metal", "machinist"; `engineering_design`
-// resolves the draughting titles those same employers post, and `occupational_safety`
-// resolves the safety department they staff, which the list names outright in Russian
-// ("охрана труда") — so a word match here is not the accidental kind the veto was built
-// for. What is decisive is that a resolved category is a DELIBERATE placement: the title
-// named a discipline, the catalogue keeps the posting under that facet, and only
-// `is_tech=false` follows from it. While the draughting titles lived in `design`,
-// TechCategories supplied this veto for free; splitting them out would otherwise turn an
-// "HVAC Designer" away at ingest and hard-delete the stored rows through prune, and
-// without the Russian half of the veto every "Инженер по охране труда" meets the same end.
-//
-// The condition reads vocab.NonTechCraftCategories rather than naming its members. That
-// is the same reasoning the set itself carries: a category named inline here could be
-// added to the vocabulary, by someone with no reason to open this file, and miss the
-// veto in silence. `cmd/prune`'s business rule already reads the set the same way.
-func ConfirmedNonTech(title string, hasTechEvidence bool) bool {
-	if hasTechEvidence || slices.Contains(vocab.NonTechCraftCategories, Parse(title).Category) {
-		return false
-	}
-	return IsNonTech(title)
 }
 
 // NonTechTerms returns the curated non-tech title terms. Exposed so the catalogue

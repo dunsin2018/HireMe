@@ -8,11 +8,11 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // insertJobWithManualSalary inserts an open job carrying an authoritative manual salary.
@@ -117,7 +117,7 @@ func TestUpsertManualJob_SeedsManualSalary(t *testing.T) {
 	p.SalaryCurrencyManual = "EUR"
 	p.SalaryPeriodManual = "year"
 
-	row, err := q.UpsertManualJob(ctx, p)
+	row, err := upsertManual(ctx, q, p)
 	if err != nil {
 		t.Fatalf("UpsertManualJob: %v", err)
 	}

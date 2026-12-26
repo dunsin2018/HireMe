@@ -8,8 +8,8 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dunsin2018/HireMe/internal/application/gmailsync"
-	"github.com/dunsin2018/HireMe/internal/platform/tokencrypt"
+	"github.com/strelov1/freehire/internal/application/gmailsync"
+	"github.com/strelov1/freehire/internal/platform/tokencrypt"
 )
 
 // fakeStore records what the worker asked it to persist, so the tests assert on stored

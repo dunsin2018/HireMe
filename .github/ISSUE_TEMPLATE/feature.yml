@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: >-
-        hireme's core is intentionally minimal. Features that fit the
+        freehire's core is intentionally minimal. Features that fit the
         source/extension shape are most welcome; changes that bloat the core are
         likely to be declined. New-contributor issues are auto-closed by default
         — see CONTRIBUTING.md.

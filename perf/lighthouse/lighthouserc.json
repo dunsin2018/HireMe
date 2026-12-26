@@ -2,10 +2,8 @@
   "ci": {
     "collect": {
       "url": [
-        "https://hiremetoday.ca/",
-        "https://hiremetoday.ca/companies",
-        "https://hiremetoday.ca/companies/starbridge",
-        "https://hiremetoday.ca/jobs/ai-engineer-emea-latam-starbridge-ijusmrsd"
+        "https://freehire.me/",
+        "https://freehire.me/companies"
       ],
       "numberOfRuns": 3
     },

@@ -2,12 +2,13 @@ package mailingest
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // SES answers "who was this addressed to" twice, and only one of the two answers is the
@@ -19,13 +20,13 @@ import (
 // writing another user's address into To:, since the header is the sender's to write.
 func TestDecodeNotificationReadsTheEnvelopeRecipientNotTheHeaderOnes(t *testing.T) {
 	note, err := decodeNotification(sesNotificationJSON(t,
-		[]string{"hireme-2@mail.hiremetoday.ca"}, // envelope: forwarded here
-		[]string{"test@hiring.klavaro.net"},     // headers: the original mailbox
+		[]string{"team@hiremetoday.ca"},     // envelope: forwarded here
+		[]string{"test@hiring.klavaro.net"}, // headers: the original mailbox
 	))
 	if err != nil {
 		t.Fatalf("decodeNotification() err = %v", err)
 	}
-	if want := []string{"hireme-2@mail.hiremetoday.ca"}; !slices.Equal(note.Receipt.Recipients, want) {
+	if want := []string{"team@hiremetoday.ca"}; !slices.Equal(note.Receipt.Recipients, want) {
 		t.Errorf("recipients = %v, want the envelope recipients %v", note.Receipt.Recipients, want)
 	}
 }
@@ -101,3 +102,34 @@ func TestReadBoundedPropagatesAReadFailure(t *testing.T) {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+func TestApplicationReplyRequiresTrustedSESAuthenticationAndScan(t *testing.T) {
+	const notification = `{"notificationType":"Received","receipt":{
+		"recipients":["ats-reply-0fd7aab6-5f1d-488e-a84a-7da1592e4628@mail.example.test"],
+		"action":{"type":"S3","objectKey":"inbound/id"},
+		"dmarcVerdict":{"status":"PASS"},"spamVerdict":{"status":"PASS"},"virusVerdict":{"status":"PASS"}
+	}}`
+	for _, tt := range []struct {
+		name        string
+		payload     string
+		wantAllowed bool
+	}{
+		{"authenticated", notification, true},
+		{"unauthenticated", strings.Replace(notification, `"dmarcVerdict":{"status":"PASS"}`, `"dmarcVerdict":{"status":"FAIL"}`, 1), false},
+		{"unscanned", strings.Replace(notification, `"virusVerdict":{"status":"PASS"}`, `"virusVerdict":{}`, 1), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := json.Marshal(snsEnvelope{Message: tt.payload})
+			if err != nil {
+				t.Fatal(err)
+			}
+			note, err := decodeNotification(string(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if note.authenticatedReply() != tt.wantAllowed {
+				t.Fatalf("reply authentication = %v, want %v", note.authenticatedReply(), tt.wantAllowed)
+			}
+		})
+	}
+}

@@ -5,8 +5,8 @@ import (
 	"html"
 	"net/url"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
 )
 
 // generic resolves any server-rendered job page that carries a top-level schema.org
@@ -79,6 +79,7 @@ func (g generic) Resolve(ctx context.Context, raw string) (sources.Job, bool, er
 	canonical := final
 	if fu, err := url.Parse(final); err == nil {
 		fu.RawQuery = ""
+		fu.ForceQuery = false // a bare trailing "?" is a query too: "/jobs/1?" must dedup with "/jobs/1"
 		fu.Fragment = ""
 		canonical = fu.String()
 	}
@@ -94,7 +95,7 @@ func (g generic) Resolve(ctx context.Context, raw string) (sources.Job, bool, er
 		// the sanitizer then strips — the same order the teamtailor/breezy board
 		// adapters use, so it is both correct and safe.
 		Description: htmltext.Sanitize(html.UnescapeString(p.Description)),
-		Remote:      isTelecommute(p.JobLocationType),
+		Remote:      sources.IsTelecommute(p.JobLocationType),
 		PostedAt:    sources.ParseDate(p.DatePosted),
 	}, true, nil
 }

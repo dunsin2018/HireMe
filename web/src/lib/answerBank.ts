@@ -1,20 +1,32 @@
-import type { AutoApplyPreviewPending } from '$lib/types';
+import type { AutoApplyPreviewPending } from '#lib/types.js';
 
 /** The question stems that mean "may you work in this posting's country".
  *
  *  This list is the TypeScript half of one rule. The Go half is
- *  `internal/api/atsapply/sensitive.go`'s `workAuthorizationTerms`, which refuses to RECALL
+ *  `internal/dict/answertopic/recall.go`'s `workAuthorizationTerms`, which refuses to RECALL
  *  a banked answer to such a question: the answer depends on the job's own location, one
  *  topic covers every posting worded that way, and a "Yes" banked while looking at a US
  *  posting would otherwise fill a Brazilian one at submit time, unseen. Offering an input
  *  here is what would collect that answer in the first place, so the screen refuses too.
  *
  *  The two lists cannot share a definition across languages, so each names the other — the
- *  same arrangement `bankAnswerKeyPrefix` already documents. Keep them in step.
+ *  same arrangement `bankAnswerKeyPrefix` already documents — and a Go test fails when they
+ *  differ. The Go list is also the one the server PARKS on, so a phrasing missing here is a
+ *  question this screen asks and the server never reads ("Are you eligible to work…").
  *
  *  Deliberately NOT the whole sensitive-terms list the Go side keeps for drafting: salary is
  *  on that list and the salary case is what the bank exists for. */
-const WORK_AUTHORIZATION_TERMS = ['authoriz', 'right to work', 'sponsor', 'visa'];
+const WORK_AUTHORIZATION_TERMS = [
+  'authoriz',
+  'authoris',
+  'eligib',
+  'work permit',
+  'permit to work',
+  'right to work',
+  'legally entitled to work',
+  'sponsor',
+  'visa',
+];
 
 /** The pending questions worth offering the candidate an input for.
  *
@@ -25,9 +37,7 @@ const WORK_AUTHORIZATION_TERMS = ['authoriz', 'right to work', 'sponsor', 'visa'
  *  candidate — asking anyway is work we already handle. One asking about work authorization
  *  is refused for the reason WORK_AUTHORIZATION_TERMS gives. And one with no readable text
  *  cannot be answered at all: there is nothing to show. */
-export function answerableQuestions(
-  pending: AutoApplyPreviewPending[] | undefined | null
-): AutoApplyPreviewPending[] {
+export function answerableQuestions(pending: AutoApplyPreviewPending[] | undefined | null): AutoApplyPreviewPending[] {
   if (!pending) return [];
   return pending.filter(isAnswerable);
 }
@@ -94,9 +104,7 @@ export interface PendingAnswerRow {
  *  day it mapped, spread or copied one, every row would silently become unanswerable, no
  *  input would render anywhere, and every test here would still pass, because none of them
  *  can see an object's identity. A shared predicate has nothing to drift from. */
-export function pendingRows(
-  pending: AutoApplyPreviewPending[] | undefined | null
-): PendingAnswerRow[] {
+export function pendingRows(pending: AutoApplyPreviewPending[] | undefined | null): PendingAnswerRow[] {
   return (pending ?? []).map((p, key) => ({ key, pending: p, kind: rowKind(p) }));
 }
 

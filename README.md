@@ -1,76 +1,75 @@
-<div align="center">
+# HireMeToday
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <img src="docs/assets/logo-light.svg" alt="HireMe" width="84" height="84">
-</picture>
+Find the job. Tailor the resume. Walk in ready.
 
-# HireMe
+HireMeToday is a job-search product being built by Kristo-Ray Inc. for
+hiremetoday.ca. Basic job search is the free layer. Premium features,
+pricing, and launch timing will be announced before launch; nothing in
+this repository should be read as a live price, a live feature, or a
+result claim until the deployed product proves it for that audience.
 
-### Every IT job, straight from the source.
+## Fork credit and licence
 
-Postings pulled directly from company career pages — no recruiters, no reposts, no dead links. Fully open source.
+HireMeToday is a fork of [freehire](https://github.com/strelov1/freehire)
+by Ilya Strelov and contributors, used under the MIT licence. The
+upstream `LICENSE` and copyright notices are retained verbatim. The Go
+module path intentionally stays `github.com/strelov1/freehire` so
+upstream syncs stay mechanical; only the user-visible surface is
+rebranded. Upstream's social accounts, store listings, sponsor,
+analytics IDs, blog posts, and proof claims are not HireMeToday's and are
+removed or gated off in this tree.
 
-[Features](docs/features.md) · [API](docs/API.md) · [Contributing](CONTRIBUTING.md)
+- Pinned upstream commit: `f07aaa96154541b91678f2947e6692b09854bd24`
+  (also recorded in `scripts/hireme-rebrand/config.json`).
+- Rebrand: `python3 scripts/hireme-rebrand/rebrand.py`
+  (`--check` for CI; idempotent; writes `manifest.json`).
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Go version](https://img.shields.io/github/go-mod/go-version/dunsin2018/HireMe)
+## Monthly upstream sync
 
-</div>
+1. Fetch upstream and pick a named commit. Record it in
+   `scripts/hireme-rebrand/config.json`. Never chase `main` silently.
+2. Merge upstream into a `vendor/upstream` branch first. Resolve
+   conflicts there, keeping the upstream module path and `LICENSE`.
+3. Run the rebrand script, then review its diff and `manifest.json`.
+   Human review still owns positioning, pricing copy, legal copy, and
+   any new upstream surface (gate it off by default, see below).
+4. Re-verify the stop-ship fixes still hold (S-01, S-02, S-03, S-13,
+   S-14, analytics env-gate, E-01 proration confirmation) and run the
+   test suites. A sync is not done on a green merge alone.
+5. Run the project security gate (Tier 3) before any deploy, publish,
+   or share decision. Stop-ship findings block deploy.
 
-## Why HireMe?
+Sync monthly, or sooner for an upstream security fix. Do not let the
+gap reach two months.
 
-- **Straight from the source.** Every listing is crawled directly from a company's
-  own ATS — Workday, Greenhouse, Lever, Ashby, iCIMS and a long tail of others — and
-  links to the original posting. No recruiter reposts, no aggregator middlemen, no
-  dead links.
-- **One schema, deduplicated.** The same role posted to three boards collapses into
-  one entry: every posting is normalized into a single shape and deduplicated on a
-  stable key.
-- **Search that understands jobs.** Faceted full-text search over region, work mode,
-  seniority, skills and salary — derived from curated dictionaries, never guessed.
-- **Actually open.** MIT-licensed and self-hostable, pipeline and data both in the
-  open. Adding a company is one line of YAML.
-- **Yours to build on.** A clean HTTP API, saved searches with digests, and a whole
-  workspace on top of the catalogue — see [Beyond the catalogue](#beyond-the-catalogue).
+## Feature gates
 
-## Beyond the catalogue
+These upstream surfaces are off by default until their consent, legal,
+and trust gates clear. See `docs/hireme-feature-gates.md`.
 
-Finding the posting is half the problem. The other half — writing the CV,
-sending it, and knowing what happened to it — is built on the same data, in the
-same repository, under the same licence.
+- Employer applicant inbox and candidate email conversations
+- Sponsored clicks / paid placements
+- Paid job-posting removal
+- Reading ATS security codes from a candidate's Gmail
+- Standing-consent acceptance of employer privacy terms in auto-apply
+- Talent Network recruiter access
 
-| | |
-| --- | --- |
-| **Find** | Faceted search, curated collections, saved searches with email digests, market analytics, the ghost-job signal |
-| **Apply** | CV builder with ATS-safe PDF templates, deterministic CV↔vacancy scoring, CV tailoring that invents nothing, referrals |
-| **Track** | An application board with stages, a mail inbox that links recruiter replies to the application they answer, an append-only event ledger, reminders |
+## Operator and legal status
 
-**[Full feature reference → `docs/features.md`](docs/features.md)**
+Operator: Kristo-Ray Inc. A publishable mailing address is still
+pending. Privacy and terms pages in this tree are inherited draft
+material and must not be published as HireMeToday legal documents until the
+mailing address is supplied and a lawyer has reviewed the launch
+version. No placeholder legal text may go live.
 
-## Run it
+## Development
 
-```bash
-git clone https://github.com/dunsin2018/HireMe
-cd HireMe
-cp .env.example .env   # fill in DATABASE_URL and JWT_SECRET
-make up                # app + Postgres via Docker Compose
-```
+Inspect `Makefile` and the `package.json` scripts before running
+anything. Do not use one-line installers. Install JavaScript
+dependencies with lifecycle scripts disabled where practical
+(for example `pnpm install --ignore-scripts`), and never put production
+secrets or personal data in this tree. `docker compose` refuses to
+start until `POSTGRES_PASSWORD`, `MEILI_MASTER_KEY`, and `JWT_SECRET`
+are set (see `.env.example`); published ports bind to loopback only.
 
-The web app is served same-origin by the Go server. See [`.env.example`](.env.example)
-for every knob, and [`docs/`](docs/) for architecture, API, and operations.
-
-## Stack
-
-**Go** (Fiber) · **PostgreSQL** · **Meilisearch** · **SvelteKit** · **Docker Compose**
-
-## Origin
-
-HireMe is a fork of [freehire](https://github.com/strelov1/freehire) by Ilya Strelov,
-rebranded and independently operated. It is MIT-licensed; the original copyright
-notice is retained in [LICENSE](LICENSE).
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Issues and pull requests are welcome —
-an opened issue counts as much as merged code.
+Contact: team@hiremetoday.ca

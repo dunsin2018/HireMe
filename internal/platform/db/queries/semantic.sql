@@ -5,9 +5,8 @@
 --      i.e. semantic_embedded_model differs from the target OR semantic_embedded_hash
 --      differs from the job's current content_hash — AND confirmed technical
 --      (is_tech IS TRUE), the same gate EnqueueJobEnrichment/EnqueuePendingJobs use
---      (jobs.sql, enrichment.sql) so embed spend is not wasted on postings that will
---      never surface via keyword/category search either (see search.CategoryUnresolved,
---      internal/search/document.go). Before this the gate was category-based
+--      (jobs.sql, enrichment.sql) so embed spend is not wasted on the undifferentiated
+--      bulk of broad crawls (which search indexes only under category "other"). Before this the gate was category-based
 --      (category <> ALL(NonTechCategories)), a deliberate "category-gated, not
 --      tech-only" design — measured 2026-07-22 at only 35% of the (now-removed)
 --      jobs_semantic Meili index's ~2.05M docs carrying an is_tech tag, i.e. the same
@@ -15,7 +14,7 @@
 --      against.
 --   2. UNINDEXABLE jobs that still carry an embed stamp (were embedded while open and
 --      canonical) — a job now closed OR a non-canonical repost (duplicate_of set) — so
---      the worker clears their stamp, legacy vector, and job_semantic_chunks rows
+--      the worker clears their stamp and job_semantic_chunks rows
 --      (Store.CompleteClosed; there is no search index left to remove a document from —
 --      see openspec/changes/drop-hybrid-search-pgvector-similar).
 -- ON CONFLICT keeps exactly one entry per (job_id, target_model), so running this every
@@ -81,7 +80,7 @@ RETURNING o.id, o.job_id, (j.closed_at IS NOT NULL OR j.duplicate_of IS NOT NULL
 -- worker then retries the batch one id at a time to isolate and dead-letter the bad
 -- row), and the /similar handler projects them to the public job wire shape.
 SELECT *
-FROM jobs
+FROM jobs_read
 WHERE id = ANY(sqlc.arg(ids)::bigint[]);
 
 -- name: StampSemanticEmbeddedBatch :exec
@@ -97,24 +96,31 @@ WHERE id = ANY(sqlc.arg(ids)::bigint[]);
 -- changes AGAIN (which re-enqueues it). The window is one embed-duration and the drift
 -- self-corrects on the next real change, so this is accepted over threading the exact
 -- embedded hash through a nullable text[] per batch.
-UPDATE jobs
-SET semantic_embedded_model = sqlc.arg(model)::text,
-    semantic_embedded_hash  = content_hash
-WHERE id = ANY(sqlc.arg(ids)::bigint[]);
+--
+-- semantic_embedded_input_hash is the other way round: it is the hash of the text the
+-- worker actually embedded (search.EmbedInputHash over the rows it loaded), paired with
+-- ids positionally, so it never claims a text the vectors were not computed from. It is
+-- what lets the next run tell a content_hash move that changed the embedded text from one
+-- that only moved a derived facet (see migrations/0192). Unnested WITH ORDINALITY and
+-- rejoined, like InsertJobSemanticChunks, because sqlc cannot type a multi-argument unnest.
+-- LEFT, so an id with no hash beside it is still stamped, with a NULL input hash — "not
+-- known", which only ever costs a re-embed — rather than silently not stamped at all.
+UPDATE jobs j
+SET semantic_embedded_model      = sqlc.arg(model)::text,
+    semantic_embedded_hash       = j.content_hash,
+    semantic_embedded_input_hash = h.input_hash
+FROM unnest(sqlc.arg(ids)::bigint[]) WITH ORDINALITY AS ids(id, n)
+LEFT JOIN unnest(sqlc.arg(input_hashes)::text[]) WITH ORDINALITY AS h(input_hash, n) USING (n)
+WHERE j.id = ids.id;
 
 -- name: ClearSemanticEmbeddedBatch :exec
--- Clear a batch of jobs' embed provenance AND null the legacy jobs.semantic_embedding
--- column (closed-job path). Run in the same transaction as DeleteSemanticEntriesBatch
--- and DeleteJobSemanticChunks (see that query). Nothing writes semantic_embedding on
--- the open-job path anymore — job_semantic_chunks is the queryable representation now
--- (see openspec/changes/drop-hybrid-search-pgvector-similar) — but this still nulls it
--- on close: cheap, and it keeps a closed job's row free of a stale value from before
--- that write was removed, without needing a one-off backfill to clean up the column.
--- The column itself stays (dropping it is a separate, later change).
+-- Clear a batch of jobs' embed provenance (closed-job path). Run in the same transaction
+-- as DeleteSemanticEntriesBatch and DeleteJobSemanticChunks (see that query).
+-- job_semantic_chunks is the only stored vector (jobs.semantic_embedding was dropped in 0235).
 UPDATE jobs
-SET semantic_embedded_model = NULL,
-    semantic_embedded_hash  = NULL,
-    semantic_embedding      = NULL
+SET semantic_embedded_model      = NULL,
+    semantic_embedded_hash       = NULL,
+    semantic_embedded_input_hash = NULL
 WHERE id = ANY(sqlc.arg(ids)::bigint[]);
 
 -- name: DeleteSemanticEntriesBatch :exec
@@ -144,8 +150,7 @@ RETURNING attempts, failed_at;
 -- its own vector(768) row here — replacing the single, doubly-truncated
 -- jobs.semantic_embedding vector as the queryable representation. Consumers:
 -- cmd/embed (writes, via DeleteJobSemanticChunks + InsertJobSemanticChunks or
--- DeleteJobSemanticChunks alone for a closed job) and cmd/similar-backfill (reads,
--- via NearestJobsToJob). GET /me/recommendations was removed rather than migrated
+-- DeleteJobSemanticChunks alone for a closed job) and the Meilisearch index writers. GET /me/recommendations was removed rather than migrated
 -- to pgvector (see drop-hybrid-search-pgvector-similar's Context: "Mid-implementation
 -- reversal"); it never got a caller.
 -- ---------------------------------------------------------------------------
@@ -153,7 +158,7 @@ RETURNING attempts, failed_at;
 -- name: DeleteJobSemanticChunks :exec
 -- Remove every chunk row for a BATCH of jobs in one round trip — mirrors every other
 -- batch mutation in this file (StampSemanticEmbeddedBatch, ClearSemanticEmbeddedBatch,
--- ClearSimilarComputedAtBatch, DeleteSemanticEntriesBatch), all one `WHERE id = ANY($1)`
+-- DeleteSemanticEntriesBatch), all one `WHERE id = ANY($1)`
 -- call rather than one call per job: this pipeline was historically bottlenecked by
 -- per-row Postgres round trips during a bulk backfill, not by GPU/TEI throughput, and
 -- the upcoming full-catalogue re-embed (openspec/changes/
@@ -167,7 +172,7 @@ RETURNING attempts, failed_at;
 -- upsert); the closed-job path issues ONE call for its whole batch alone, actually
 -- mirroring ClearSemanticEmbeddedBatch's own batched round-trip shape, not just its
 -- clear semantics. ON DELETE CASCADE from jobs already covers a hard delete
--- (cmd/prune) — this query is for the two soft paths cascade doesn't reach.
+-- — this query is for the two soft paths cascade doesn't reach.
 DELETE FROM job_semantic_chunks
 WHERE job_id = ANY(sqlc.arg(job_ids)::bigint[]);
 
@@ -177,8 +182,7 @@ WHERE job_id = ANY(sqlc.arg(job_ids)::bigint[]);
 -- arrays FLATTENED across the whole batch (one element per chunk, not per job — a job
 -- contributing 3 chunks repeats its id 3 times at the matching offsets) — unnested
 -- separately and rejoined WITH ORDINALITY because sqlc cannot infer the types of a
--- multi-argument unnest over query parameters (same pattern as pruning.sql's bulk job
--- delete/archive). embeddings travels as vector literal TEXT (e.g. "[0.1,0.2,...]"),
+-- multi-argument unnest over query parameters. embeddings travels as vector literal TEXT (e.g. "[0.1,0.2,...]"),
 -- not a native vector(768)[] array: pgx's driver.Valuer/sql.Scanner fallback for
 -- pgvector.Vector (this repo registers no custom OID codec for it) only covers a
 -- single scalar column value, not an array of them, so each element casts to
@@ -197,154 +201,36 @@ FROM unnest(sqlc.arg(job_ids)::bigint[]) WITH ORDINALITY AS ids(job_id, n)
 JOIN unnest(sqlc.arg(chunk_indices)::smallint[]) WITH ORDINALITY AS idx(chunk_index, n) USING (n)
 JOIN unnest(sqlc.arg(embeddings)::text[]) WITH ORDINALITY AS emb(embedding, n) USING (n);
 
--- name: ClearSimilarComputedAtBatch :exec
--- Null a batch of jobs' precomputed-similarity staleness stamp. Run in the SAME
--- transaction as the open-job embed stamp / chunk replace (cmd/embed) — a job whose
--- chunks were just replaced has a stale (or absent) jobs.similar_job_ids, so this
--- clears similar_computed_at unconditionally for the whole open batch, letting
--- cmd/similar-backfill's incremental predicate ("similar_computed_at IS NULL, or a job
--- with no chunk rows at all is simply never selected") pick the job back up. Cheap and
--- idempotent — nulling an already-NULL column is a no-op write, not worth a
--- conditional guard.
-UPDATE jobs
-SET similar_computed_at = NULL
-WHERE id = ANY(sqlc.arg(ids)::bigint[]);
-
--- name: NearestJobsToJob :many
--- The similar-jobs rollup for one source job (design.md Decision 5), consumed by
--- cmd/similar-backfill to populate jobs.similar_job_ids. A candidate job's distance to
--- the source is the MINIMUM cosine distance across every (source chunk, candidate
--- chunk) pair — the single nearest passage wins, not an average — so a long job with
--- one perfectly-matching paragraph outranks a job that is merely "somewhat close"
--- everywhere; this mirrors the chunking branch's own Meili-side scoring rule ("nearest
--- of a multi-vector document's vectors"), kept intentionally the same across the
--- storage-engine change.
+-- name: SemanticCoverageCounts :one
+-- How much of the catalogue carries a current embedding, for the public
+-- embedding-progress page (openspec/changes/embedding-progress-page). "Eligible" is
+-- the first branch of EnqueuePendingSemanticJobs' predicate without its staleness
+-- test, and "covered" is that branch negated — so a posting is exactly one of covered
+-- or queueable, and the queue's claimable depth is the uncovered remainder. Keep the
+-- two in step: a gate added there and not here makes the page count postings nothing
+-- will ever embed.
 --
--- Rewritten from a plain GROUP BY over the full (source chunk × every other chunk)
--- cross join to a LATERAL join, one ANN probe per source chunk — measured live on prod
--- at 730k total chunk rows (a fraction of the eventual target): the cross-join form
--- took 152.7s for a SINGLE job (confirmed via EXPLAIN ANALYZE), because pgvector's
--- HNSW index only accelerates `ORDER BY embedding <=> const LIMIT k`, a shape the
--- cross-join's `MIN(...) ... GROUP BY` never produces — Postgres has no choice but to
--- compute every pairwise distance before it can take a minimum. Each source chunk's
--- LATERAL subquery is exactly that index-servable shape (see migration 0110's HNSW
--- index): it asks for the `over_fetch` nearest chunks to ONE source chunk, over-fetching
--- past `limit_count` to absorb whatever the closed/same-company filters below discard.
--- over_fetch too small under-fills the final top-N; too large gives back the cross-join
--- query's own cost — cmd/similar-backfill picks it as a multiple of limit_count.
+-- NOT is_private, unlike the enqueue: a private posting is one user's pasted JD and must
+-- not change a figure published to everyone else (private_job_rule_test). The queue
+-- still carries the few private rows being embedded, so eligible − queued undercounts
+-- coverage by that handful — the direction the page can afford.
 --
--- The company/closed exclusion moves to the outer SELECT (against jobs, not repeated per
--- LATERAL probe) — unless the source job has no resolved company (company_slug = '',
--- this repo's "unknown company" sentinel, see jobs.company_slug NOT NULL DEFAULT ''),
--- any candidate sharing the source's exact company_slug is excluded, so two different
--- companies that both merely lack a resolved slug don't spuriously exclude each other.
---
--- Private candidates are excluded there too. A user-pasted job description (InsertPrivateJob,
--- for the JD-tailor intake) is open, carries the derived is_tech, and is therefore embedded
--- and eligible like any other row — so without this predicate it becomes a legitimate
--- neighbour of a public posting, and GET /jobs/:slug/similar (unauthenticated, whole
--- jobview) publishes the unguessable slug its privacy rests on. The SOURCE job may still be
--- private: asking what a pasted JD resembles is the feature.
-WITH source_chunks AS (
-    SELECT embedding
-    FROM job_semantic_chunks
-    WHERE job_id = sqlc.arg(job_id)::bigint
-),
-source_job AS (
-    SELECT company_slug FROM jobs WHERE id = sqlc.arg(job_id)::bigint
-),
-nearest AS (
-    SELECT n.job_id, n.distance
-    FROM source_chunks sc
-    CROSS JOIN LATERAL (
-        SELECT c2.job_id, (c2.embedding <=> sc.embedding)::float8 AS distance
-        FROM job_semantic_chunks c2
-        WHERE c2.job_id <> sqlc.arg(job_id)::bigint
-        ORDER BY c2.embedding <=> sc.embedding
-        LIMIT sqlc.arg(over_fetch)::int
-    ) n
-)
-SELECT j2.id AS job_id, MIN(nearest.distance)::float8 AS distance
-FROM nearest
-JOIN jobs j2 ON j2.id = nearest.job_id AND j2.closed_at IS NULL AND NOT j2.is_private
-CROSS JOIN source_job sj
-WHERE (sj.company_slug = '' OR j2.company_slug IS DISTINCT FROM sj.company_slug)
-GROUP BY j2.id
-ORDER BY distance
-LIMIT sqlc.arg(limit_count)::int;
-
--- name: GetJobSemanticGeneration :one
--- The source job's chunk-generation marker (design.md's NearestJobsToJob rollup has no
--- row to carry this on when a job's every candidate gets excluded, so it is its own
--- query, read in the same round trip as NearestJobsToJob rather than folded into it).
--- semantic_embedded_hash is stamped from content_hash by StampSemanticEmbeddedBatch in
--- the same transaction that writes a job's current job_semantic_chunks rows, so it
--- changes exactly when cmd/embed replaces those rows. cmd/similar-backfill passes the
--- value read here back to SetSimilarJobIDs as a conditional-write guard: if cmd/embed
--- re-embeds this job between this read and that write, the source's chunks (and the
--- NearestJobsToJob result computed from them) are already stale, and the guard drops
--- the write instead of stamping similar_computed_at over data the concurrent re-embed
--- already invalidated.
-SELECT semantic_embedded_hash
+-- A scan over every open posting: measured on production 2026-10-19 it did not finish
+-- inside 60s on a loaded host. It runs in cmd/rollup-stats, never on a request path.
+SELECT
+    count(*)::bigint AS eligible,
+    count(*) FILTER (
+        WHERE semantic_embedded_model = sqlc.arg(target_model)::text
+          AND semantic_embedded_hash IS NOT DISTINCT FROM content_hash
+    )::bigint AS covered
 FROM jobs
-WHERE id = sqlc.arg(job_id)::bigint;
+WHERE closed_at IS NULL AND duplicate_of IS NULL AND is_tech IS TRUE AND NOT is_private;
 
--- ---------------------------------------------------------------------------
--- cmd/similar-backfill: the run-once-and-exit worker that populates
--- jobs.similar_job_ids/similar_computed_at from NearestJobsToJob above. Finds
--- outstanding work by direct query, not a claimed/leased outbox table (design.md
--- Decision 4 — telagon's cmd/similar-backfill, the original inspiration, has no
--- outbox table either: the predicate below is idempotent and re-orderable, so a
--- batched full-table scan needs no lease/dead-letter machinery to stay safe under a
--- re-run or an overlapping manual invocation).
--- ---------------------------------------------------------------------------
+-- name: SemanticOutboxClaimableDepth :one
+-- The work left in semantic_outbox: rows a worker can still claim. A dead letter is
+-- not work left, it is work given up on. Reads semantic_outbox_claimable_idx (partial
+-- on failed_at IS NULL), 4.5ms on production — cheap enough for cmd/server to sample
+-- every 15s, which SemanticOutboxMetrics (a full scan for dead letters and the
+-- oldest row as well) is not meant for.
+SELECT count(*)::bigint FROM semantic_outbox WHERE failed_at IS NULL;
 
--- name: SelectJobsNeedingSimilarBackfill :many
--- Jobs needing a (re)computed precomputed similar-jobs list: at least one
--- job_semantic_chunks row (so NearestJobsToJob has something to search from) but no
--- current list (similar_computed_at IS NULL). A plain IS NULL check, not "IS NULL OR
--- older than the newest chunk" — cmd/embed's CompleteOpen already nulls
--- similar_computed_at on EVERY chunk replace (ClearSimilarComputedAtBatch, called
--- unconditionally for the whole re-embedded batch, even when the new chunk count
--- happens to match the old one), so "missing" and "stale" already collapse to the same
--- NULL check; there is no case where a job's chunks changed but its
--- similar_computed_at stayed non-NULL. A job with zero chunk rows (never embedded, or
--- its description was too short/empty to chunk) is simply never selected — the EXISTS
--- clause already requires at least one row, no separate guard needed. A closed source
--- job is NOT excluded here (only closed CANDIDATES are, inside NearestJobsToJob) —
--- cmd/embed's own closed-job path deletes a job's chunk rows once its outbox entry
--- drains, which removes it from this predicate on its own; excluding closed_at here
--- too would just duplicate that cleanup with a narrower race window, not add safety.
--- Ordered freshest-job-first (mirrors ClaimSemanticBatch's ordering) so newly-posted
--- jobs get a similar-jobs list before older backlog on a still-draining catalogue.
-SELECT j.id AS job_id
-FROM jobs j
-WHERE j.similar_computed_at IS NULL
-  AND EXISTS (SELECT 1 FROM job_semantic_chunks c WHERE c.job_id = j.id)
-ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id DESC
-LIMIT sqlc.arg(limit_count)::int;
-
--- name: SetSimilarJobIDs :execrows
--- Write one job's precomputed similar-jobs list and stamp similar_computed_at
--- together, so a job is never marked computed without its list landing. A nil/empty
--- similar_job_ids is a valid, intentional write (a job whose only close matches were
--- excluded by NearestJobsToJob's same-company rule ends up with a short or empty
--- list, not an error) — it still stamps the job so
--- SelectJobsNeedingSimilarBackfill's incremental predicate does not pick it up again
--- every run. One row at a time, not batched like cmd/embed's writes: each job's array
--- value is unique per row, so there is no shared payload to amortize across a wave the
--- way a single Meili task amortizes cmd/embed's batch upsert.
---
--- The generation guard (IS NOT DISTINCT FROM, since a job with zero chunk rows would
--- never reach here but the comparison stays NULL-safe) makes this write a no-op — zero
--- rows affected, reported to the caller via :execrows — if cmd/embed replaced this
--- job's chunks (and cleared similar_computed_at itself, ClearSimilarComputedAtBatch)
--- after GetJobSemanticGeneration/NearestJobsToJob read it but before this write lands.
--- Without the guard this UPDATE would stamp similar_computed_at over a list computed
--- from chunks that no longer exist, and the job's now-current chunks would never be
--- backfilled until their NEXT content change.
-UPDATE jobs
-SET similar_job_ids = sqlc.arg(similar_job_ids)::bigint[],
-    similar_computed_at = now()
-WHERE id = sqlc.arg(id)::bigint
-  AND semantic_embedded_hash IS NOT DISTINCT FROM sqlc.narg(expected_generation);

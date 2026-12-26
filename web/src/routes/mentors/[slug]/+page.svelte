@@ -1,8 +1,10 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import MentorBookingView from '$lib/components/MentorBookingView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { Badge } from '$lib/ui';
+  import { api } from '#lib/api.js';
+  import MentorBookingForm from '#lib/components/MentorBookingForm.svelte';
+  import MentorBookingView from '#lib/components/MentorBookingView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { Badge, onImageError } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -14,7 +16,7 @@
   );
 </script>
 
-<Seo title={`${mentor.name} · Mentors · hireme`} {description} {canonical} />
+<Seo title={`${mentor.name} · Mentors · HireMeToday`} {description} {canonical} />
 
 <div class="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6">
   <header class="flex flex-col gap-2">
@@ -24,9 +26,7 @@
           src={`/api/v1/mentors/${mentor.slug}/photo`}
           alt=""
           class="border-border size-16 shrink-0 rounded-full border object-cover"
-          onerror={(e) => {
-            (e.currentTarget as HTMLImageElement).style.display = 'none';
-          }}
+          {@attach onImageError((img) => (img.style.display = 'none'))}
         />
       {/if}
       <h1 class="text-2xl font-semibold">{mentor.name}</h1>
@@ -53,5 +53,13 @@
     <p class="whitespace-pre-line">{mentor.bio}</p>
   {/if}
 
-  <MentorBookingView {mentor} />
+  <MentorBookingView
+    loadSlots={(from, to, timezone, signal) => api.getMentorSlots(mentor.slug, from, to, timezone, signal)}
+    sessionMinutes={mentor.session_minutes}
+    counterpart={mentor.name}
+  >
+    {#snippet booker({ slot, zone, refused })}
+      <MentorBookingForm {mentor} chosen={slot} {zone} {refused} />
+    {/snippet}
+  </MentorBookingView>
 </div>

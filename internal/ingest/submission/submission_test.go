@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/ingest/submission"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/ingest/submission"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeRepo records the domain inputs it is handed and returns canned rows, so the service

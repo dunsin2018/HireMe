@@ -3,10 +3,9 @@
 // exits. Run it on a schedule (e.g. cron); it drains what is queued and stops.
 //
 // It is the second half of a deliberate split. Recruitee's form arrives inside the board
-// listing ingest already downloads and is written during the crawl; Greenhouse and Ashby
-// expose theirs only per posting, and fetching that mid-crawl would turn one board request
-// into hundreds while the adapter still could not tell which postings are new — that
-// answer exists only after the upsert resolves. So the crawl enqueues and this drains.
+// listing ingest already downloads; Greenhouse and Ashby expose theirs only per posting, and
+// fetching that mid-crawl would turn one board request into hundreds before the adapter can
+// tell which postings are new. So the crawl enqueues and this drains.
 //
 // It exits non-zero when the run had any failures or dead letters, so cron can alert.
 package main
@@ -15,10 +14,10 @@ import (
 	"context"
 	"log"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func main() {
@@ -35,9 +34,18 @@ func run() int {
 
 	cfg := config.LoadApplyForm()
 
-	// The same HTTP client the crawl uses: the endpoints are the platforms' own public
-	// job-board APIs, so its user agent, timeouts and size caps are exactly right here.
-	stats, err := applyform.Run(ctx, newDBStore(pool), applyform.Fetchers(sources.NewClient()), applyform.RunOptions{
+	// The crawl's HTTP client: the endpoints are the platforms' own public job-board APIs, so
+	// its user agent, timeouts and size caps fit. Every request egresses through the proxy so
+	// this worker cannot get the host's own address banned (sources.NewFormClientFromEnv).
+	client, proxied, err := sources.NewFormClientFromEnv()
+	if err != nil {
+		log.Printf("capture-apply-form: %v", err)
+		return 1
+	}
+	if !proxied {
+		log.Printf("capture-apply-form: WARNING no SOURCES_ROTATING_PROXY_URL or SOURCES_PROXY_URL — forms are fetched from this host's own address")
+	}
+	stats, err := applyform.Run(ctx, newDBStore(pool), applyform.Fetchers(client), applyform.RunOptions{
 		BatchSize:    cfg.BatchSize,
 		LeaseSeconds: cfg.LeaseSeconds,
 		MaxAttempts:  cfg.MaxAttempts,
@@ -50,10 +58,10 @@ func run() int {
 		return 1
 	}
 
-	log.Printf("capture-apply-form done: captured=%d gone=%d failed=%d dead_lettered=%d",
-		stats.Captured, stats.Gone, stats.Failed, stats.DeadLettered)
-	// Deliberately not worker.ExitCode: see RunStats.Degraded for why a few retryable
-	// failures are the healthy shape of this particular worker rather than a bad run.
+	log.Printf("capture-apply-form done: captured=%d gone=%d failed=%d dead_lettered=%d deferred=%d",
+		stats.Captured, stats.Gone, stats.Failed, stats.DeadLettered, stats.Deferred)
+	// Deliberately not worker.ExitCode: see RunStats.Degraded; a few retryable failures are
+	// this worker's healthy shape.
 	if stats.Degraded() {
 		return 1
 	}

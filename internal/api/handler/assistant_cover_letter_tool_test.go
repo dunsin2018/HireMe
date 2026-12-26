@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/coverletter"
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/candidate/coverletter"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 func TestToolBandReadsShortAndDefaultsOtherwise(t *testing.T) {

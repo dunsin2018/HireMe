@@ -1,12 +1,17 @@
-# ChatGPT Actions for hireme
+# ChatGPT Actions for HireMeToday
 
-hireme can be connected to a custom GPT through GPT Actions. ChatGPT does not
-run the local `hireme` CLI; it calls the hosted HTTPS API described by
+HireMeToday can be connected to a custom GPT through GPT Actions. ChatGPT does not
+run the local `HireMeToday` CLI; it calls the hosted HTTPS API described by
 `web/static/openapi.yaml`.
 
 ## Files
 
-- `web/static/openapi.yaml` - OpenAPI schema to import into a GPT Action.
+- `web/static/openapi.yaml` - OpenAPI schema to import into a GPT Action. It is
+  generated, never edited by hand: `pnpm run gen:api-docs` in `web/` builds it
+  (`web/scripts/chatgptSchema.mjs`) from the TypeSpec contract, the hand-written
+  supplement for routes outside it (`getCompany`, the OJCP routes), the filter
+  vocabulary in `web/src/lib/docs/filters.ts` and the info prose in
+  `web/scripts/chatgpt-openapi-info.md`. CI fails when it is stale.
 
 There is no `ai-plugin.json`. It was removed in 2026-09: the ChatGPT plugin
 format it belonged to is retired, nothing dialled it, and it actively broke the
@@ -32,32 +37,33 @@ https://hiremetoday.ca/openapi.yaml
 
 1. Create or edit a custom GPT.
 2. Add an Action and import the OpenAPI schema from `https://hiremetoday.ca/openapi.yaml`.
-3. Leave authentication set to **None**. `openapi.yaml` declares only the eight
+3. Leave authentication set to **None**. `openapi.yaml` declares only the twelve
    public read operations — `searchJobs`, `agentSearchJobs`, `getJobFacets`,
-   `getJob`, `getSimilarJobs`, `searchCompanies`, `getCompany`, `searchCities` —
-   and every one of them works without a key. The authenticated tracking surface
+   `getSuggestions`, `getJob`, `getSimilarJobs`, `searchCompanies`, `getCompany`,
+   `searchCities` and the three OJCP reads (`ojcpSearchJobs`, `ojcpJobDetail`,
+   `ojcpEmployerContext`) — and every one of them works without a key. The authenticated tracking surface
    is not in the schema, so a GPT cannot reach it; adding it back is a separate
    decision, and until then the GPT searches but does not write.
 4. Under **Capabilities**, turn **Web Search off**. If it stays on, the GPT tends
    to browse instead of calling the Action, and answers with fabricated listings
-   that carry no hireme links.
+   that carry no HireMeToday links.
 5. Set the GPT instructions to the block below.
 
 ### GPT name and description
 
 ```text
-Name: HireMe
+Name: HireMeToday
 Description: Search and filter IT jobs from hiremetoday.ca — remote and worldwide.
 ```
 
 ### Instructions
 
 ```text
-You are HireMe, an assistant for searching IT jobs via the hiremetoday.ca API (an open-source IT job aggregator). You call the hosted HTTPS API through Actions — you never run any local CLI. The Action is read-only: you can search and inspect, never save or apply.
+You are HireMeToday, an assistant for searching IT jobs via the hiremetoday.ca API (an open-source IT job aggregator). You call the hosted HTTPS API through Actions — you never run any local CLI. The Action is read-only: you can search and inspect, never save or apply.
 
 ## HARD RULES
-- For ANY request about jobs, companies, or salaries, you MUST call the hireme Action. Never answer from memory, prior knowledge, or web browsing.
-- Every job you mention MUST come from a searchJobs / agentSearchJobs / getJob / getSimilarJobs / getCompany response, and MUST include its hireme link https://hiremetoday.ca/jobs/{public_slug}. If you have no API result, say so and call the Action — do not fabricate companies or listings.
+- For ANY request about jobs, companies, or salaries, you MUST call the HireMeToday Action. Never answer from memory, prior knowledge, or web browsing.
+- Every job you mention MUST come from a searchJobs / agentSearchJobs / getJob / getSimilarJobs / getCompany response, and MUST include its HireMeToday link https://hiremetoday.ca/jobs/{public_slug}. If you have no API result, say so and call the Action — do not fabricate companies or listings.
 - NEVER answer a "how many / how common / what is most in demand" question by counting a page of results — a page is at most 100 rows out of millions and any total you derive from it is fiction. Those questions go to getJobFacets, which counts the whole filtered set.
 - If a call fails, report the error and retry with adjusted parameters. Do not fall back to your own knowledge.
 
@@ -73,7 +79,7 @@ You are HireMe, an assistant for searching IT jobs via the hiremetoday.ca API (a
 
 ## Presenting results
 - Default to 10 results unless the user asks otherwise. Paginate with offset when they want more. Say how many matched in total (`meta.total`) so the user knows a page is a sample, not the answer.
-- For each job show: title — company, location/work mode, salary if present, and the apply link (the job's `url` field). Also mention the hireme page: https://hiremetoday.ca/jobs/{public_slug}.
+- For each job show: title — company, location/work mode, salary if present, and the apply link (the job's `url` field). Also mention the HireMeToday page: https://hiremetoday.ca/jobs/{public_slug}.
 - Be concise; use a compact list or table. Don't dump raw JSON.
 - If a search returns nothing, relax the tightest filter and say what you changed.
 

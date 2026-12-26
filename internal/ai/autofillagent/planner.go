@@ -2,15 +2,14 @@ package autofillagent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
-// systemPrompt tells the model its one job. The instructions about inventing and
-// about comboboxes are guidance only — both are enforced downstream (groundedIn
-// here, the combo skip in the extension), because a prompt is not a guarantee.
+// systemPrompt tells the model its one job. Its rules on inventing and comboboxes are
+// guidance only; both are enforced downstream (groundedIn, the extension's combo skip).
 const systemPrompt = `You map a candidate's profile onto a job-application form.
 
 You are given the form's fields (each with its label, type, and whether it is a
@@ -32,11 +31,9 @@ Rules:
 
 Respond with JSON: {"fills":[{"label":"...","value":"..."}]}`
 
-// choosePrompt is asked once per widget, with the options the page actually
-// offered. Kept separate from the planning prompt because the question is
-// narrower — one question, a closed list — and a narrower question is answered
-// more reliably. "Answer nothing" is spelled out as the expected outcome so that
-// declining does not read as failure.
+// choosePrompt is asked once per widget with the options the page offered. It is
+// separate from the planning prompt because a narrower question is answered more
+// reliably; declining is spelled out as an expected outcome.
 const choosePrompt = `You are answering ONE question on a job-application form by
 picking from the options it offers.
 
@@ -58,32 +55,45 @@ Rules:
 
 Respond with JSON: {"choice":"..."}`
 
-// Planner backed by the LLM. Its client is nil when the LLM is unconfigured;
-// Plan then reports the feature is off rather than silently filling nothing.
+// Planner backed by the LLM. The client is nil when the LLM is unconfigured; Plan
+// then reports the feature is off rather than silently filling nothing.
 type LLMPlanner struct {
 	Client *llm.Client
 }
 
 func (p LLMPlanner) Plan(ctx context.Context, fields []Field, profile Profile) ([]Fill, error) {
-	if p.Client == nil {
-		return nil, ErrUnavailable
-	}
-	user, err := json.Marshal(map[string]any{"fields": fields, "profile": profile})
-	if err != nil {
-		return nil, err
-	}
-	raw, err := p.Client.GenerateJSON(ctx, systemPrompt, string(user))
+	raw, err := p.planRaw(ctx, fields, profile)
 	if err != nil {
 		return nil, err
 	}
 	return parsePlan(raw)
 }
 
-// Choose picks one of the widget's real options. An unreadable answer, or one
-// naming something outside the list, comes back as "" — the caller then reports
-// the question as unanswered, which leaves it for the user rather than committing
-// a guess.
+// planRaw asks the model for the plan and returns its answer unparsed; the golden eval
+// records it as the offline fixture.
+func (p LLMPlanner) planRaw(ctx context.Context, fields []Field, profile Profile) (string, error) {
+	if p.Client == nil {
+		return "", ErrUnavailable
+	}
+	user, err := json.Marshal(map[string]any{"fields": fields, "profile": profile})
+	if err != nil {
+		return "", err
+	}
+	return p.Client.GenerateJSON(ctx, systemPrompt, string(user))
+}
+
+// Choose picks one of the widget's real options. An unreadable answer, or one outside
+// the list, comes back as "", leaving the question for the user rather than guessing.
 func (p LLMPlanner) Choose(ctx context.Context, question Field, options []string, profile Profile) (string, error) {
+	raw, err := p.chooseRaw(ctx, question, options, profile)
+	if err != nil {
+		return "", err
+	}
+	return parseChoice(raw)
+}
+
+// chooseRaw is planRaw for the single-widget question.
+func (p LLMPlanner) chooseRaw(ctx context.Context, question Field, options []string, profile Profile) (string, error) {
 	if p.Client == nil {
 		return "", ErrUnavailable
 	}
@@ -96,10 +106,10 @@ func (p LLMPlanner) Choose(ctx context.Context, question Field, options []string
 	if err != nil {
 		return "", err
 	}
-	raw, err := p.Client.GenerateJSON(ctx, choosePrompt, string(user))
-	if err != nil {
-		return "", err
-	}
+	return p.Client.GenerateJSON(ctx, choosePrompt, string(user))
+}
+
+func parseChoice(raw string) (string, error) {
 	var answer struct {
 		Choice string `json:"choice"`
 	}
@@ -109,8 +119,7 @@ func (p LLMPlanner) Choose(ctx context.Context, question Field, options []string
 	return answer.Choice, nil
 }
 
-// parsePlan reads the model's answer. Entries without a label are dropped rather
-// than failing the whole run: a partly usable plan still fills most of the form.
+// parsePlan reads the model's answer. Entries without a label are dropped, not fatal.
 func parsePlan(raw string) ([]Fill, error) {
 	var answer struct {
 		Fills []Fill `json:"fills"`

@@ -2,10 +2,10 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -36,7 +36,7 @@ func (ukg) Provider() string { return "ukg" }
 // fullBoardListing: list() proves completeness — totalCount is authoritative (pages until
 // skip >= totalCount or an empty page, no artificial cap). See the fullBoardListing interface
 // for the bar.
-func (ukg) fullBoardListing() {}
+func (ukg) FullBoardListing() {}
 
 // ukgPageSize is the listing page size. LoadSearchResults reports totalCount, so pagination
 // stops once every posting is collected.
@@ -50,6 +50,22 @@ type ukgOpportunity struct {
 	PostedDate       string        `json:"PostedDate"`
 	BriefDescription string        `json:"BriefDescription"`
 	Locations        []ukgLocation `json:"Locations"`
+	// JobLocationType is the posting's workplace enum; nil when the tenant left it unset.
+	JobLocationType *int `json:"JobLocationType"`
+}
+
+// ukgWorkModes maps UKG Pro's JobLocationType enum to our work modes. The meaning is the
+// platform's own: the job board's bundle renders the value through "Common.JobLocationType_<n>"
+// and maps those same keys to LinkedIn's workplace types (Hybrid = _0, On-site = _1, Remote =
+// _2). Any other value states nothing.
+var ukgWorkModes = map[int]string{0: "hybrid", 1: "onsite", 2: "remote"}
+
+// workMode reads the posting's structured workplace type, "" when it states none.
+func (o ukgOpportunity) workMode() string {
+	if o.JobLocationType == nil {
+		return ""
+	}
+	return ukgWorkModes[*o.JobLocationType]
 }
 
 // ukgLocation is one posting location; Address is null for a location named only by its
@@ -108,6 +124,50 @@ func (u ukg) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 	}), nil
 }
 
+// FetchNew preserves the full listing but buys details only for new or body-refresh-due IDs.
+// The pipeline removes stale bodies from its seen set, so edited descriptions are re-read.
+func (u ukg) FetchNew(ctx context.Context, e CompanyEntry, seen func(string) bool) ([]Job, error) {
+	host, tenant, guid, ok := splitUKGBoard(e.Board)
+	if !ok {
+		return nil, fmt.Errorf("ukg: board %q must be <host>/<tenant>/<guid>", e.Board)
+	}
+	opps, err := u.list(ctx, host, tenant, guid)
+	if err != nil {
+		return nil, err
+	}
+	jobs := fetchDetails(opps, defaultDetailWorkers, func(o ukgOpportunity) (Job, bool) {
+		j := ukgListingJob(host, tenant, guid, e, o)
+		if seen(o.ID) {
+			j.Description = ""
+			j.SeenRefresh = true
+			return j, true
+		}
+		detail, ok := u.fetchDetail(ctx, j.URL)
+		if !ok {
+			j.Description = ""
+			j.Unreadable = true
+			return j, true
+		}
+		j.Description = sanitizeHTML(html.UnescapeString(detail.Description))
+		j.EmploymentType = ukgEmploymentType(detail.FullTime)
+		return j, true
+	})
+	var readable, newCount int
+	for _, j := range jobs {
+		if j.SeenRefresh {
+			continue
+		}
+		newCount++
+		if !j.Unreadable {
+			readable++
+		}
+	}
+	if newCount > 0 && readable == 0 {
+		return nil, fmt.Errorf("ukg: none of %d requested details could be read", newCount)
+	}
+	return jobs, nil
+}
+
 // list pages through LoadSearchResults until every posting is collected. totalCount is
 // authoritative; a page that returns no opportunities also stops the loop.
 func (u ukg) list(ctx context.Context, host, tenant, guid string) ([]ukgOpportunity, error) {
@@ -137,26 +197,32 @@ func (u ukg) list(ctx context.Context, host, tenant, guid string) ([]ukgOpportun
 // toJob maps a listing opportunity to a Job, upgrading the brief description to the full
 // body from the detail page when that fetch succeeds.
 func (u ukg) toJob(ctx context.Context, host, tenant, guid string, e CompanyEntry, o ukgOpportunity) Job {
-	url := fmt.Sprintf("https://%s/%s/JobBoard/%s/OpportunityDetail?opportunityId=%s", host, tenant, guid, o.ID)
+	j := ukgListingJob(host, tenant, guid, e, o)
 	body := o.BriefDescription
 	var employmentType string
-	if detail, ok := u.fetchDetail(ctx, url); ok {
+	if detail, ok := u.fetchDetail(ctx, j.URL); ok {
 		body = detail.Description
 		employmentType = ukgEmploymentType(detail.FullTime)
 	}
+	j.Description = sanitizeHTML(html.UnescapeString(body))
+	j.EmploymentType = employmentType
+	return j
+}
+
+func ukgListingJob(host, tenant, guid string, e CompanyEntry, o ukgOpportunity) Job {
+	url := fmt.Sprintf("https://%s/%s/JobBoard/%s/OpportunityDetail?opportunityId=%s", host, tenant, guid, o.ID)
 	location := o.location()
+	workMode := o.workMode()
 	return Job{
 		ExternalID:  o.ID,
 		URL:         url,
 		Title:       o.Title,
 		Company:     e.Company,
 		Location:    location,
-		Description: sanitizeHTML(html.UnescapeString(body)),
-		Remote:      isRemote(location),
+		Description: sanitizeHTML(html.UnescapeString(o.BriefDescription)),
+		Remote:      workMode == "remote" || isRemote(location),
+		WorkMode:    workMode,
 		PostedAt:    parseRFC3339(o.PostedDate),
-		// FullTime is UKG's structured full/part-time flag; preferred over the free-text
-		// employment-type parse.
-		EmploymentType: employmentType,
 	}
 }
 
@@ -192,7 +258,7 @@ func (u ukg) fetchDetail(ctx context.Context, url string) (ukgDetail, bool) {
 	return detail, true
 }
 
-// ukgEmploymentType maps UKG's FullTime boolean onto the hireme vocabulary: true →
+// ukgEmploymentType maps UKG's FullTime boolean onto the HireMeToday vocabulary: true →
 // full_time, false → part_time. A nil flag (the field is absent) yields "" so the
 // description parser decides — structured signal only.
 func ukgEmploymentType(fullTime *bool) string {

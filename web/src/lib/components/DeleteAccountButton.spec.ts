@@ -1,40 +1,29 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { User } from '$lib/types';
+import type { User } from '#lib/types.js';
 import DeleteAccountButton from './DeleteAccountButton.svelte';
 
 // The one irreversible action on the site. These cases re-assert its existing guarantees
 // BEFORE its confirmation block is replaced by the shared component, then pin the new
 // behaviour: the dialog survives a provider round trip, and the typed address does not.
 
-const {
-  deleteAccount,
-  reauthenticatePassword,
-  connectedIdentities,
-  billingManageUrl,
-  begin,
-  expiry,
-  forget,
-  goto,
-  invalidateAll,
-  user,
-} = vi.hoisted(() => ({
-  deleteAccount: vi.fn(),
-  reauthenticatePassword: vi.fn(),
-  connectedIdentities: vi.fn(),
-  billingManageUrl: vi.fn(),
-  begin: vi.fn(),
-  expiry: vi.fn(),
-  forget: vi.fn(),
-  goto: vi.fn(),
-  invalidateAll: vi.fn(),
-  user: { current: null as User | null },
-}));
+const { deleteAccount, reauthenticatePassword, connectedIdentities, begin, expiry, forget, goto, invalidateAll, user } =
+  vi.hoisted(() => ({
+    deleteAccount: vi.fn(),
+    reauthenticatePassword: vi.fn(),
+    connectedIdentities: vi.fn(),
+    begin: vi.fn(),
+    expiry: vi.fn(),
+    forget: vi.fn(),
+    goto: vi.fn(),
+    invalidateAll: vi.fn(),
+    user: { current: null as User | null },
+  }));
 
 const draft = vi.hoisted(() => ({ next: null as unknown }));
 
 const { StubApiError } = vi.hoisted(() => ({
-  StubApiError: class StubApiError extends Error {
+  StubApiError: class extends Error {
     constructor(
       public status: number,
       message = 'failed',
@@ -47,12 +36,12 @@ const { StubApiError } = vi.hoisted(() => ({
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
 vi.mock('$app/paths', () => ({ resolve: (p: string) => p, base: '', assets: '' }));
 vi.mock('$app/navigation', () => ({ goto, invalidateAll }));
-vi.mock('$lib/api', () => ({
-  api: { deleteAccount, reauthenticatePassword, connectedIdentities, billingManageUrl },
+vi.mock('#lib/api.js', () => ({
+  api: { deleteAccount, reauthenticatePassword, connectedIdentities },
   ApiError: StubApiError,
 }));
-vi.mock('$lib/auth.svelte', () => ({ currentUser: () => user.current }));
-vi.mock('$lib/recentAuth', () => ({
+vi.mock('#lib/auth.svelte.js', () => ({ currentUser: () => user.current }));
+vi.mock('#lib/recentAuth.js', () => ({
   beginProviderReauthentication: begin,
   recentAuthExpiry: expiry,
   forgetRecentAuthExpiry: forget,
@@ -70,9 +59,7 @@ function signedIn(hasPassword: boolean): void {
 }
 
 function dialog(): HTMLElement {
-  const open = screen
-    .getAllByRole('dialog', { hidden: true })
-    .find((d) => (d as HTMLDialogElement).open);
+  const open = screen.getAllByRole('dialog', { hidden: true }).find((d) => (d as HTMLDialogElement).open);
   if (!open) throw new Error('no dialog is open');
   return open;
 }
@@ -95,7 +82,6 @@ beforeEach(() => {
   expiry.mockReset().mockReturnValue(null);
   deleteAccount.mockReset().mockResolvedValue(undefined);
   reauthenticatePassword.mockReset().mockResolvedValue('2099-01-01T00:00:00Z');
-  billingManageUrl.mockReset().mockResolvedValue({ url: null });
   connectedIdentities.mockReset().mockResolvedValue({
     has_password: false,
     identities: [{ provider: 'google', status: 'active', linked_at: '', can_unlink: true }],
@@ -114,6 +100,15 @@ describe('DeleteAccountButton — guarantees that must not move', () => {
     });
 
     expect(deleteButton().disabled).toBe(false);
+  });
+
+  it('says what happens to a paid plan before anything is deleted', async () => {
+    signedIn(true);
+    render(DeleteAccountButton);
+    await openDialog();
+
+    expect(within(dialog()).getByText(/on this website is cancelled together with your account/)).toBeTruthy();
+    expect(within(dialog()).getByText(/cancel it in your App Store settings first/)).toBeTruthy();
   });
 
   it('will not delete on a near-miss of the typed address', async () => {
@@ -158,9 +153,7 @@ describe('DeleteAccountButton — surviving the provider round trip', () => {
 
     await openDialog();
 
-    expect(
-      await within(dialog()).findByRole('button', { name: 'Confirm with google' }),
-    ).toBeTruthy();
+    expect(await within(dialog()).findByRole('button', { name: 'Confirm with google' })).toBeTruthy();
   });
 
   it('carries no typed address across the trip, only the instruction to reopen', async () => {
@@ -173,7 +166,7 @@ describe('DeleteAccountButton — surviving the provider round trip', () => {
 
     await fireEvent.click(await within(dialog()).findByRole('button', { name: 'Confirm with google' }));
 
-    expect(begin).toHaveBeenCalledWith('google', '/my/security', { surface: 'delete-account' });
+    expect(begin).toHaveBeenCalledWith('google', '/my/account', { surface: 'delete-account' });
   });
 
   it('reopens on return with the barrier re-armed rather than pre-cleared', async () => {
@@ -218,8 +211,6 @@ describe('DeleteAccountButton — surviving the provider round trip', () => {
 
     expect(forget).toHaveBeenCalled();
     expect(goto).not.toHaveBeenCalled();
-    expect(
-      await within(dialog()).findByRole('button', { name: 'Confirm with google' }),
-    ).toBeTruthy();
+    expect(await within(dialog()).findByRole('button', { name: 'Confirm with google' })).toBeTruthy();
   });
 });

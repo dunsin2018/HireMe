@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 func TestClassifiersRecogniseTheirOwnSQLSTATEAndNothingElse(t *testing.T) {

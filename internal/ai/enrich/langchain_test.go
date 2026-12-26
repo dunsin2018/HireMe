@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // The per-call timeout / generate / choices behavior now lives in internal/platform/llm
@@ -60,7 +60,7 @@ func TestSystemPromptIncludesRegionVocabulary(t *testing.T) {
 func TestSystemPromptOmitsDictBackedFacets(t *testing.T) {
 	p := buildSystemPrompt(true)
 	for _, f := range []string{
-		"work_mode", "seniority", "category",
+		"work_mode", "seniority",
 		"employment_type", "education_level", "english_level",
 		"posting_language", "experience_years_min",
 	} {
@@ -122,6 +122,20 @@ func TestSystemPromptGuardsFractionalHourlySalary(t *testing.T) {
 	}
 }
 
+// A day rate written per man-day ("1000-1300 PLN/MD", "pln/md netto + VAT") is the
+// Polish B2B convention, and the model filed 22 of 155 traffit salaries under month.
+// The prompt must name the abbreviation and the period it means.
+func TestSystemPromptReadsManDayAsDay(t *testing.T) {
+	for _, askGeo := range []bool{true, false} {
+		p := buildSystemPrompt(askGeo)
+		for _, want := range []string{"PLN/MD", "salary_period=day"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("askGeo=%v: man-day guard must mention %q, got:\n%s", askGeo, want, p)
+			}
+		}
+	}
+}
+
 // When the dictionary already pinned the job's geography, the LLM's countries/regions
 // are discarded by geoFacet, so the prompt must not ask for them — dropping the enum,
 // the exception block, the "Other keys" mention, and the geographic-area paragraph.
@@ -169,5 +183,22 @@ func TestGeoPinned(t *testing.T) {
 		if got := GeoPinned(c.countries, c.regions); got != c.wantPinned {
 			t.Errorf("%s: GeoPinned(%v,%v)=%v, want %v", c.name, c.countries, c.regions, got, c.wantPinned)
 		}
+	}
+}
+
+// category is asked, pinned to the vocabulary and exempt from the null rule: the title
+// dictionary leaves ~2.7M open postings unfiled, and search reads the model's answer (#4412).
+func TestSystemPromptAsksCategory(t *testing.T) {
+	p := buildSystemPrompt(true)
+	if !strings.Contains(p, `ALWAYS fill "category"`) {
+		t.Error("prompt must exempt category from the null rule")
+	}
+	for _, v := range vocab.CategoryValues {
+		if !strings.Contains(p, v) {
+			t.Errorf("prompt must list category value %q", v)
+		}
+	}
+	if strings.Contains(p, "IT job posting") {
+		t.Error("prompt must not frame every posting as IT: non-technical postings are enriched too")
 	}
 }

@@ -8,7 +8,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +16,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/engage/mentorship"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/mentorship"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestGetMyCalendarHTTPFlow(t *testing.T) {
@@ -80,9 +80,16 @@ func TestGetMyCalendarHTTPFlow(t *testing.T) {
 	cookieAuth := auth.RequireAuth(iss, testVersions)
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/mentorship/availability/calendar", cookieAuth, h.GetMyCalendar)
+	h.register(app.Group("/api/v1"), middleware{key: cookieAuth}, newContract(contractHandlers{mentorshipHandlers: h}))
 
-	month := bookingStart.Format("2006-01")
+	// The calendar's month is the MENTOR's month: a booking starting late on the last day
+	// of a UTC month is already in the next one in Berlin, and asking for the UTC month
+	// then misses it (this failed for any run on 2026-10-28, booking 10-31 23:00 UTC).
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	month := bookingStart.In(berlin).Format("2006-01")
 
 	// Signed out is refused.
 	signedOutResp, err := app.Test(httptest.NewRequestWithContext(ctx, fiber.MethodGet,

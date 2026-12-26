@@ -1,6 +1,6 @@
 {
   "captured": "2026-09-08",
-  "source": "hireme /api/v1/jobs/search?sort=match, then /api/v1/jobs/<slug> for the full posting",
+  "source": "HireMeToday /api/v1/jobs/search?sort=match, then /api/v1/jobs/<slug> for the full posting",
   "cases": [
     {
       "id": "senior-backend-engineer",

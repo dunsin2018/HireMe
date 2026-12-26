@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { PIPELINE_BANDS, bandBreakdown, bandTotal } from '$lib/pipeline';
-  import { humanizeStage } from '$lib/stages';
-  import type { PipelineStats } from '$lib/types';
+  import { PIPELINE_BANDS, bandBreakdown, bandTotal } from '#lib/pipeline.js';
+  import { humanizeStage, stageGroupLabel } from '#lib/stages.js';
+  import type { PipelineStats } from '#lib/types.js';
   import { messages } from './PipelineFunnel.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
 
   // A single-level Sankey snapshot: one Applications source fanning into the pipeline
   // groups (five today: Preparing, Applied, Interview, Offer, Closed — derived from
@@ -78,14 +78,14 @@
       right = ry1 + GAP;
       return {
         key: b.id,
-        label: b.label,
+        label: stageGroupLabel(b.id, locale()),
         color: b.color,
         count: b.count,
         // Rendered only when the band holds more than one kind of thing: "Offer · Offer 2"
         // says nothing the band label has not already said.
         breakdown:
           b.breakdown.length > 1
-            ? b.breakdown.map((bd) => `${humanizeStage(bd.stage)} ${bd.count}`).join(' · ')
+            ? b.breakdown.map((bd) => `${humanizeStage(bd.stage, locale())} ${bd.count}`).join(' · ')
             : '',
         path: `M ${LX + LW} ${ly0} C ${MID} ${ly0}, ${MID} ${ry0}, ${RX} ${ry0} L ${RX} ${ry1} C ${MID} ${ry1}, ${MID} ${ly1}, ${LX + LW} ${ly1} Z`,
         nodeY: ry0,
@@ -95,6 +95,13 @@
     });
     return { height, barY, ribbons };
   });
+
+  const chartLabel = $derived(
+    [
+      s.chartAria,
+      ...model.ribbons.map((r) => (r.breakdown ? `${r.label}: ${r.count}, ${r.breakdown}` : `${r.label}: ${r.count}`)),
+    ].join('. '),
+  );
 </script>
 
 <svg
@@ -102,7 +109,7 @@
   style="aspect-ratio: {W} / {model.height}"
   class="block h-auto w-full"
   role="img"
-  aria-label={s.chartAria}
+  aria-label={chartLabel}
 >
   <!-- Source bar: all applications -->
   <rect x={LX} y={model.barY} width={LW} height={HH} rx="3" class="fill-foreground" />
@@ -113,12 +120,7 @@
     {#each model.ribbons as r (r.key)}
       <path d={r.path} fill={r.color} fill-opacity="0.5" />
       <rect x={RX} y={r.nodeY} width={RW} height={Math.max(r.nodeH, 1)} rx="2" fill={r.color} />
-      <text
-        x={RX + RW + 10}
-        y={r.breakdown ? r.labelY - 6 : r.labelY}
-        dy="0.32em"
-        class="fill-foreground"
-      >
+      <text x={RX + RW + 10} y={r.breakdown ? r.labelY - 6 : r.labelY} dy="0.32em" class="fill-foreground">
         {r.label}<tspan dx="6" class="fill-muted-foreground">{r.count}</tspan>
       </text>
       {#if r.breakdown}

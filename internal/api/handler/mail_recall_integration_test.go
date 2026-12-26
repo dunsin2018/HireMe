@@ -10,7 +10,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,12 +19,13 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailrecall"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/application/mailrecall"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // recallModel answers whatever the test told it to, and counts calls so a test can assert
@@ -129,7 +129,7 @@ func seedRecallFixture(t *testing.T, pool *pgxpool.Pool) recallFixture {
 func recallApp(t *testing.T, pool *pgxpool.Pool, model llms.Model) (*fiber.App, *auth.Issuer) {
 	t.Helper()
 	queries := db.New(pool)
-	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.HireMe.test")
 	if model != nil {
 		client := llm.NewWithModel(model)
 		// A real binding, not a zero one: it drives the whole userLLM path — resolve the
@@ -138,7 +138,7 @@ func recallApp(t *testing.T, pool *pgxpool.Pool, model llms.Model) (*fiber.App, 
 		// No mailbox factory: these tests cover the STORED path, which is the fallback and
 		// the one a caller with no Gmail grant still gets. The search path has its own.
 		h = h.withRecall(mailrecall.New(mailrecall.NewDBStore(queries), client),
-			llmBinding{client: client}, nil)
+			llmBinding{client: client}, nil, nil)
 	}
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0001", time.Hour)
@@ -147,7 +147,7 @@ func recallApp(t *testing.T, pool *pgxpool.Pool, model llms.Model) (*fiber.App, 
 	// API key can press the button, and testing the cookie-only gate would leave the path
 	// that makes rate limiting matter unexercised.
 	app.Post("/api/v1/me/tracking/:slug/mail-recall",
-		auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), mailRecallLimiter(newTestThrottler(t)), markPaidAI(unmeteredAI), h.RecallApplicationMail)
+		auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), markPaidAI(unmeteredAI), newContract(contractHandlers{inboxHandlers: h}))
 
 	return app, iss
 }
@@ -390,15 +390,15 @@ func recallSearchApp(t *testing.T, pool *pgxpool.Pool, model llms.Model, box *fa
 	t.Helper()
 	queries := db.New(pool)
 	client := llm.NewWithModel(model)
-	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.hireme.test").
+	h := newInboxHandlers(queries, pool, nil, nil, "", false, "inbox.HireMe.test").
 		withRecall(mailrecall.New(mailrecall.NewDBStore(queries), client),
-			llmBinding{client: client}, &fakeMailboxes{box: box})
+			llmBinding{client: client}, &fakeMailboxes{box: box}, nil)
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0001", time.Hour)
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
-	app.Post("/api/v1/me/tracking/:slug/mail-recall", ra, markPaidAI(unmeteredAI), h.RecallApplicationMail)
-	app.Post("/api/v1/me/tracking/:slug/mail-recall/link", ra, h.LinkRecalledMail)
+	app.Post("/api/v1/me/tracking/:slug/mail-recall", ra, markPaidAI(unmeteredAI), newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/tracking/:slug/mail-recall/link", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	return app, iss
 }

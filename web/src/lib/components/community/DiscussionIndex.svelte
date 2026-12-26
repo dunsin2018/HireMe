@@ -1,10 +1,10 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import type { CommunityThread } from '$lib/types';
-  import { Button } from '$lib/ui';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { timeAgo } from '$lib/utils';
+  import { api } from '#lib/api.js';
+  import type { CommunityThread } from '#lib/types.js';
+  import { Button } from '#lib/ui/index.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { timeAgo } from '#lib/utils.js';
 
   let {
     subjectType,
@@ -62,10 +62,12 @@
             class="thread-list__link"
             href={subjectType === 'company'
               ? resolve('/companies/[slug]/discussion/[threadId]', { slug: subjectSlug, threadId: String(t.id) })
-              : resolve('/jobs/[slug]/discussion/[threadId]', { slug: subjectSlug, threadId: String(t.id) })}>
+              : resolve('/jobs/[slug]/discussion/[threadId]', { slug: subjectSlug, threadId: String(t.id) })}
+          >
             <span class="thread-list__title">{t.title}</span>
             <span class="thread-list__meta">
-              {t.author} · {t.reply_count} {t.reply_count === 1 ? 'reply' : 'replies'} · {timeAgo(t.created_at, locale())}
+              {t.author} · {t.reply_count}
+              {t.reply_count === 1 ? 'reply' : 'replies'} · {timeAgo(t.created_at, locale())}
             </span>
           </a>
         </li>

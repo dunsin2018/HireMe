@@ -2,7 +2,9 @@ package search
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -11,8 +13,62 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
+
+	"github.com/strelov1/freehire/internal/platform/db"
 )
+
+// EmbedInputHash decides whether a re-enqueued job needs a TEI call at all, so it must
+// move exactly when the text jobChunkPassages builds can move — on the title, the company
+// and the description — and stay put on every derived facet. Those facets feed
+// content_hash, and on 2026-10-21 deploys that moved them queued ~92k unchanged texts
+// for a re-embed.
+func TestEmbedInputHashTracksOnlyTheEmbeddedText(t *testing.T) {
+	base := db.Job{
+		Title: "Backend Engineer", Company: "Acme", Description: "<p>Go and Postgres.</p>",
+		Skills: []string{"go"}, Countries: []string{"DE"}, Regions: []string{"europe"},
+		Seniority: "senior",
+		PostedAt:  pgtype.Timestamptz{Time: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+	}
+	h := EmbedInputHash(base)
+
+	facetsMoved := base
+	facetsMoved.Skills = []string{"go", "postgresql"}
+	facetsMoved.Countries = []string{"DE", "AT"}
+	facetsMoved.Regions = []string{"europe", "global"}
+	facetsMoved.Seniority = "lead"
+	facetsMoved.PostedAt = pgtype.Timestamptz{Time: time.Date(2026, 10, 21, 0, 0, 0, 0, time.UTC), Valid: true}
+	facetsMoved.ContentHash = pgtype.Text{String: "different", Valid: true}
+	if got := EmbedInputHash(facetsMoved); got != h {
+		t.Errorf("hash moved on derived facets alone: %s -> %s", h, got)
+	}
+
+	for name, mutate := range map[string]func(*db.Job){
+		"title":       func(j *db.Job) { j.Title = "Senior Backend Engineer" },
+		"company":     func(j *db.Job) { j.Company = "Acme Inc" },
+		"description": func(j *db.Job) { j.Description = "<p>Go and MySQL.</p>" },
+	} {
+		j := base
+		mutate(&j)
+		if EmbedInputHash(j) == h {
+			t.Errorf("hash did not move when the %s changed", name)
+		}
+	}
+}
+
+// The fields are separated, so text cannot slide across a boundary and collide, and the
+// exact form is pinned: a changed form re-embeds every job.
+func TestEmbedInputHashForm(t *testing.T) {
+	if EmbedInputHash(db.Job{Title: "ab", Company: "c"}) == EmbedInputHash(db.Job{Title: "a", Company: "bc"}) {
+		t.Fatal("title/company boundary collides")
+	}
+	sum := sha256.Sum256([]byte("Engineer\x1fAcme\x1fBody"))
+	want := hex.EncodeToString(sum[:])
+	if got := EmbedInputHash(db.Job{Title: "Engineer", Company: "Acme", Description: "Body"}); got != want {
+		t.Fatalf("EmbedInputHash = %s, want %s", got, want)
+	}
+}
 
 // jobChunkPassages must chunk the FULL, HTML-stripped description and carry the same
 // "passage: {title} at {company}. " prefix on EVERY chunk, since each chunk becomes an
@@ -261,5 +317,54 @@ func TestEmbedBatchRejectsCountMismatch(t *testing.T) {
 
 	if _, err := c.embedBatch(context.Background(), []string{"a", "b"}); err == nil {
 		t.Fatal("expected an error on vector/input count mismatch, got nil")
+	}
+}
+
+// A cancelled context must surface as an error. A chunk still waiting for a concurrency
+// slot used to bail out without recording one, so embedBatch returned fewer vectors than
+// inputs and a nil error, and EmbedJobChunks stored empty vectors as embedded. The race is
+// between a free slot and the cancelled context, so the call is repeated.
+func TestEmbedJobChunksCancelledContextReturnsError(t *testing.T) {
+	srv := teiEcho(t)
+	defer srv.Close()
+	c := &Client{embedURL: srv.URL, embedConcurrency: 1}
+
+	// One passage per job, so the batch spans several TEI-sized chunks.
+	jobs := make([]db.Job, teiMaxBatch*3)
+	for i := range jobs {
+		jobs[i] = db.Job{ID: int64(i + 1), Title: "A", Company: "Acme", Description: "Short role."}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 200; i++ {
+		got, err := c.EmbedJobChunks(ctx, jobs)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("call %d: err = %v (result %v), want context.Canceled", i, err, got)
+		}
+	}
+}
+
+// After the first chunk fails, the remaining chunks must not call the backend: during an
+// outage every further call is a wasted one.
+func TestEmbedBatchStopsCallingBackendAfterFirstFailure(t *testing.T) {
+	shrinkEmbedRetryBase(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "bad request", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+	c := &Client{embedURL: srv.URL, embedConcurrency: 1}
+
+	inputs := make([]string, teiMaxBatch*3)
+	for i := range inputs {
+		inputs[i] = strconv.Itoa(i)
+	}
+	if _, err := c.embedBatch(context.Background(), inputs); err == nil {
+		t.Fatal("expected an error when the backend rejects the first chunk, got nil")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("backend saw %d requests, want exactly 1 (remaining chunks must be cancelled)", got)
 	}
 }

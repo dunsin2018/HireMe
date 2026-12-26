@@ -12,21 +12,24 @@ package linkimport
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ai/enrich"
-	"github.com/dunsin2018/HireMe/internal/ingest/linksource"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobdedup"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/ai/enrich"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/ingest/boardcatalog"
+	"github.com/strelov1/freehire/internal/ingest/linksource"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobdedup"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // Result identifies the posting an import wrote, under the destination's own catalog
@@ -61,10 +64,14 @@ type Importer struct {
 	q    *db.Queries
 	idx  *search.Client
 	reg  []linksource.Source
+	// catalog is the board catalogue a board is read through, shared with reg's board
+	// coverage so every board read hands the adapter the entry a crawl would.
+	catalog linksource.BoardCatalog
 	// ingest is the provider-keyed crawl registry, kept alongside reg because the
 	// vanity-domain fallback reaches a board directly rather than through an adapter's Match.
-	ingest map[string]sources.Source
-	boards BoardResolver
+	ingest   map[string]sources.Source
+	boards   BoardResolver
+	linkedin sources.Source
 }
 
 // New builds an Importer over the given database and HTTP transport. ingest is the
@@ -72,14 +79,25 @@ type Importer struct {
 // that has a crawler but no single-page adapter; a nil registry disables that step and is
 // what tests with a canned page pass. The resolver order itself lives in
 // linksource.ImportRegistry, so it is stated once.
+// sourceTypeOf is each source's `source_type` search attribute, resolved once from the
+// adapter taxonomy (which needs no credential, so every host answers alike).
+var sourceTypeOf = sources.SourceTypes(sources.Taxonomy())
+
+// unseenWindows is how long each crawled source's postings may go unseen before search
+// withholds them (search.Withheld), resolved once from the same adapter taxonomy.
+var unseenWindows = search.UnseenWindows(sources.UnseenWindows(sources.Taxonomy(), search.UnseenWindow))
+
 func New(pool *pgxpool.Pool, q *db.Queries, idx *search.Client, c linksource.Client, ingest map[string]sources.Source, boards BoardResolver) *Importer {
+	catalog := boardcatalog.NewQueriesRepository(q)
 	return &Importer{
-		pool:   pool,
-		q:      q,
-		idx:    idx,
-		reg:    linksource.ImportRegistry(c, ingest),
-		ingest: ingest,
-		boards: boards,
+		pool:     pool,
+		q:        q,
+		idx:      idx,
+		reg:      linksource.ImportRegistry(c, ingest, catalog),
+		catalog:  catalog,
+		ingest:   ingest,
+		boards:   boards,
+		linkedin: sources.NewLinkedIn(c),
 	}
 }
 
@@ -98,6 +116,13 @@ func (b Board) known() bool { return b.Source != "" && b.Board != "" }
 // for the resolution sequence and Write for the persistence. A non-nil error is a transient
 // fetch/parse failure or a write failure.
 func (im *Importer) Import(ctx context.Context, raw string, known Board) (Result, bool, error) {
+	if linkedInURL(raw) {
+		prepared, err := im.PrepareLinkedIn(ctx, raw)
+		if err != nil {
+			return Result{}, false, err
+		}
+		return im.WriteLinkedIn(ctx, prepared)
+	}
 	resolved, ok, err := im.Resolve(ctx, raw, known)
 	if err != nil || !ok {
 		return Result{}, ok, err
@@ -124,9 +149,27 @@ func (im *Importer) Import(ctx context.Context, raw string, known Board) (Result
 // posting we crawl under (greenhouse, <board>:<id>) when a board IS known. Preferring the
 // board there is what keeps a storefront link from duplicating the posting it points at.
 func (im *Importer) Resolve(ctx context.Context, raw string, known Board) (linksource.Resolved, bool, error) {
+	if linkedInURL(raw) {
+		prepared, err := im.PrepareLinkedIn(ctx, raw)
+		if err != nil {
+			return linksource.Resolved{}, false, err
+		}
+		if prepared.Native != nil {
+			return linksource.Resolved{Source: prepared.Native.Entry.Provider, Job: prepared.Native.Job, Board: &prepared.Native.Entry, EmployerWebsite: prepared.Native.EmployerWebsite}, true, nil
+		}
+		if prepared.Posting.ApplyMethod == sources.ApplyOnSite {
+			return linksource.Resolved{Source: "linkedin", Job: prepared.Posting}, true, nil
+		}
+		return linksource.Resolved{}, false, nil
+	}
 	resolved, err := linksource.ResolveLinks(ctx, im.reg, []string{raw})
 	if err != nil {
 		return linksource.Resolved{}, false, err
+	}
+	if len(resolved) > 0 && resolved[0].Source == linksource.GenericSource && linkedInURL(resolved[0].Job.URL) {
+		// A shortener may land on LinkedIn after the input-host gate. Its JSON-LD
+		// says nothing about application ownership; retain the link for triage.
+		return linksource.Resolved{}, false, fmt.Errorf("LinkedIn redirect requires verified application ownership")
 	}
 	if len(resolved) == 0 || resolved[0].Source == linksource.GenericSource {
 		if r, ok := im.resolveOnKnownBoard(ctx, raw, known); ok {
@@ -149,7 +192,7 @@ func (im *Importer) resolveOnKnownBoard(ctx context.Context, raw string, known B
 	if !known.known() || im.ingest == nil {
 		return linksource.Resolved{}, false
 	}
-	job, ok, err := linksource.ResolveOnBoard(ctx, im.ingest, known.Source, known.Board, raw)
+	job, ok, err := linksource.ResolveOnBoard(ctx, im.ingest, im.catalog, known.Source, known.Board, raw)
 	if err != nil {
 		log.Printf("linkimport: known board %s/%s for %s: %v", known.Source, known.Board, raw, err)
 		return linksource.Resolved{}, false
@@ -176,7 +219,7 @@ func (im *Importer) resolveVanityDomain(ctx context.Context, raw string) (linkso
 	if !ok {
 		return linksource.Resolved{}, false
 	}
-	job, ok, err := linksource.ResolveOnBoard(ctx, im.ingest, source, board, raw)
+	job, ok, err := linksource.ResolveOnBoard(ctx, im.ingest, im.catalog, source, board, raw)
 	if err != nil {
 		log.Printf("linkimport: board %s/%s for vanity link %s: %v", source, board, raw, err)
 		return linksource.Resolved{}, false
@@ -191,20 +234,43 @@ func (im *Importer) resolveVanityDomain(ctx context.Context, raw string) (linkso
 // adapter's posted date rides the draft rather than being written over the mapped
 // params, so the derived columns fingerprint the posted_at that is actually stored.
 func draftFrom(r linksource.Resolved) job.Draft {
+	// A posting under a shared neutral label keeps its board's own company slug (Job.CompanyKey).
+	var slug string
+	if r.Job.CompanyKey != "" {
+		slug = normalize.CompanySlug(r.Job.CompanyKey)
+	}
 	return job.Draft{
+		CanonicalCompanySlug: slug,
 		Input: jobderive.Input{
-			Source:      r.Source,
-			ExternalID:  r.Job.ExternalID,
-			Title:       r.Job.Title,
-			Company:     r.Job.Company,
-			Location:    r.Job.Location,
-			Description: r.Job.Description,
-			WorkMode:    r.Job.WorkMode,
-			IsTechHint:  r.Job.IsTechHint,
+			Source:             r.Source,
+			ExternalID:         r.Job.ExternalID,
+			Title:              r.Job.Title,
+			Company:            r.Job.Company,
+			Location:           r.Job.Location,
+			Description:        r.Job.Description,
+			WorkMode:           r.Job.WorkMode,
+			Countries:          r.Job.Countries,
+			FallbackCountries:  r.Job.FallbackCountries,
+			Seniority:          r.Job.Seniority,
+			Category:           r.Job.Category,
+			EmploymentType:     r.Job.EmploymentType,
+			Engagement:         r.Job.Engagement,
+			Skills:             r.Job.Skills,
+			ExperienceYearsMin: r.Job.ExperienceYearsMin,
+			EducationLevel:     r.Job.EducationLevel,
+			EnglishLevel:       r.Job.EnglishLevel,
+			SalaryMin:          r.Job.SalaryMin,
+			SalaryMax:          r.Job.SalaryMax,
+			SalaryCurrency:     r.Job.SalaryCurrency,
+			SalaryPeriod:       r.Job.SalaryPeriod,
+			IsTechHint:         r.Job.IsTechHint,
 		},
-		URL:      r.Job.URL,
-		Remote:   r.Job.Remote,
-		PostedAt: r.Job.PostedAt,
+		URL:                 r.Job.URL,
+		Remote:              r.Job.Remote,
+		PostedAt:            r.Job.PostedAt,
+		ApplicationDeadline: r.Job.ApplicationDeadline,
+		// A URL import shares the board crawl's identity, so an empty team would overwrite the crawled one.
+		Team: r.Job.Team,
 	}
 }
 
@@ -213,6 +279,16 @@ func draftFrom(r linksource.Resolved) job.Draft {
 // ingest and tg-extract, so facets, slugs and the enrichment outbox stay consistent.
 // Exported so a caller that resolved via Resolve can write on its own terms (see Resolve).
 func (im *Importer) Write(ctx context.Context, r linksource.Resolved) (Result, bool, error) {
+	if r.Source == linksource.GenericSource && linkedInURL(r.Job.URL) {
+		return Result{}, false, fmt.Errorf("LinkedIn posting cannot be published through generic JSON-LD")
+	}
+	if r.Board != nil {
+		if r.Source != r.Board.Provider {
+			return Result{}, false, fmt.Errorf("native destination source does not match its verified board")
+		}
+		res, err := im.WriteNative(ctx, nil, NativeDestination{Entry: *r.Board, Job: r.Job, EmployerWebsite: r.EmployerWebsite})
+		return res, err == nil, err
+	}
 	j, err := job.New(draftFrom(r))
 	if err != nil {
 		return Result{}, false, err
@@ -225,7 +301,14 @@ func (im *Importer) Write(ctx context.Context, r linksource.Resolved) (Result, b
 	}
 	defer tx.Rollback(ctx)
 	qtx := im.q.WithTx(tx)
-	res, err := qtx.UpsertJob(ctx, params)
+	res, err := job.Upsert(ctx, tx, params)
+	if err != nil {
+		return Result{}, false, err
+	}
+	// The upsert returns narrow columns; the complete row (the stored slug, which an existing
+	// row keeps, and the liveness stamps the search-document rules read) comes back through
+	// the jobs_read view, as it stood when the write returned.
+	saved, err := qtx.GetJob(ctx, res.ID)
 	if err != nil {
 		return Result{}, false, err
 	}
@@ -234,36 +317,43 @@ func (im *Importer) Write(ctx context.Context, r linksource.Resolved) (Result, b
 	// is deduplicated by UpsertJob's ON CONFLICT (source, external_id) before it gets here.
 	canon, deduped := db.CanonicalJobForRoleRow{}, false
 	if params.Source == linksource.GenericSource {
-		canon, deduped = jobdedup.CanonicalForRole(ctx, qtx, params, res.Job.ID)
+		canon, deduped = jobdedup.CanonicalForRole(ctx, qtx, params, saved.ID)
 	}
 	if deduped {
 		if _, err := qtx.MarkJobDuplicateOfRole(ctx, db.MarkJobDuplicateOfRoleParams{
-			ID:              res.Job.ID,
+			ID:              saved.ID,
 			DuplicateOfRole: pgtype.Int8{Int64: canon.ID, Valid: true},
 		}); err != nil {
 			return Result{}, false, err
 		}
-	} else if _, err := qtx.EnqueueJobEnrichment(ctx, db.EnqueueJobEnrichmentParams{
+	} else {
 		// A duplicate never reaches search, so enriching it pays an LLM for an invisible row.
-		TargetVersion: int32(enrich.Version),
-		JobID:         res.Job.ID,
-	}); err != nil {
-		return Result{}, false, err
+		if _, err := qtx.EnqueueJobEnrichment(ctx, db.EnqueueJobEnrichmentParams{
+			TargetVersion: int32(enrich.Version),
+			JobID:         saved.ID,
+		}); err != nil {
+			return Result{}, false, err
+		}
+		// The push below is best-effort, and a drain wave that read this posting while search
+		// still withheld it hides the pushed document when it ends. This entry outlives that wave.
+		if err := qtx.RequeueSearchOutbox(ctx, saved.ID); err != nil {
+			return Result{}, false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Result{}, false, err
 	}
-	if deduped {
-		im.unindex(ctx, res.Job.ID)
-	} else {
-		im.index(ctx, res)
+	// MarkJobDuplicateOfRole already queued a visibility update in the transaction.
+	// Let the drain recheck current state instead of submitting a second mutation.
+	if !deduped {
+		im.index(ctx, saved)
 	}
 
 	out := Result{
-		Source:      res.Job.Source,
-		ExternalID:  res.Job.ExternalID,
-		PublicSlug:  res.Job.PublicSlug,
-		CompanySlug: res.Job.CompanySlug,
+		Source:      saved.Source,
+		ExternalID:  saved.ExternalID,
+		PublicSlug:  saved.PublicSlug,
+		CompanySlug: saved.CompanySlug,
 		Deduped:     deduped,
 	}
 	if deduped {
@@ -272,68 +362,54 @@ func (im *Importer) Write(ctx context.Context, r linksource.Resolved) (Result, b
 	return out, true, nil
 }
 
-// unindex drops a row that was just demoted to a duplicate from the live index. A row written
-// for the first time was never there, but a re-import of a URL written before its canon existed
-// was — and skipping the push alone would leave that stale document searchable until the next
-// reindex, which is not on a tight schedule. Best-effort, like the push: the marking is
-// committed either way and the batch rebuild reconciles.
-func (im *Importer) unindex(ctx context.Context, id int64) {
-	if im.idx == nil {
-		return
-	}
-	if err := im.idx.SubmitJobDeletion(ctx, []int64{id}); err != nil {
-		log.Printf("linkimport: drop duplicate job %d from the index: %v", id, err)
-	}
-}
-
 // index pushes a just-written open job to the live search index, best-effort — same doc
 // build as cmd/ingest, so the company page and /jobs search show it immediately instead of
-// waiting for the next full reindex. Unlike ingest it does NOT gate on Inserted/Changed: an
+// waiting for the next drain. Unlike ingest it does NOT gate on Inserted/Changed: an
 // import is an explicit act on one URL, so a re-import must (re)index an already-present
 // posting rather than silently no-op on an unchanged hash. The Meili upsert is idempotent.
-// A build or push failure is logged and swallowed — the job is already persisted and the
-// batch reindex reconciles. A non-canonical repost, a closed job, one whose category
-// neither the title dictionary nor the LLM ever resolved AND whose is_tech is not
-// confidently true (search.CategoryUnresolved), or one with no posting body at all
-// (search.DescriptionMissing) is never made searchable, matching cmd/reindex/cmd/search-drain.
-// The category case is common here specifically: an import is a fresh URL, so enrichment has
-// usually not run yet — the job becomes searchable once the next full reindex re-evaluates it
-// with a category, or immediately if is_tech is already confidently true.
-func (im *Importer) index(ctx context.Context, saved db.UpsertJobRow) {
-	if im.idx == nil || saved.Job.DuplicateOf.Valid || saved.Job.ClosedAt.Valid ||
-		search.CategoryUnresolved(saved.Job) || search.DescriptionMissing(saved.Job) {
+// A build or push failure is logged and swallowed: the queue entry Write left brings the
+// posting to the index with a later drain. A non-canonical repost, a closed job, or one
+// search withholds (search.Withheld: no posting body, or a source that stopped showing it)
+// is never made searchable, matching cmd/reindex/cmd/search-drain.
+func (im *Importer) index(ctx context.Context, saved db.Job) {
+	if im.idx == nil || saved.DuplicateOf.Valid || saved.ClosedAt.Valid ||
+		search.Withheld(saved, time.Now(), unseenWindows) {
 		return
 	}
 	// The job-reality signal needs this role's cluster counts; a lookup failure degrades
 	// to a unique role (counts 1) rather than skipping the push.
 	repost, mass := int64(1), int64(1)
 	if c, err := im.q.RoleClusterCount(ctx, db.RoleClusterCountParams{
-		CompanySlug:     saved.Job.CompanySlug,
-		RoleFingerprint: saved.Job.RoleFingerprint,
+		CompanySlug:     saved.CompanySlug,
+		RoleFingerprint: saved.RoleFingerprint,
 	}); err == nil {
 		repost, mass = c.RepostCount, c.MassCount
 	}
-	doc, err := search.FromJob(saved.Job)
+	doc, err := search.FromJob(saved, sourceTypeOf(saved.Source))
 	if err != nil {
-		log.Printf("linkimport: build index doc for job %d: %v", saved.Job.ID, err)
+		log.Printf("linkimport: build index doc for job %d: %v", saved.ID, err)
 		return
 	}
-	reality := jobview.ClassifyReality(saved.Job, time.Now(), int(repost), int(mass))
+	reality := jobview.ClassifyReality(saved, time.Now(), int(repost), int(mass))
 	doc.Reality = &reality
 	// Widen the row with the geography of everything it represents — the push is a
-	// field-level document update, so omitting this replaces the reindex's union with this
+	// complete document replacement, so omitting this replaces the reindex's union with this
 	// row's own narrow set. Asked unconditionally: there is no cheap "represents nobody"
 	// test, and wanting one is what made the old gate default to asking anyway. The wave
 	// query takes a slice, so a single row is a one-element one; an empty result means no
 	// widening, which is exactly what a row representing nobody should get.
-	if rows, err := im.q.DuplicateClosureGeoFor(ctx, []int64{saved.Job.ID}); err != nil {
-		log.Printf("linkimport: duplicate-closure geography for job %d: %v", saved.Job.ID, err)
-	} else {
-		for _, g := range rows {
-			doc.MergeClosureGeography(g.Countries, g.Regions, g.Cities)
-		}
+	rows, err := im.q.DuplicateClosureGeoFor(ctx, db.DuplicateClosureGeoForParams{
+		OwnerIds:    []int64{saved.ID},
+		Aggregators: sources.TaxonomyAggregatorProviders(),
+	})
+	if err != nil {
+		log.Printf("linkimport: duplicate-closure geography for job %d: %v", saved.ID, err)
+		return
+	}
+	for _, g := range rows {
+		doc.MergeClosureGeography(jobview.ClosureGeo{Countries: g.Countries, Regions: g.Regions, Cities: g.Cities, Metros: g.Metros})
 	}
 	if err := im.idx.SubmitJobs(ctx, []search.JobDocument{doc}); err != nil {
-		log.Printf("linkimport: index job %d: %v", saved.Job.ID, err)
+		log.Printf("linkimport: index job %d: %v", saved.ID, err)
 	}
 }

@@ -134,33 +134,33 @@ support discovery SHALL continue to require a seed file.
 - **THEN** the candidate hosts come from a third-party index of publicly scanned
   hosts, and each is live-validated before it can be appended
 
-### Requirement: Gupy boards are discovered from the global jobs feed
+### Requirement: Gupy boards are discovered from the portal jobs feed
 
-The harvest tool SHALL support discovering Gupy boards from Gupy's global jobs
-feed. Discovery SHALL page the feed (across all companies, not filtered to any job
-category) collecting each posting's distinct numeric `companyId`, stopping when a
-page returns no postings or a bounded maximum is reached. Each discovered
-`companyId` SHALL be validated by querying the company's feed for its open-job
-count and its reported career-page name, kept only when it has at least one open
-job, with the name falling back to the `companyId` when the feed reports none.
+The harvest tool SHALL support discovering Gupy boards — career-page subdomains — from
+the multi-employer jobs feed behind portal.gupy.io. Discovery SHALL page the feed
+(across all companies, not filtered to any job category) collecting the distinct
+career-page subdomain each posting's URL names, stopping when a page returns no
+postings or the feed's own end (offset 10,000) is reached. Each discovered page SHALL
+be validated by listing its published postings, kept only when it has at least one,
+and named by the name the career page publishes under, falling back to the subdomain
+when none can be read.
 
-#### Scenario: Gupy discovery collects distinct companies from the feed
+#### Scenario: Gupy discovery collects distinct career pages from the feed
 
-- **WHEN** Gupy discovery pages the global jobs feed and the pages name several
-  companies, some more than once
-- **THEN** each distinct `companyId` is collected once as a candidate board
+- **WHEN** Gupy discovery pages the portal feed and the pages name several career
+  pages, some more than once
+- **THEN** each distinct subdomain is collected once as a candidate board
 
 #### Scenario: Gupy discovery stops at an empty page
 
 - **WHEN** a Gupy feed page returns no postings
-- **THEN** discovery stops paging and returns the companies collected so far
+- **THEN** discovery stops paging and returns the pages collected so far
 
-#### Scenario: A discovered Gupy company is validated and named
+#### Scenario: A discovered Gupy career page is validated and named
 
-- **WHEN** a discovered `companyId` is probed and its feed reports open jobs and a
-  career-page name
-- **THEN** the board is kept with that name; a company whose feed reports no name
-  falls back to the `companyId`, and one with no open jobs is skipped
+- **WHEN** a discovered subdomain is probed and its listing has postings
+- **THEN** the board is kept with the career page's published name; a page whose name
+  cannot be read falls back to the subdomain, and one with no postings is skipped
 
 ### Requirement: OpenCATS portals are discovered from a public scan index
 
@@ -205,4 +205,51 @@ detect.
 - **WHEN** discovery surfaces a host on the commercial CATS platform
 - **THEN** that host is excluded from the candidate list and never appended to
   `sources/opencats.yml`
+
+### Requirement: Greenhouse and Ashby boards are discovered from the Common Crawl CDX index
+
+The harvest tool SHALL support discovering Greenhouse and Ashby boards from the Common Crawl
+CDX index. Discovery SHALL read the current snapshot list from Common Crawl's collection index
+and query the 3 most recent snapshots for URLs under the provider's board host
+(`boards.greenhouse.io` for Greenhouse, `jobs.ashbyhq.com` for Ashby), paging each snapshot's
+result set. For each matched URL, the first non-empty path segment SHALL be extracted, lower
+cased, and collected as a candidate board id; the same candidate found under multiple snapshots
+or multiple URLs SHALL be collected once. A snapshot whose query fails SHALL be skipped with the
+run continuing on the remaining snapshots; discovery SHALL fail only when every queried snapshot
+fails.
+
+#### Scenario: Candidates are collected across the most recent snapshots
+
+- **WHEN** Common Crawl discovery runs for Greenhouse or Ashby
+- **THEN** it queries the 3 most recent snapshots listed by Common Crawl's collection index and
+  returns the deduplicated set of candidate board ids found across all of them
+
+#### Scenario: A candidate is extracted from the URL's first path segment
+
+- **WHEN** a matched CDX record's URL is `https://boards.greenhouse.io/acme/jobs/12345`
+- **THEN** the candidate board id collected is `acme`
+
+#### Scenario: A candidate seen more than once is collected only once
+
+- **WHEN** the same board id appears in more than one matched URL, or in more than one queried
+  snapshot
+- **THEN** it appears exactly once in the discovered candidate list
+
+#### Scenario: One failing snapshot does not stop discovery
+
+- **WHEN** one of the queried snapshots' CDX requests fails
+- **THEN** discovery logs the failure, continues querying the remaining snapshots, and returns
+  the candidates collected from the snapshots that succeeded
+
+#### Scenario: Every snapshot failing is a discovery error
+
+- **WHEN** every queried snapshot's CDX request fails
+- **THEN** discovery returns an error and the run reports it rather than silently producing an
+  empty candidate list
+
+#### Scenario: Discovered candidates are validated exactly like any other candidate
+
+- **WHEN** a candidate board id discovered from Common Crawl is probed
+- **THEN** it is live-validated, de-duplicated against `sources/<provider>.yml`, and appended (or
+  skipped) through the same pipeline a seeded or platform-discovered candidate would use
 

@@ -5,13 +5,16 @@ services:
     # not Alpine — pgvector has no Alpine variant — but pins the same Postgres major
     # (18) as the stock image it replaces, so the version-subdirectory volume
     # behaviour noted below is unaffected.
-    image: pgvector/pgvector:pg18
+    image: pgvector/pgvector:0.8.1-pg18
+    # Every integration-test binary of every checkout meets on this one server
+    # (TESTDB_ADMIN_URL, internal/platform/testdb), so it needs more than the default 100.
+    command: ["postgres", "-c", "max_connections=500"]
     environment:
       POSTGRES_USER: hire
-      POSTGRES_PASSWORD: hire
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see .env.example)}"
       POSTGRES_DB: hire
     ports:
-      - "${DB_HOST_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_HOST_PORT:-5432}:5432"
     volumes:
       # postgres:18+ stores data in a version-specific subdirectory and expects
       # the volume at /var/lib/postgresql (not the legacy .../data path, which it
@@ -31,25 +34,26 @@ services:
   meilisearch:
     image: getmeili/meilisearch:v1.49.0
     environment:
-      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:-dev-insecure-meili-key}"
-      MEILI_ENV: development
+      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:?MEILI_MASTER_KEY must be set (see .env.example)}"
+      MEILI_ENV: production
     ports:
-      - "${MEILI_HOST_PORT:-7700}:7700"
+      - "127.0.0.1:${MEILI_HOST_PORT:-7700}:7700"
     volumes:
       - meilisearch_data:/meili_data
 
-  # Backs the shared rate limiter (internal/ratelimit). A required dependency, not
-  # an optional one like Meili — no volume, since rate-limit counters are
-  # ephemeral/TTL'd and losing them on restart is a fail-open no-op, not data loss.
+  # Backs the shared best-effort cache (internal/platform/cache) and the worker pause
+  # switch. A required dependency, not an optional one like Meili — no volume, since
+  # cache entries are TTL'd and recomputed and a missing pause key fails open: losing
+  # them on restart is not data loss.
   redis:
-    image: redis:7-alpine
+    image: redis:8.2.1-alpine
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  # Local S3-compatible storage for résumé upload (internal/blobstore). Without it
+  # Local S3-compatible storage for résumé upload (internal/platform/blobstore). Without it
   # `PUT/POST /me/resume` runs with storage disabled (S3_* unset) and callers degrade to
   # the previous per-request extraction — real locally, but no upload persists, so the
   # fit analysis never sees a structured résumé. s3-init creates the bucket once and
@@ -66,26 +70,29 @@ services:
   # — the smoke job never persists anything across a restart. Its documented
   # `initialBuckets` env var does NOT create the bucket in the current image (checked,
   # both spellings), so the bucket is created with a plain PUT, which is also why the
-  # init container no longer needs a vendor CLI.
+  # init container no longer needs a vendor CLI. The PUT is guarded by a HEAD: s3mock
+  # answers a second PUT for a bucket it already holds with 409, which `curl -f` reads
+  # as failure, so a bare PUT loops forever whenever s3-init re-runs against a still-
+  # running s3 (a second `docker compose up`) and the app never starts (HireMe#3264).
   # Pinned, like every other image in this file. The change that introduced this service
   # exists BECAUSE an unpinned upstream moved out from under the smoke job, and shipping
   # it on `latest` repeated the shape it was fixing.
   s3:
     image: adobe/s3mock:5.2.3
     environment:
-      # Path-style addressing, which is what internal/blobstore uses against a custom
+      # Path-style addressing, which is what internal/platform/blobstore uses against a custom
       # S3_ENDPOINT. No credentials: s3mock accepts any signature.
       AWS_REGION: "${AWS_REGION:-us-east-1}"
     ports:
-      - "${S3_HOST_PORT:-9000}:9090"
+      - "127.0.0.1:${S3_HOST_PORT:-9000}:9090"
 
   s3-init:
-    image: curlimages/curl:8.22.0
+    image: curlimages/curl:8.23.0
     depends_on:
       - s3
     entrypoint: >
       /bin/sh -c "
-      until curl -sf -o /dev/null -X PUT http://s3:9090/hire-resumes; do sleep 1; done;
+      attempt=0; until curl --max-time 10 -sfI -o /dev/null http://s3:9090/hire-resumes || curl --max-time 10 -sf -o /dev/null -X PUT http://s3:9090/hire-resumes; do attempt=$$((attempt + 1)); [ "$$attempt" -lt 30 ] || exit 1; sleep 1; done;
       exit 0;
       "
 
@@ -100,19 +107,15 @@ services:
         condition: service_completed_successfully
     environment:
       PORT: "8080"
-      DATABASE_URL: "postgres://hire:hire@db:5432/hire?sslmode=disable"
+      DATABASE_URL: "postgres://hire:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/hire?sslmode=disable"
       # Dev defaults pointing at the local `s3` service above. Prod sets its own
       # S3_* in its .env, pointing at the real bucket — these values never leave Docker.
       S3_ENDPOINT: "${S3_ENDPOINT:-http://s3:9090}"
       S3_BUCKET: "${S3_BUCKET:-hire-resumes}"
       S3_ACCESS_KEY: "${S3_ACCESS_KEY:-s3mock}"
       S3_SECRET_KEY: "${S3_SECRET_KEY:-s3mock}"
+      S3_REGION: "${S3_REGION:-}"
       AWS_REGION: "${AWS_REGION:-us-east-1}"
-      # PII_FILTER_URL intentionally has no local default: it fronts a real span-detection
-      # model (services/pii-filter) with no lightweight local stand-in, so unset here is the
-      # correct out-of-the-box state — résumé structuring/import degrade gracefully without
-      # it (internal/resumeextract's Enabled() check), same as an unconfigured LLM.
-      PII_FILTER_URL: "${PII_FILTER_URL:-}"
       # LLM-backed features (enrich, fit analysis, résumé structuring, the assistant, …)
       # were silently unreachable locally: these were never passed through from .env at
       # all, so every model call degraded as "unconfigured" with no error. Empty is a
@@ -147,8 +150,8 @@ services:
       LANGFUSE_PUBLIC_KEY: "${LANGFUSE_PUBLIC_KEY:-}"
       LANGFUSE_SECRET_KEY: "${LANGFUSE_SECRET_KEY:-}"
       # Required by the auth surface (server fails fast if unset or under 32 bytes).
-      # Dev default — set a real, random JWT_SECRET in any non-local deployment.
-      JWT_SECRET: "${JWT_SECRET:-dev-insecure-secret-change-me-0123456789}"
+      # No default (S-01): compose refuses to start until JWT_SECRET is set.
+      JWT_SECRET: "${JWT_SECRET:?JWT_SECRET must be set (see .env.example)}"
       # OAuth callbacks redirect the browser back to this origin; it also
       # derives the per-provider callback URL registered at each provider.
       FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:5173}"
@@ -167,25 +170,34 @@ services:
       # Search is optional: an empty MEILI_MASTER_KEY disables the search
       # endpoint without affecting the rest of the API.
       MEILI_URL: "http://meilisearch:7700"
-      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:-dev-insecure-meili-key}"
+      MEILI_MASTER_KEY: "${MEILI_MASTER_KEY:?MEILI_MASTER_KEY must be set (see .env.example)}"
       REDIS_URL: "redis://redis:6379/0"
+      # HireMeToday feature gates, off by default (docs/hireme-feature-gates.md).
+      HIREME_FEATURE_EMPLOYER_INBOX: "${HIREME_FEATURE_EMPLOYER_INBOX:-false}"
+      HIREME_FEATURE_SPONSORED_CLICKS: "${HIREME_FEATURE_SPONSORED_CLICKS:-false}"
+      HIREME_FEATURE_PAID_POSTING_REMOVAL: "${HIREME_FEATURE_PAID_POSTING_REMOVAL:-false}"
+      HIREME_FEATURE_GMAIL_SECURITY_CODE: "${HIREME_FEATURE_GMAIL_SECURITY_CODE:-false}"
+      HIREME_FEATURE_STANDING_CONSENT_AUTO_APPLY: "${HIREME_FEATURE_STANDING_CONSENT_AUTO_APPLY:-false}"
+      HIREME_FEATURE_TALENT_RECRUITER_ACCESS: "${HIREME_FEATURE_TALENT_RECRUITER_ACCESS:-false}"
     ports:
-      - "${HIRE_HOST_PORT:-8080}:8080"
+      - "127.0.0.1:${HIRE_HOST_PORT:-8080}:8080"
 
-  # SvelteKit SSR frontend. nginx (:80) fronts both the Node SSR server and the
+  # SvelteKit SSR frontend. nginx (:8080) fronts both the Node SSR server and the
   # Go API, keeping them same-origin for the auth cookie. The browser talks only
   # to this container.
   web:
     build:
       context: .
       dockerfile: web/Dockerfile
+      args:
+        # Public origin for canonical/sitemap/JSON-LD — match the host-facing URL.
+        # A build arg: SvelteKit 3 bakes it in, so changing it means rebuilding.
+        ORIGIN: "${WEB_ORIGIN:-http://localhost:8090}"
     environment:
-      # Public origin for canonical/sitemap/JSON-LD — match the host-facing URL.
-      ORIGIN: "${WEB_ORIGIN:-http://localhost:8090}"
       # The Node SSR server fetches the Go API server-to-server (never relative).
       API_INTERNAL_URL: "http://app:8080"
     ports:
-      - "${WEB_HOST_PORT:-8090}:80"
+      - "127.0.0.1:${WEB_HOST_PORT:-8090}:8080"
     depends_on:
       - app
 

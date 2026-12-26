@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
-  import type { FacetStore } from '$lib/facets';
+  import type { FacetStore } from '#lib/facets.js';
 
   // A single-param facet header: the label plus a Clear button (shown once the facet
   // has a selection). Shared by the chip facets and the Specialization pane so the
@@ -38,7 +38,7 @@
       onclick={clear}
       title="Clear {label}"
       aria-label="Clear {label}"
-      class="flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      class="relative flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-0.5 hover:bg-accent hover:text-foreground"
     >
       <X class="size-3.5" />
     </button>

@@ -2,7 +2,6 @@ package sources
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,12 +31,6 @@ func talentlyftDetailHTML(title string) string {
 "jobLocation":{"@type":"Place","address":{"@type":"PostalAddress",
 "addressLocality":"Donji Stupnik","addressCountry":"Croatia"}}}
 </script></body></html>`
-}
-
-func TestTalentLyftProvider(t *testing.T) {
-	if got := NewTalentLyft(nil).Provider(); got != "talentlyft" {
-		t.Errorf("Provider() = %q, want talentlyft", got)
-	}
 }
 
 func TestTalentLyftJobID(t *testing.T) {
@@ -100,21 +93,26 @@ func TestTalentLyftFetchSitemapThenDetailAndMaps(t *testing.T) {
 	}
 }
 
-func TestTalentLyftSitemapErrorIsBoardError(t *testing.T) {
-	if _, err := NewTalentLyft(&routedHTTP{}).Fetch(context.Background(), CompanyEntry{Board: "inetec"}); err == nil {
-		t.Fatal("want a board-level error when the sitemap fails")
+// TestTalentLyftUnescapesTitle pins the shape the live ld+json carries: the title's
+// non-ASCII letters as numeric character references, which must reach the catalogue as
+// the letters themselves.
+func TestTalentLyftUnescapesTitle(t *testing.T) {
+	host := "inetec.talentlyft.com"
+	fake := (&routedHTTP{}).
+		route("sitemap.xml", talentlyftSitemapXML(host, "/jobs/skladistar-cjVz")).
+		route("/jobs/skladistar-cjVz", talentlyftDetailHTML("Skladi&#x161;tar (m/&#x17E;)"))
+
+	jobs, err := NewTalentLyft(fake).Fetch(context.Background(), CompanyEntry{Board: "inetec"})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].Title != "Skladištar (m/ž)" {
+		t.Fatalf("got %+v, want one job titled %q", jobs, "Skladištar (m/ž)")
 	}
 }
 
-func TestTalentLyftRegisteredInAll(t *testing.T) {
-	s, ok := All(nil)["talentlyft"]
-	if !ok {
-		t.Fatal("All() missing provider talentlyft")
-	}
-	if s.Provider() != "talentlyft" {
-		t.Errorf("Provider() = %q", s.Provider())
-	}
-	if !slices.Contains(FilterableProviders(), "talentlyft") {
-		t.Error("FilterableProviders() should include talentlyft")
+func TestTalentLyftSitemapErrorIsBoardError(t *testing.T) {
+	if _, err := NewTalentLyft(&routedHTTP{}).Fetch(context.Background(), CompanyEntry{Board: "inetec"}); err == nil {
+		t.Fatal("want a board-level error when the sitemap fails")
 	}
 }

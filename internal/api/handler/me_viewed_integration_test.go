@@ -10,7 +10,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,10 +19,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestListViewedSlugsEndpoint(t *testing.T) {
@@ -73,7 +73,7 @@ func TestListViewedSlugsEndpoint(t *testing.T) {
 	iss := auth.NewIssuer("test-secret", time.Hour)
 	h := &trackingHandlers{tracking: jobtracking.New(jobtracking.NewQueriesRepository(queries, pool))}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/tracking/viewed", auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), h.ListViewedSlugs)
+	app.Get("/api/v1/me/tracking/viewed", auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), newContract(contractHandlers{trackingHandlers: h}))
 
 	getSlugs := func(t *testing.T, userID int64) []string {
 		t.Helper()

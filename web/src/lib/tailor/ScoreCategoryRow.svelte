@@ -8,7 +8,7 @@
   // A row with no items is not a button: a disclosure that opens onto nothing trains the
   // candidate that the chevrons are decorative.
   import { ChevronDown, Check, TriangleAlert, X } from '@lucide/svelte';
-  import type { LineItem } from '$lib/generated/contracts';
+  import type { LineItem } from '#lib/generated/contracts.js';
 
   let {
     label,
@@ -31,7 +31,7 @@
   const expandable = $derived(items.length > 0);
 
   const itemTone: Record<string, string> = {
-    pass: 'text-emerald-600 dark:text-emerald-400',
+    pass: 'text-success-strong',
     warn: 'text-warning-strong',
     fail: 'text-destructive',
   };
@@ -44,10 +44,7 @@
     onclick={expandable ? () => (open = !open) : undefined}
     aria-expanded={expandable ? open : undefined}
     aria-controls={expandable ? id : undefined}
-    class={[
-      'group flex w-full items-start gap-2 py-2 text-left',
-      expandable && 'cursor-pointer',
-    ]}
+    class={['group flex w-full items-start gap-2 py-2 text-left', expandable && 'cursor-pointer']}
   >
     {#if expandable}
       <ChevronDown
@@ -84,7 +81,7 @@
           <TriangleAlert class="mt-0.5 size-3.5 shrink-0 {itemTone.warn}" aria-hidden="true" />
         {/if}
         <span class="min-w-0 flex-1 text-muted-foreground">{item.text}</span>
-        <span class="shrink-0 tabular-nums text-muted-foreground/70">{item.points}</span>
+        <span class="shrink-0 tabular-nums text-muted-foreground">{item.points}</span>
       </li>
     {/each}
   </ul>

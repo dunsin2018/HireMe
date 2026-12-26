@@ -3,7 +3,7 @@ package boardcatalog
 import (
 	"context"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // CompanyEntry projects a stored board into the shape cmd/ingest feeds to

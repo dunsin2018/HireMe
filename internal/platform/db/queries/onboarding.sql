@@ -17,6 +17,10 @@
 --     reminders — and an account with no settings row could not decline either
 --     one, because the page that creates the row is behind the login. Migration
 --     0153 split them; the unsubscribe link writes this column without a session.
+--
+-- And every List below leaves out an account that already holds today's mail_day_claims
+-- row: one optional letter per account per UTC day across all senders (migration 0248).
+-- Leaving it out keeps the step pending — the ledger row is written only once it is sent.
 
 -- name: ListWelcomeCandidates :many
 -- Verified accounts inside the window that have not been greeted yet. This is the
@@ -30,6 +34,9 @@ WHERE u.email_verified
   AND NOT EXISTS (
       SELECT 1 FROM onboarding_emails oe
       WHERE oe.user_id = u.id AND oe.step = 'welcome'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
   )
 ORDER BY u.created_at
 LIMIT sqlc.arg(max_rows)::int;
@@ -51,6 +58,9 @@ WHERE u.email_verified
       SELECT 1 FROM onboarding_emails oe
       WHERE oe.user_id = u.id AND oe.step = 'advanced_search'
   )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
+  )
 ORDER BY u.created_at
 LIMIT sqlc.arg(max_rows)::int;
 
@@ -60,7 +70,7 @@ LIMIT sqlc.arg(max_rows)::int;
 --
 -- The wait is measured from the greeting (w.sent_at), not from signup. Measuring it
 -- from signup breaks on the very first run: every account older than the delay is
--- instantly eligible for both steps, so the same person gets "hi, I'm Dunsin" and then
+-- instantly eligible for both steps, so the same person gets the welcome mail and then
 -- "you signed up a few days ago and still have no alert" an hour apart. From two
 -- mails in an hour, a stranger is indistinguishable from a spammer.
 SELECT u.id, u.email
@@ -77,6 +87,9 @@ WHERE u.email_verified
   AND NOT EXISTS (
       SELECT 1 FROM onboarding_emails oe
       WHERE oe.user_id = u.id AND oe.step = 'no_alert'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
   )
 ORDER BY u.created_at
 LIMIT sqlc.arg(max_rows)::int;
@@ -97,6 +110,9 @@ WHERE u.email_verified
   AND NOT EXISTS (
       SELECT 1 FROM onboarding_emails oe
       WHERE oe.user_id = u.id AND oe.step = 'extension'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
   )
 ORDER BY u.created_at
 LIMIT sqlc.arg(max_rows)::int;
@@ -119,6 +135,77 @@ WHERE u.email_verified
   AND NOT EXISTS (
       SELECT 1 FROM onboarding_emails oe
       WHERE oe.user_id = u.id AND oe.step = 'open_source'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
+  )
+ORDER BY u.created_at
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListTailorCandidates :many
+-- Greeted a while ago and not paying: an introduction to CV tailoring, which is a
+-- Pro feature. An account with a live Pro or Ultra tier already has it, and a letter
+-- selling it what it bought reads as nobody looking. pro_until/ultra_until rather than
+-- the per-provider sources, for the reason ListProWelcomeCandidates gives.
+--
+-- An account whose CV has parsed is left to the CV lifecycle letters (internal/engage/
+-- cvlifecycle), which say the same thing with the account's own score in them; mailing
+-- both would be the tailoring pitch twice in a week.
+SELECT u.id, u.email
+FROM users u
+JOIN onboarding_emails w ON w.user_id = u.id AND w.step = 'welcome'
+LEFT JOIN notification_settings ns ON ns.user_id = u.id
+WHERE u.email_verified
+  AND u.created_at > now() - make_interval(days => sqlc.arg(window_days)::int)
+  AND w.sent_at < now() - make_interval(days => sqlc.arg(after_days)::int)
+  AND COALESCE(ns.news_email_enabled, true)
+  AND NOT (COALESCE(u.pro_until > now(), false) OR COALESCE(u.ultra_until > now(), false))
+  AND NOT cv_parsed(u.resume_extract_status, u.resume_structured_uploaded_at, u.resume_uploaded_at)
+  AND NOT EXISTS (
+      SELECT 1 FROM onboarding_emails oe
+      WHERE oe.user_id = u.id AND oe.step = 'tailor'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
+  )
+ORDER BY u.created_at
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: ListBuddiesCandidates :many
+-- Greeted a while ago: an introduction to interview buddies. It skips two kinds
+-- of account, each of which already knows the feature or has already been pitched it:
+--
+--   * one with a buddy_members row, active or left — a member, or someone who joined
+--     and chose to leave, does not need the feature explained;
+--   * one the one-off 'interview-buddies' broadcast already reached — the same pitch
+--     twice, once as an announcement and once as a "did you know", reads as nobody
+--     keeping track.
+--
+-- Its window is its own (BuddiesWindowDays), not the shared one: the letter goes out
+-- on day 14, which the shared 14-day window never reaches, and widening the shared
+-- window would hand every earlier step's query accounts aged 14-21 days that never got
+-- those steps — the tailor letter shipped after they aged out, so they would all get it.
+SELECT u.id, u.email
+FROM users u
+JOIN onboarding_emails w ON w.user_id = u.id AND w.step = 'welcome'
+LEFT JOIN notification_settings ns ON ns.user_id = u.id
+WHERE u.email_verified
+  AND u.created_at > now() - make_interval(days => sqlc.arg(window_days)::int)
+  AND w.sent_at < now() - make_interval(days => sqlc.arg(after_days)::int)
+  AND COALESCE(ns.news_email_enabled, true)
+  AND NOT EXISTS (
+      SELECT 1 FROM buddy_members bm WHERE bm.user_id = u.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM broadcast_emails be
+      WHERE be.user_id = u.id AND be.campaign = 'interview-buddies'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM onboarding_emails oe
+      WHERE oe.user_id = u.id AND oe.step = 'buddies'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM mail_day_claims c WHERE c.user_id = u.id AND c.day = mail_today()
   )
 ORDER BY u.created_at
 LIMIT sqlc.arg(max_rows)::int;

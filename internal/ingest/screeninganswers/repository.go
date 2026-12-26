@@ -7,8 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // Compile-time proof that QueriesRepository satisfies Repository.
@@ -83,6 +83,7 @@ func (r *QueriesRepository) UpdateLocked(ctx context.Context, userID int64, merg
 		NoticePeriodDays:      pgconv.Int4(merged.NoticePeriodDays),
 		WillingToRelocate:     pgconv.Bool(merged.WillingToRelocate),
 		Age18OrOlder:          pgconv.Bool(merged.Age18OrOlder),
+		PrivacyConsent:        pgconv.Bool(merged.PrivacyConsent),
 	})
 	if err != nil {
 		return Answers{}, err
@@ -104,6 +105,7 @@ func answersFromRow(row db.ScreeningAnswer) Answers {
 		NoticePeriodDays:      pgconv.IntPtr(row.NoticePeriodDays),
 		WillingToRelocate:     pgconv.BoolPtr(row.WillingToRelocate),
 		Age18OrOlder:          pgconv.BoolPtr(row.Age18OrOlder),
+		PrivacyConsent:        pgconv.BoolPtr(row.PrivacyConsent),
 	}
 }
 

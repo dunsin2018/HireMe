@@ -8,16 +8,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func startPostgres(t *testing.T) *pgxpool.Pool {
@@ -28,28 +29,31 @@ func startPostgres(t *testing.T) *pgxpool.Pool {
 func TestBoardHealth_FailureCooldownSelfHeal(t *testing.T) {
 	pool := startPostgres(t)
 	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO boards (provider,board,company,status) VALUES ('greenhouse','acme','Acme','active')`); err != nil {
+		t.Fatal(err)
+	}
 	h := newBoardHealth(pool)
 
 	// Never seen → eligible.
-	if _, cooled, err := h.Cooldown(ctx, "greenhouse", "acme", ""); err != nil || cooled {
+	if _, cooled, err := cooldownOf(h, ctx, "greenhouse", "acme", ""); err != nil || cooled {
 		t.Fatalf("fresh board Cooldown = (_, %v, %v), want (_, false, nil)", cooled, err)
 	}
 
 	// The first two failures stay below the threshold — no cooldown, cron retries.
 	for i := 0; i < 2; i++ {
-		if err := h.RecordFailure(ctx, "greenhouse", "acme", "", "boom"); err != nil {
+		if err := h.RecordFailure(ctx, "greenhouse", "acme", "", errors.New("boom")); err != nil {
 			t.Fatalf("RecordFailure: %v", err)
 		}
 	}
-	if _, cooled, _ := h.Cooldown(ctx, "greenhouse", "acme", ""); cooled {
+	if _, cooled, _ := cooldownOf(h, ctx, "greenhouse", "acme", ""); cooled {
 		t.Error("board should not be cooled below the threshold (2 failures)")
 	}
 
 	// The third consecutive failure crosses the threshold → cooldown is set.
-	if err := h.RecordFailure(ctx, "greenhouse", "acme", "", "boom again"); err != nil {
+	if err := h.RecordFailure(ctx, "greenhouse", "acme", "", errors.New("boom again")); err != nil {
 		t.Fatalf("RecordFailure: %v", err)
 	}
-	until, cooled, err := h.Cooldown(ctx, "greenhouse", "acme", "")
+	until, cooled, err := cooldownOf(h, ctx, "greenhouse", "acme", "")
 	if err != nil || !cooled {
 		t.Fatalf("after 3 failures Cooldown = (%v, %v, %v), want a future cooldown", until, cooled, err)
 	}
@@ -58,10 +62,10 @@ func TestBoardHealth_FailureCooldownSelfHeal(t *testing.T) {
 	}
 
 	// A success self-heals: failure state cleared, cooldown gone.
-	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 7, true); err != nil {
+	if err := h.RecordSuccess(ctx, "greenhouse", "acme", "", 7, true, ""); err != nil {
 		t.Fatalf("RecordSuccess: %v", err)
 	}
-	if _, cooled, _ := h.Cooldown(ctx, "greenhouse", "acme", ""); cooled {
+	if _, cooled, _ := cooldownOf(h, ctx, "greenhouse", "acme", ""); cooled {
 		t.Error("a success must clear the cooldown (self-heal)")
 	}
 
@@ -87,7 +91,7 @@ func TestBoardHealth_CooledBoardsAndClear(t *testing.T) {
 	cool := func(provider, board string) {
 		t.Helper()
 		for i := 0; i < 3; i++ { // crosses the cooldown threshold
-			if err := h.RecordFailure(ctx, provider, board, "", "boom"); err != nil {
+			if err := h.RecordFailure(ctx, provider, board, "", errors.New("boom")); err != nil {
 				t.Fatalf("RecordFailure %s/%s: %v", provider, board, err)
 			}
 		}
@@ -96,7 +100,7 @@ func TestBoardHealth_CooledBoardsAndClear(t *testing.T) {
 	cool("breezy", "b1")
 	cool("breezy", "b2")
 	cool("breezy", "b3")
-	if err := h.RecordSuccess(ctx, "breezy", "b-ok", "", 1, true); err != nil {
+	if err := h.RecordSuccess(ctx, "breezy", "b-ok", "", 1, true, ""); err != nil {
 		t.Fatalf("RecordSuccess: %v", err)
 	}
 	// join: an unrelated provider's cooled board, to prove clearing is provider-scoped.
@@ -128,7 +132,7 @@ func TestBoardHealth_CooledBoardsAndClear(t *testing.T) {
 	}
 
 	// join's cooled board is untouched — clearing is scoped to the one provider.
-	if _, cooled, err := h.Cooldown(ctx, "join", "j1", ""); err != nil || !cooled {
+	if _, cooled, err := cooldownOf(h, ctx, "join", "j1", ""); err != nil || !cooled {
 		t.Errorf("join/j1 Cooldown = (_, %v, %v), want still cooled after clearing breezy", cooled, err)
 	}
 }
@@ -142,18 +146,18 @@ func TestBoardHealth_RegionDisambiguates(t *testing.T) {
 	h := newBoardHealth(pool)
 
 	for i := 0; i < 3; i++ { // crosses the cooldown threshold
-		if err := h.RecordFailure(ctx, "adzuna", "it-jobs", "gb", "boom"); err != nil {
+		if err := h.RecordFailure(ctx, "adzuna", "it-jobs", "gb", errors.New("boom")); err != nil {
 			t.Fatalf("RecordFailure gb: %v", err)
 		}
 	}
-	if err := h.RecordSuccess(ctx, "adzuna", "it-jobs", "us", 42, true); err != nil {
+	if err := h.RecordSuccess(ctx, "adzuna", "it-jobs", "us", 42, true, ""); err != nil {
 		t.Fatalf("RecordSuccess us: %v", err)
 	}
 
-	if _, cooled, err := h.Cooldown(ctx, "adzuna", "it-jobs", "gb"); err != nil || !cooled {
+	if _, cooled, err := cooldownOf(h, ctx, "adzuna", "it-jobs", "gb"); err != nil || !cooled {
 		t.Fatalf("gb Cooldown = (_, %v, %v), want cooled", cooled, err)
 	}
-	if _, cooled, err := h.Cooldown(ctx, "adzuna", "it-jobs", "us"); err != nil || cooled {
+	if _, cooled, err := cooldownOf(h, ctx, "adzuna", "it-jobs", "us"); err != nil || cooled {
 		t.Fatalf("us Cooldown = (_, %v, %v), want eligible — gb's failures must not bleed into us", cooled, err)
 	}
 
@@ -168,7 +172,7 @@ func TestBoardHealth_RegionDisambiguates(t *testing.T) {
 	if n, err := h.ClearCooldowns(ctx, "adzuna"); err != nil || n != 1 {
 		t.Fatalf("ClearCooldowns(adzuna) = (%d, %v), want (1, nil)", n, err)
 	}
-	if _, cooled, err := h.Cooldown(ctx, "adzuna", "it-jobs", "us"); err != nil || cooled {
+	if _, cooled, err := cooldownOf(h, ctx, "adzuna", "it-jobs", "us"); err != nil || cooled {
 		t.Fatalf("us Cooldown after clearing gb = (_, %v, %v), want still eligible", cooled, err)
 	}
 }
@@ -180,12 +184,19 @@ func TestBoardHealth_RegionDisambiguates(t *testing.T) {
 func TestBoardHealth_ListUnhealthyBoardsCapsRowsNotCount(t *testing.T) {
 	pool := startPostgres(t)
 	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+INSERT INTO boards (provider,board,company,status) VALUES
+ ('greenhouse','b1','b1','active'), ('greenhouse','b2','b2','active'),
+ ('greenhouse','b3','b3','active'), ('greenhouse','b4','b4','active'),
+ ('greenhouse','b5','b5','active')`); err != nil {
+		t.Fatal(err)
+	}
 	h := newBoardHealth(pool)
 
 	// Five unhealthy boards, descending failure counts so the ordering is unambiguous.
 	for i, board := range []string{"b1", "b2", "b3", "b4", "b5"} {
 		for j := 0; j <= 5-i; j++ {
-			if err := h.RecordFailure(ctx, "greenhouse", board, "", "boom"); err != nil {
+			if err := h.RecordFailure(ctx, "greenhouse", board, "", errors.New("boom")); err != nil {
 				t.Fatalf("RecordFailure %s: %v", board, err)
 			}
 		}
@@ -222,18 +233,24 @@ func TestBoardHealth_ListUnhealthyBoardsCapsRowsNotCount(t *testing.T) {
 func TestBoardHealth_ChronicIsDistinctFromMerelyCooling(t *testing.T) {
 	pool := startPostgres(t)
 	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+INSERT INTO boards (provider,board,company,status) VALUES
+ ('paylocity','recently-broken','Recent','active'),
+ ('paylocity','long-dead','Chronic','active')`); err != nil {
+		t.Fatal(err)
+	}
 	h := newBoardHealth(pool)
 
 	// A board that started failing recently — real API, so its last_success_at/first_seen_at
 	// land within the last few seconds, nowhere near the 30-day chronic window.
 	for i := 0; i < 3; i++ {
-		if err := h.RecordFailure(ctx, "paylocity", "recently-broken", "", "boom"); err != nil {
+		if err := h.RecordFailure(ctx, "paylocity", "recently-broken", "", errors.New("boom")); err != nil {
 			t.Fatalf("RecordFailure recently-broken: %v", err)
 		}
 	}
 
 	// A board that succeeded once, long enough ago to be chronic, then kept failing.
-	if err := h.RecordSuccess(ctx, "paylocity", "long-dead", "", 1, true); err != nil {
+	if err := h.RecordSuccess(ctx, "paylocity", "long-dead", "", 1, true, ""); err != nil {
 		t.Fatalf("RecordSuccess long-dead: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
@@ -241,7 +258,7 @@ func TestBoardHealth_ChronicIsDistinctFromMerelyCooling(t *testing.T) {
 		t.Fatalf("backdate long-dead: %v", err)
 	}
 	for i := 0; i < 3; i++ {
-		if err := h.RecordFailure(ctx, "paylocity", "long-dead", "", "boom"); err != nil {
+		if err := h.RecordFailure(ctx, "paylocity", "long-dead", "", errors.New("boom")); err != nil {
 			t.Fatalf("RecordFailure long-dead: %v", err)
 		}
 	}
@@ -277,4 +294,11 @@ func TestBoardHealth_ChronicIsDistinctFromMerelyCooling(t *testing.T) {
 	if !strings.Contains(chronicSummary, "long-dead") {
 		t.Errorf("chronic summary must include the chronic board: %s", chronicSummary)
 	}
+}
+
+// cooldownOf reads only the failure cooldown out of Pauses, in the (until, set, err) shape these
+// tests were written against before the quiet pause joined the same lookup.
+func cooldownOf(h *boardHealth, ctx context.Context, provider, board, region string) (time.Time, bool, error) {
+	p, err := h.Pauses(ctx, provider, board, region)
+	return p.Cooldown, !p.Cooldown.IsZero(), err
 }

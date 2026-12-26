@@ -1,9 +1,7 @@
 //go:build integration
 
-// Integration test proving an MCP OAuth grant (hireme#3114) authenticates
-// exactly where a full-scope API key already does — the REST surface every
-// non-browser client (the CLI, hireme-mcp) actually calls, not merely the
-// signed-in MCP server at /api/v1/mcp/account. Run with:
+// Integration test proving an MCP OAuth grant is confined to the ScopeMCP
+// tracking surface on REST (S-02), not a full-account credential. Run with:
 // go test -tags=integration ./internal/api/handler/
 package handler
 
@@ -16,14 +14,14 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth2server"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth2server"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
-func TestOAuthGrant_AuthenticatesLikeAFullScopeAPIKey(t *testing.T) {
+func TestOAuthGrant_ScopedToTrackingSurface(t *testing.T) {
 	pool := startPostgres(t)
 	ctx := context.Background()
 	queries := db.New(pool)
@@ -52,8 +50,8 @@ func TestOAuthGrant_AuthenticatesLikeAFullScopeAPIKey(t *testing.T) {
 	iss := auth.NewIssuer("test-secret", time.Hour)
 	th := &trackingHandlers{tracking: jobtracking.New(jobtracking.NewQueriesRepository(queries, pool))}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
-	app.Post("/api/v1/jobs/:slug/apply", keyAuth, th.MarkApplied)
+	keyAuth := auth.RequireAuthOrScopedKey(iss, testVersions, apiKeys{queries}, auth.ScopeMCP)
+	app.Post("/api/v1/jobs/:slug/apply", keyAuth, newContract(contractHandlers{trackingHandlers: th}))
 	app.Get("/api/v1/auth/me", auth.RequireAuthOrScopedKey(iss, testVersions, apiKeys{queries}, auth.ScopeCV), func(c *fiber.Ctx) error {
 		return c.SendStatus(fiber.StatusOK)
 	})
@@ -80,7 +78,7 @@ func TestOAuthGrant_AuthenticatesLikeAFullScopeAPIKey(t *testing.T) {
 		}
 	})
 
-	t.Run("a grant is full-scope, so it also passes a ScopeCV-gated route", func(t *testing.T) {
+	t.Run("a grant is not full-scope, so a ScopeCV-gated route refuses it", func(t *testing.T) {
 		req := httptest.NewRequestWithContext(ctx, fiber.MethodGet, "/api/v1/auth/me", nil)
 		req.Header.Set("Authorization", "Bearer "+liveToken)
 		resp, err := app.Test(req)
@@ -88,8 +86,8 @@ func TestOAuthGrant_AuthenticatesLikeAFullScopeAPIKey(t *testing.T) {
 			t.Fatalf("me: %v", err)
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != fiber.StatusOK {
-			t.Errorf("status = %d, want 200", resp.StatusCode)
+		if resp.StatusCode != fiber.StatusForbidden {
+			t.Errorf("status = %d, want 403", resp.StatusCode)
 		}
 	})
 

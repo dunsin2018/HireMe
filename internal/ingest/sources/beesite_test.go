@@ -2,11 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -34,7 +35,9 @@ func bsFixture(t *testing.T, name string) string {
 type bsFake struct {
 	search string
 	pages  map[string]string
-	gets   []string
+	// mu guards gets, which the detail workers append to concurrently.
+	mu   sync.Mutex
+	gets []string
 }
 
 func (f *bsFake) GetJSON(_ context.Context, u string, v any) error {
@@ -45,7 +48,9 @@ func (f *bsFake) GetJSON(_ context.Context, u string, v any) error {
 }
 
 func (f *bsFake) GetHTML(_ context.Context, u string) (*html.Node, error) {
+	f.mu.Lock()
 	f.gets = append(f.gets, u)
+	f.mu.Unlock()
 	body, ok := f.pages[u]
 	if !ok {
 		return nil, &StatusError{Method: "GET", Code: 500, URL: u}
@@ -138,11 +143,5 @@ func TestBeeSiteFetchFails(t *testing.T) {
 	}
 	if _, err := NewBeeSite(&bsFake{}).Fetch(ctx, CompanyEntry{Board: "jobs.porsche.com", Company: "x"}); err == nil {
 		t.Error("a non-beesite host was accepted as a board")
-	}
-}
-
-func TestBeeSiteIsFullBoardListing(t *testing.T) {
-	if _, ok := NewBeeSite(nil).(fullBoardListing); !ok {
-		t.Fatal("beesite must claim fullBoardListing")
 	}
 }

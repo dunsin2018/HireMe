@@ -50,6 +50,10 @@ backfills, and `internal/ai/enrich`, `matchanalysis`, `resumeextract`, `atscheck
   built via `internal/platform/llmschema`) constrains generation, but a gateway that stops honouring
   a schema answers 200 with ordinary JSON — every caller-side sanitiser and validator stays
   exactly where it was.
+- **A provider content refusal is marked `ErrContentRefused`** (llm.go, `markRefusal`). langchaingo
+  reports it only as `unexpected status code: 400: <provider text>`, and a bare 400 is also what a
+  malformed request (our bug) gets, so the mark keys on the filter's own wording, not the status.
+  Callers decide what a refusal means; enrichment counts it as the posting's fault.
 - **Background work never re-credentials.** Only calls made FOR a signed-in user go through
   `As`; enrichment, Telegram, and embeddings keep the service credential. See
   internal/ai/llmkey/AGENTS.md for the credential-resolution side (lazy minting, feature tags,
@@ -59,8 +63,10 @@ backfills, and `internal/ai/enrich`, `matchanalysis`, `resumeextract`, `atscheck
 - `GenerateJSON` (llm.go:203) / `GenerateJSONStream` (llm.go:257) — system+user prompt in
   JSON mode; the stream sibling forwards reasoning tokens to `onThinking` and returns the
   accumulated content. Output is raw — the caller unmarshals into its own contract type.
-- `Chat` (chat.go:34) — tool-calling conversation with optional streaming; the assistant's
-  turn loop runs on this.
+- `Chat` (chat.go:45) — tool-calling conversation with optional streaming; the assistant's
+  turn loop runs on this. A round that must answer in text goes under `WithoutToolCalls`
+  (chat.go:28): the tools stay in the request and tool_choice is `none`, because tool
+  definitions are part of the prompt prefix a provider caches.
 - `StripJSONFence` (llm.go:370) — recovers the first JSON value from fenced/preambled model
   output. `TrimTruncateRunes` (llm.go:419) — the one "trim + truncate by runes" helper for
   bounding untrusted/model text.
@@ -87,4 +93,4 @@ backfills, and `internal/ai/enrich`, `matchanalysis`, `resumeextract`, `atscheck
   whole rather than as a negative bucket Langfuse would price as written. No total is
   sent: Langfuse derives it, and one of ours would be a fourth number free to disagree
   with the three it was built from. Requires Langfuse v3 (self-hosted on hydra —
-  `hireme-ops/provision/langfuse/`, image `langfuse/langfuse:3`).
+  `freehire-ops/provision/langfuse/`, image `langfuse/langfuse:3`).

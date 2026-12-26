@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // observedStore serves jobs like fakeStore, records which ids were actually WRITTEN, and

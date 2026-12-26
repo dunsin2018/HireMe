@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CreatedApiKey, User } from '$lib/types';
+import type { CreatedApiKey, User } from '#lib/types.js';
 import CreateApiKeyDialog from './CreateApiKeyDialog.svelte';
 
 // Creating a key is the action the whole change started from: a member reported being
@@ -8,23 +8,22 @@ import CreateApiKeyDialog from './CreateApiKeyDialog.svelte';
 // reachable from inside the dialog, and leaving for a provider does not cost the member
 // what they had already typed.
 
-const { createApiKey, reauthenticatePassword, connectedIdentities, begin, expiry, forget, user } =
-  vi.hoisted(() => ({
-    createApiKey: vi.fn(),
-    reauthenticatePassword: vi.fn(),
-    connectedIdentities: vi.fn(),
-    begin: vi.fn(),
-    expiry: vi.fn(),
-    forget: vi.fn(),
-    user: { current: null as User | null },
-  }));
+const { createApiKey, reauthenticatePassword, connectedIdentities, begin, expiry, forget, user } = vi.hoisted(() => ({
+  createApiKey: vi.fn(),
+  reauthenticatePassword: vi.fn(),
+  connectedIdentities: vi.fn(),
+  begin: vi.fn(),
+  expiry: vi.fn(),
+  forget: vi.fn(),
+  user: { current: null as User | null },
+}));
 
 const draft = vi.hoisted(() => ({ next: null as unknown }));
 
 // Hoisted with the mocks: `vi.mock` is lifted above ordinary declarations, so a class
 // declared normally here is still in its temporal dead zone when the factory runs.
 const { StubApiError } = vi.hoisted(() => ({
-  StubApiError: class StubApiError extends Error {
+  StubApiError: class extends Error {
     constructor(
       public status: number,
       message = 'failed',
@@ -35,12 +34,12 @@ const { StubApiError } = vi.hoisted(() => ({
 }));
 
 vi.mock('$app/state', () => ({ page: { data: {}, url: new URL('http://localhost/') } }));
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api.js', () => ({
   api: { createApiKey, reauthenticatePassword, connectedIdentities },
   ApiError: StubApiError,
 }));
-vi.mock('$lib/auth.svelte', () => ({ currentUser: () => user.current }));
-vi.mock('$lib/recentAuth', () => ({
+vi.mock('#lib/auth.svelte.js', () => ({ currentUser: () => user.current }));
+vi.mock('#lib/recentAuth.js', () => ({
   beginProviderReauthentication: begin,
   recentAuthExpiry: expiry,
   forgetRecentAuthExpiry: forget,
@@ -60,7 +59,7 @@ const created: CreatedApiKey = {
   last_used_at: null,
   expires_at: null,
   // Deliberately not shaped like a credential: a realistic-looking fixture trips the
-  // gitleaks pre-commit hook, and a scanner taught to ignore this file would stop guarding
+  // Betterleaks pre-commit hook, and a scanner taught to ignore this file would stop guarding
   // the real thing.
   token: 'plaintext-token-shown-once',
 };
@@ -121,7 +120,7 @@ describe('CreateApiKeyDialog', () => {
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Confirm with google' }));
 
-    expect(begin).toHaveBeenCalledWith('google', '/my/api-keys', {
+    expect(begin).toHaveBeenCalledWith('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'CI bot',
       days: 0,
@@ -142,7 +141,7 @@ describe('CreateApiKeyDialog', () => {
 
     await fireEvent.click(await screen.findByRole('button', { name: 'Confirm with google' }));
 
-    expect(begin).toHaveBeenCalledWith('google', '/my/api-keys', {
+    expect(begin).toHaveBeenCalledWith('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'My laptop',
       days: 0,

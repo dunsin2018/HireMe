@@ -10,8 +10,8 @@
 // job/company/contributor cards cannot drift. satori constraint: layout is flexbox
 // only, and any element with more than one child declares `display:flex`.
 
-import { contributionSummary } from '$lib/contributors';
-import type { ContributorEntry } from '$lib/contributors';
+import { contributionSummary } from '#lib/contributors.js';
+import type { ContributorEntry } from '#lib/contributors.js';
 import { OG_HEIGHT, OG_WIDTH, brandFooter, esc, logoBox } from './shared';
 
 const AVATAR_SIZE = 160;
@@ -23,11 +23,8 @@ function firstSeen(iso: string): string {
 
 /** Builds the card HTML for `entry`. `avatar` is a data-URI or null — null renders
  *  the shared monogram tile, so an unreachable avatar degrades instead of failing. */
-export function buildContributorCard(
-  entry: ContributorEntry,
-  opts: { avatar: string | null },
-): string {
-  const role = entry.role === 'maintainer' ? 'Maintains hireme' : 'Contributes to hireme';
+export function buildContributorCard(entry: ContributorEntry, opts: { avatar: string | null }): string {
+  const role = entry.role === 'maintainer' ? 'Maintains HireMeToday' : 'Contributes to HireMeToday';
 
   return `
 <div style="display:flex;flex-direction:column;justify-content:space-between;width:${OG_WIDTH}px;height:${OG_HEIGHT}px;padding:64px 72px;background:#ffffff;color:#0a0a0a;font-family:Inter">

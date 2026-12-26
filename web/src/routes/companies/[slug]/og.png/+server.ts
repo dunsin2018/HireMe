@@ -1,10 +1,10 @@
-import { error } from '@sveltejs/kit';
-import { ApiError } from '$lib/api';
-import { serverApi } from '$lib/server/api';
-import { buildCompanyCard } from '$lib/server/og/company';
-import { loadOgFonts } from '$lib/server/og/fonts';
-import { resolveLogo } from '$lib/server/og/logo';
-import { renderMarkupPng } from '$lib/server/og/render';
+import { error, redirect } from '@sveltejs/kit';
+import { ApiError, MovedError } from '#lib/api.js';
+import { serverApi } from '#lib/server/api.js';
+import { buildCompanyCard } from '#lib/server/og/company.js';
+import { loadOgFonts } from '#lib/server/og/fonts.js';
+import { resolveLogo } from '#lib/server/og/logo.js';
+import { renderMarkupPng } from '#lib/server/og/render.js';
 import type { RequestHandler } from './$types';
 
 // Renders the per-company 1200×630 Open Graph preview on demand. Resolves the
@@ -20,28 +20,25 @@ export const GET: RequestHandler = async ({ params, fetch }) => {
   // with the entity fetch instead of behind it (mirrors the company-detail loader).
   const openJobsFacets = new URLSearchParams({ company_slug: params.slug });
   const openJobsPromise = api.searchJobs(openJobsFacets, 1, 0);
+  // Mark it handled now: when the API stalls it can reject while getCompany is still
+  // pending, and an unhandled rejection takes down the whole SSR worker. Promise.all
+  // below still sees the failure.
+  openJobsPromise.catch(() => {});
 
   let company;
   try {
     ({ company } = await api.getCompany(params.slug, 1, 0));
   } catch (e) {
-    // Company missing → mark the in-flight search handled so it isn't an
-    // unhandled rejection, then surface the 404 (no image).
-    openJobsPromise.catch(() => {});
+    // A slug a merge retired follows the detail page to the absorbing company's
+    // image; a missing company surfaces the 404 (no image).
+    if (e instanceof MovedError) redirect(301, `/companies/${e.canonicalSlug}/og.png`);
     if (e instanceof ApiError && e.status === 404) error(404, 'Company not found');
     throw e;
   }
 
-  const [openJobsSlice, fonts, logo] = await Promise.all([
-    openJobsPromise,
-    loadOgFonts(),
-    resolveLogo(company.name),
-  ]);
+  const [openJobsSlice, fonts, logo] = await Promise.all([openJobsPromise, loadOgFonts(), resolveLogo(company.name)]);
 
-  const png = await renderMarkupPng(
-    buildCompanyCard(company, { logo, openJobs: openJobsSlice.total ?? 0 }),
-    fonts,
-  );
+  const png = await renderMarkupPng(buildCompanyCard(company, { logo, openJobs: openJobsSlice.total ?? 0 }), fonts);
 
   return new Response(png, {
     headers: {

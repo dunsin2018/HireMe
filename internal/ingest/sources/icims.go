@@ -3,9 +3,9 @@ package sources
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -33,55 +33,61 @@ func (icims) Provider() string { return "icims" }
 // fullBoardListing: jobLocs fails the whole crawl when the root sitemap or any sub-sitemap
 // fetch fails, rather than returning the other sub-sitemaps' postings as a complete board.
 // See the fullBoardListing interface for the bar.
-func (icims) fullBoardListing() {}
+func (icims) FullBoardListing() {}
 
 func (s icims) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
-	host := icimsHost(e.Board)
-	locs, err := s.jobLocs(ctx, host, e.Board)
+	host := IcimsHost(e.Board)
+	locs, err := icimsJobLocs(ctx, s.http, host, e.Board)
 	if err != nil {
 		return nil, err
 	}
 
 	// Each job's posting comes from its own iframe-fragment fetch, fanned out under a
-	// bounded pool. vanity boards (careers-home) build the fragment URL differently.
-	vanity := icimsVanity(e.Board)
+	// bounded pool.
 	return fetchDetails(locs, defaultDetailWorkers, func(loc string) (Job, bool) {
-		return s.detail(ctx, e, host, vanity, loc)
+		return s.detail(ctx, e, host, loc)
 	}), nil
 }
 
-// icimsVanity reports whether the board is a full vanity host (contains a dot) rather than a
-// bare iCIMS slug. A vanity site (e.g. careers.docusign.com) runs the newer "careers-home"
-// product: its sitemap is an index and its job detail lives at /careers-home/jobs/<id>.
+// icimsVanity reports whether the board is a full host (contains a dot) rather than a bare
+// iCIMS slug: an own domain (careers.docusign.com) or a full *.icims.com host. It decides
+// only the host; which product the site runs is read from its sitemap locs (see detail).
 func icimsVanity(board string) bool { return strings.Contains(board, ".") }
 
-// icimsHost resolves the board to the host the endpoints use: a vanity board is itself the
-// host; a bare slug forms the classic "careers-<slug>.icims.com".
-func icimsHost(board string) string {
+// IcimsHost resolves the board to the host the endpoints use: a vanity board is itself the
+// host; a bare slug forms the classic "careers-<slug>.icims.com". Exported for
+// cmd/harvest-boards, whose prober must address the same host the adapter crawls: rebuilding a
+// vanity board as "careers-<board>" would resolve nowhere and report a live board dead.
+func IcimsHost(board string) string {
 	if icimsVanity(board) {
 		return board
 	}
 	return "careers-" + board + ".icims.com"
 }
 
-// jobLocs collects the board's job-posting URLs from its sitemap, following a sitemap index
+// IcimsJobLocs lists the board's job-posting locs exactly as the crawl reads them. Exported for
+// cmd/harvest-boards, whose prober must judge a board by the same listing (sitemap index,
+// classic and careers-home loc forms) rather than restate it.
+func IcimsJobLocs(ctx context.Context, c XMLGetter, board string) ([]string, error) {
+	return icimsJobLocs(ctx, c, IcimsHost(board), board)
+}
+
+// icimsJobLocs collects the board's job-posting URLs from its sitemap, following a sitemap index
 // one level deep (vanity/careers-home sites nest their <url> entries under sub-sitemaps) and
 // keeping only locs with a parseable /jobs/<id> segment — dropping the /jobs/search and
 // /jobs/intro entries, which carry no numeric id.
-func (s icims) jobLocs(ctx context.Context, host, board string) ([]string, error) {
-	root, err := getSitemap(ctx, s.http, fmt.Sprintf("https://%s/sitemap.xml", host))
+func icimsJobLocs(ctx context.Context, c XMLGetter, host, board string) ([]string, error) {
+	root, err := getSitemap(ctx, c, fmt.Sprintf("https://%s/sitemap.xml", host))
 	if err != nil {
 		return nil, fmt.Errorf("icims: sitemap %s: %w", board, err)
 	}
 	entries := root.URLs
 	for _, sm := range root.Sitemaps {
-		sub, err := getSitemap(ctx, s.http, sm.Loc)
+		sub, err := getSitemap(ctx, c, sm.Loc)
 		if err != nil {
-			// A sub-sitemap's postings are part of the board's full listing, so a failure
-			// here must fail the whole crawl rather than silently return the other
-			// sub-sitemaps' postings as if they were the complete board — the same
-			// partial-success shape that forced hireme#2337's revert (see the
-			// fullBoardListing marker's bar, source.go).
+			// A sub-sitemap's postings are part of the board's full listing, so a failure here must fail
+			// the whole crawl rather than return the other sub-sitemaps' postings as the complete board
+			// (see the fullBoardListing marker's bar, source.go).
 			return nil, fmt.Errorf("icims: sub-sitemap %s: %w", sm.Loc, err)
 		}
 		entries = append(entries, sub.URLs...)
@@ -99,12 +105,13 @@ func (s icims) jobLocs(ctx context.Context, host, board string) ([]string, error
 // A fragment the platform reports gone is dropped (ok=false); one this crawl merely could not
 // read comes back as an unreadableDetail marker, since the fragment is this adapter's only
 // source for the posting and a dropped one is indistinguishable from a posting taken down.
-func (s icims) detail(ctx context.Context, e CompanyEntry, host string, vanity bool, loc string) (Job, bool) {
+func (s icims) detail(ctx context.Context, e CompanyEntry, host, loc string) (Job, bool) {
 	id := icimsJobID(loc)
-	// Classic hosts serve the fragment at <loc>?in_iframe=1. Vanity/careers-home locs are
-	// /jobs/<id>?lang=… (a query already), so their fragment lives at a distinct path.
+	// The loc's form names the product, not the board: classic locs (/jobs/<id>/<slug>/job)
+	// serve the fragment at <loc>?in_iframe=1 — also on boards stored as a full *.icims.com
+	// host — while careers-home locs (/jobs/<id>?lang=…) serve it at a distinct path.
 	frag := loc + "?in_iframe=1"
-	if vanity {
+	if !strings.HasSuffix(loc, "/job") {
 		frag = fmt.Sprintf("https://%s/careers-home/jobs/%s?in_iframe=1", host, id)
 	}
 	root, err := s.http.GetHTML(ctx, frag)
@@ -132,13 +139,13 @@ func (s icims) detail(ctx context.Context, e CompanyEntry, host string, vanity b
 	// jobLocationType is the authoritative remote signal; isRemote(location) is only a
 	// fallback. WorkMode carries the structured signal alone, so it is set only from
 	// TELECOMMUTE, never the location heuristic.
-	remote := p.JobLocationType == "TELECOMMUTE"
+	remote := IsTelecommute(p.JobLocationType)
 
 	return Job{
 		ExternalID:  id,
 		URL:         loc,
 		Title:       p.Title,
-		Company:     firstNonEmpty(p.HiringOrganization.Name, e.Company),
+		Company:     firstNonEmpty(icimsAvailable(p.HiringOrganization.Name), e.Company),
 		Location:    location,
 		Description: sanitizeHTML(html.UnescapeString(p.Description)),
 		Remote:      remote || isRemote(location),

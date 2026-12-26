@@ -5,25 +5,24 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
 // kontur adapts SKB Kontur's careers site (kontur.ru/career/vacancies), a single-company source
 // with no per-tenant board id (boardless). The listing is one server-rendered page holding every
-// vacancy as an <a class="vacancy"> card grouped by rubric (39 on 2026-10-15); the vacancy page,
+// vacancy as an <a class="vacancy"> card grouped by rubric; the vacancy page,
 // /career/vacancies/<id>, carries a schema.org JobPosting ld+json block plus the full body in its
 // main text column. The body costs a request per posting, so the adapter is a HydratingSource.
 //
-// Egress: kontur.ru throttles datacenter IPs — from both hydra and prod every HTML page stops
-// after ~20 KB and never completes, while the residential proxy is served the whole page in ~2s —
-// so the provider is in proxiedProviders. Recon also saw a short stub with no vacancies when the
-// request lacked a browser Accept header; the shared client's GetHTML always sends
-// "Accept: text/html", and kontur_test.go pins that the listing request carries it.
+// Egress: kontur.ru throttles datacenter IPs (every HTML page stops after ~20 KB and never
+// completes), so the provider is in proxiedProviders. A request without a browser Accept header
+// gets a short stub with no vacancies; the shared client's GetHTML always sends "Accept:
+// text/html", and kontur_test.go pins that the listing request carries it.
 type kontur struct {
 	http HTMLGetter
 }
@@ -42,7 +41,7 @@ func NewKontur(c HTMLGetter) Source { return kontur{http: c} }
 func (kontur) Provider() string { return "kontur" }
 
 // kontur is single-company, so its config entries carry no board.
-func (kontur) boardless() {}
+func (kontur) Boardless() {}
 
 // konturCard is one vacancy as the listing shows it: the id and the title. The card's location
 // and work-format lines are summaries ("Екатеринбург и ещё 8 городов") of what the vacancy page
@@ -161,7 +160,7 @@ func (k kontur) detail(ctx context.Context, e CompanyEntry, c konturCard) (Job, 
 	}
 
 	labels := konturLabels(root)
-	remote := strings.EqualFold(p.JobLocationType, "TELECOMMUTE")
+	remote := IsTelecommute(p.JobLocationType)
 	location := konturLocation(p.JobLocation)
 	return Job{
 		ExternalID:         c.ID,

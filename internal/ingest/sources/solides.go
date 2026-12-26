@@ -73,14 +73,28 @@ func (s solides) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 			URL:         fmt.Sprintf("https://%s.vagas.solides.com.br/vaga/%d", e.Board, p.ID),
 			Title:       strings.TrimSpace(p.Title),
 			Company:     e.Company,
-			Location:    joinNonEmpty(p.City.Name, p.State.Code),
+			Location:    solidesLocation(p.City.Name, p.State.Code),
 			Description: sanitizeHTML(p.Description),
 			Remote:      p.HomeOffice,
-			WorkMode:    solidesWorkMode(p.JobType),
-			PostedAt:    parseDate(p.CreatedAt),
+			// Sólides hosts Brazilian employers, and some postings name no city or state. A
+			// FallbackCountries signal, read only when the line states nothing of its own.
+			FallbackCountries: []string{"br"},
+			WorkMode:          solidesWorkMode(p.JobType),
+			PostedAt:          parseDate(p.CreatedAt),
 		})
 	}
 	return jobs, nil
+}
+
+// solidesLocation joins the city and the state code, and names Brazil after a state: the
+// code alone also spells a country (BA is Bosnia, RS Serbia), and the parser reads it as
+// the Brazilian state only when the line places it in Brazil or knows the town — which a
+// small town ("Luís Eduardo Magalhães, BA") is not.
+func solidesLocation(city, state string) string {
+	if state == "" {
+		return city
+	}
+	return joinNonEmpty(city, state, "Brasil")
 }
 
 // list pages through the tenant's postings, stopping at the response's totalPages.

@@ -2,12 +2,12 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // wsApp mounts a route behind RequireAuthWS that reports the resolved user id,
@@ -79,12 +79,12 @@ func TestSubprotocolToken(t *testing.T) {
 	tests := []struct {
 		name, header, want string
 	}{
-		{"marker and token", "hireme-jwt, abc.def.ghi", "abc.def.ghi"},
-		{"no space after comma", "hireme-jwt,abc", "abc"},
-		{"marker only", "hireme-jwt", ""},
+		{"marker and token", "HireMe-jwt, abc.def.ghi", "abc.def.ghi"},
+		{"no space after comma", "HireMe-jwt,abc", "abc"},
+		{"marker only", "HireMe-jwt", ""},
 		{"wrong marker", "roy-jwt, abc", ""},
 		{"empty", "", ""},
-		{"extra values", "hireme-jwt, abc, def", ""},
+		{"extra values", "HireMe-jwt, abc, def", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

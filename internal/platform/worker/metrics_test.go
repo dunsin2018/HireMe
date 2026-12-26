@@ -3,10 +3,11 @@ package worker
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 func TestRunInstance(t *testing.T) {
@@ -17,7 +18,7 @@ func TestRunInstance(t *testing.T) {
 	}{
 		{"no args", nil, ""},
 		{"bare board file", []string{"eightfold.yml"}, "eightfold"},
-		{"path-like board file", []string{"/opt/hireme/src/hire-current/sources/eightfold.yml"}, "eightfold"},
+		{"path-like board file", []string{"/opt/HireMe/src/hire-current/sources/eightfold.yml"}, "eightfold"},
 		{"trailing flag after board file", []string{"sources/eightfold.yml", "--shard=1/6"}, "eightfold"},
 		{"flag only", []string{"--posted-within", "168h"}, ""},
 		{"end-of-options marker before board file", []string{"--", "sources/eightfold.yml"}, "eightfold"},
@@ -35,7 +36,7 @@ func TestRunInstance(t *testing.T) {
 func TestWriteTextfileWritesBodyAndLeavesNoTemp(t *testing.T) {
 	dir := t.TempDir()
 
-	if err := WriteTextfile(dir, "queue-metrics.prom", "hireme_queue_depth{queue=\"search_outbox\"} 3\n"); err != nil {
+	if err := WriteTextfile(dir, "queue-metrics.prom", "freehire_queue_depth{queue=\"search_outbox\"} 3\n"); err != nil {
 		t.Fatalf("WriteTextfile: %v", err)
 	}
 
@@ -43,7 +44,7 @@ func TestWriteTextfileWritesBodyAndLeavesNoTemp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read written file: %v", err)
 	}
-	if got, want := string(data), "hireme_queue_depth{queue=\"search_outbox\"} 3\n"; got != want {
+	if got, want := string(data), "freehire_queue_depth{queue=\"search_outbox\"} 3\n"; got != want {
 		t.Errorf("file body = %q, want %q", got, want)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "queue-metrics.prom.tmp")); !os.IsNotExist(err) {
@@ -115,7 +116,7 @@ func TestWriteRunMetricsWritesExpectedSeries(t *testing.T) {
 	// os.Args[0] drives the job label; restore it after the test.
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/ingest", "/opt/hireme/src/hire-current/sources/eightfold.yml"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/ingest", "/opt/HireMe/src/hire-current/sources/eightfold.yml"}
 
 	writeRunMetrics(2500*time.Millisecond, 1)
 
@@ -126,8 +127,8 @@ func TestWriteRunMetricsWritesExpectedSeries(t *testing.T) {
 	got := string(data)
 
 	for _, want := range []string{
-		`hireme_worker_last_run_duration_seconds{job="ingest",instance="eightfold"} 2.500000`,
-		`hireme_worker_last_run_success{job="ingest",instance="eightfold"} 0`,
+		`freehire_worker_last_run_duration_seconds{job="ingest",instance="eightfold"} 2.500000`,
+		`freehire_worker_last_run_success{job="ingest",instance="eightfold"} 0`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("metrics file missing %q; got:\n%s", want, got)
@@ -149,7 +150,7 @@ func TestWriteRunMetricsClearsThePausedGauge(t *testing.T) {
 
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/ingest", "sources/eightfold.yml"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/ingest", "sources/eightfold.yml"}
 
 	writeRunMetrics(time.Second, 0)
 
@@ -157,7 +158,7 @@ func TestWriteRunMetricsClearsThePausedGauge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read metrics file: %v", err)
 	}
-	if want := `hireme_worker_paused{job="ingest",instance="eightfold"} 0`; !strings.Contains(string(data), want) {
+	if want := `freehire_worker_paused{job="ingest",instance="eightfold"} 0`; !strings.Contains(string(data), want) {
 		t.Errorf("metrics file missing %q; got:\n%s", want, string(data))
 	}
 }
@@ -172,7 +173,7 @@ func TestWritePausedMetricsPublishesOnlyThePausedGauge(t *testing.T) {
 
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/ingest", "sources/eightfold.yml"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/ingest", "sources/eightfold.yml"}
 
 	writePausedMetrics()
 
@@ -182,10 +183,10 @@ func TestWritePausedMetricsPublishesOnlyThePausedGauge(t *testing.T) {
 	}
 	got := string(data)
 
-	if want := `hireme_worker_paused{job="ingest",instance="eightfold"} 1`; !strings.Contains(got, want) {
+	if want := `freehire_worker_paused{job="ingest",instance="eightfold"} 1`; !strings.Contains(got, want) {
 		t.Errorf("metrics file missing %q; got:\n%s", want, got)
 	}
-	if strings.Contains(got, "hireme_worker_last_run") {
+	if strings.Contains(got, "freehire_worker_last_run") {
 		t.Errorf("a refused run refreshed the last-run series; got:\n%s", got)
 	}
 }
@@ -195,33 +196,42 @@ func TestWritePausedMetricsDisabledWithoutEnv(t *testing.T) {
 	writePausedMetrics()
 }
 
-// The exact text below is the contract the hireme-ops dashboard and alert rules
+// The exact text below is the contract the freehire-ops dashboard and alert rules
 // bind to. Renaming a metric or a label here silently breaks queries in another
 // repository that cannot be compiled against this one, so both outputs are pinned
 // in full rather than spot-checked. The run timestamp is the one value that cannot
 // be pinned, so it is normalised before comparison.
 const (
-	wantCompletedRunRender = `# HELP hireme_worker_last_run_timestamp_seconds Unix time the worker last finished a run.
-# TYPE hireme_worker_last_run_timestamp_seconds gauge
-hireme_worker_last_run_timestamp_seconds{job="ingest",instance="eightfold"} STAMP
-# HELP hireme_worker_last_run_duration_seconds How long the worker's last run took, in seconds.
-# TYPE hireme_worker_last_run_duration_seconds gauge
-hireme_worker_last_run_duration_seconds{job="ingest",instance="eightfold"} 2.500000
-# HELP hireme_worker_last_run_success Whether the worker's last run exited zero (1) or not (0).
-# TYPE hireme_worker_last_run_success gauge
-hireme_worker_last_run_success{job="ingest",instance="eightfold"} 1
-# HELP hireme_worker_paused Whether the pause switch held this worker's run back (1) or not (0).
-# TYPE hireme_worker_paused gauge
-hireme_worker_paused{job="ingest",instance="eightfold"} 0
+	wantCompletedRunRender = `# HELP freehire_worker_last_run_timestamp_seconds Unix time the worker last finished a run.
+# TYPE freehire_worker_last_run_timestamp_seconds gauge
+freehire_worker_last_run_timestamp_seconds{job="ingest",instance="eightfold"} STAMP
+# HELP freehire_worker_last_run_duration_seconds How long the worker's last run took, in seconds.
+# TYPE freehire_worker_last_run_duration_seconds gauge
+freehire_worker_last_run_duration_seconds{job="ingest",instance="eightfold"} 2.500000
+# HELP freehire_worker_last_run_success Whether the worker's last run exited zero (1) or not (0).
+# TYPE freehire_worker_last_run_success gauge
+freehire_worker_last_run_success{job="ingest",instance="eightfold"} 1
+# HELP freehire_worker_paused Whether the pause switch held this worker's run back (1) or not (0).
+# TYPE freehire_worker_paused gauge
+freehire_worker_paused{job="ingest",instance="eightfold"} 0
 `
 
-	wantPausedRunRender = `# HELP hireme_worker_paused Whether the pause switch held this worker's run back (1) or not (0).
-# TYPE hireme_worker_paused gauge
-hireme_worker_paused{job="ingest",instance="eightfold"} 1
+	wantPausedRunRender = `# HELP freehire_worker_paused Whether the pause switch held this worker's run back (1) or not (0).
+# TYPE freehire_worker_paused gauge
+freehire_worker_paused{job="ingest",instance="eightfold"} 1
+`
+
+	// A skipped run renders the completed-run family unchanged — a skip is not a failure,
+	// so last_run_success stays 1 — plus one extra series naming what is missing. Pinned
+	// in full for the same reason as the pair above: the label VALUE is the answer an
+	// operator reads off a dashboard, and a rename here silently empties a query.
+	wantSkippedRunRender = wantCompletedRunRender + `# HELP freehire_worker_skipped Whether this worker's last run deliberately did nothing because the feature is unconfigured (1), and what is missing.
+# TYPE freehire_worker_skipped gauge
+freehire_worker_skipped{job="ingest",instance="eightfold",reason="SCRAPLING_FETCH_URL"} 1
 `
 )
 
-var runStamp = regexp.MustCompile(`(hireme_worker_last_run_timestamp_seconds\{[^}]*\} )\d+`)
+var runStamp = regexp.MustCompile(`(freehire_worker_last_run_timestamp_seconds\{[^}]*\} )\d+`)
 
 func readRunFile(t *testing.T, dir string) string {
 	t.Helper()
@@ -235,7 +245,7 @@ func readRunFile(t *testing.T, dir string) string {
 func TestMetricsRenderMatchesThePublishedContract(t *testing.T) {
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/ingest", "sources/eightfold.yml"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/ingest", "sources/eightfold.yml"}
 
 	t.Run("completed run", func(t *testing.T) {
 		dir := t.TempDir()
@@ -258,6 +268,47 @@ func TestMetricsRenderMatchesThePublishedContract(t *testing.T) {
 			t.Errorf("refused-run render mismatch:\ngot:\n%s\nwant:\n%s", got, wantPausedRunRender)
 		}
 	})
+
+	t.Run("skipped run", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv(PromTextfileDirEnv, dir)
+		t.Cleanup(func() { skipReason.Store(nil) })
+
+		if code := Skip("SCRAPLING_FETCH_URL"); code != 0 {
+			t.Fatalf("Skip returned %d, want 0: an unconfigured feature is not a failure", code)
+		}
+		writeRunMetrics(2500*time.Millisecond, 0)
+
+		if got := readRunFile(t, dir); got != wantSkippedRunRender {
+			t.Errorf("skipped-run render mismatch:\ngot:\n%s\nwant:\n%s", got, wantSkippedRunRender)
+		}
+	})
+}
+
+// A worker that skips must not keep saying so once a run does its work: runOrPause clears
+// the mark BEFORE the next run, and the file is rewritten wholesale, so the series has to
+// disappear rather than linger at 1 on every later pass.
+func TestSkipIsClearedBeforeTheNextRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(PromTextfileDirEnv, dir)
+
+	origArgs := os.Args
+	defer func() { os.Args = origArgs }()
+	os.Args = []string{"/opt/HireMe/src/hire-current/publish-logo-domains"}
+	t.Setenv(IgnorePauseEnv, "1")
+
+	Skip("LOGO_DOMAIN_MAP_OUT")
+	if code := runOrPause(func() int { return 0 }, nil); code != 0 {
+		t.Fatalf("runOrPause = %d, want 0", code)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "publish-logo-domains.prom"))
+	if err != nil {
+		t.Fatalf("read metrics file: %v", err)
+	}
+	if strings.Contains(string(data), "freehire_worker_skipped") {
+		t.Errorf("a previous run's skip leaked into this one; got:\n%s", string(data))
+	}
 }
 
 func TestWriteRunMetricsWithoutInstance(t *testing.T) {
@@ -266,7 +317,7 @@ func TestWriteRunMetricsWithoutInstance(t *testing.T) {
 
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/embed"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/embed"}
 
 	writeRunMetrics(time.Millisecond, 0)
 
@@ -274,7 +325,7 @@ func TestWriteRunMetricsWithoutInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read metrics file: %v", err)
 	}
-	if !strings.Contains(string(data), `hireme_worker_last_run_success{job="embed"} 1`) {
+	if !strings.Contains(string(data), `freehire_worker_last_run_success{job="embed"} 1`) {
 		t.Errorf("metrics file missing job-only series; got:\n%s", string(data))
 	}
 }

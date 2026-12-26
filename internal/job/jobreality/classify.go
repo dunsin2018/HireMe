@@ -1,9 +1,7 @@
-// Package jobreality derives a deterministic "reality" classification of a job —
-// whether it looks like a real, active opening or a perpetual ghost/evergreen
-// listing — from ingest history and text facts. It is the same "never guesses"
-// doctrine as internal/dict/location / classify / skilltag, but computed from history
-// (first-seen age, repost/mass-posting counts) rather than content alone, so it is
-// TIME-DEPENDENT and computed at index/read time, never stored.
+// Package jobreality derives a deterministic "reality" class for a job (real opening
+// versus perpetual ghost/evergreen listing) from ingest history and text facts. It
+// never guesses. It is time-dependent, so it is computed at index/read time, never
+// stored.
 package jobreality
 
 import "time"
@@ -18,10 +16,21 @@ const (
 // Thresholds. One signal is weak; the verdict requires convergence.
 const (
 	freshWindowDays = 14 // age at or under which a job with no evergreen signal is fresh
-	oldAgeDays      = 90 // age at or over which the "old" signal fires
 	repostThreshold = 3  // distinct postings of one role (any status) that count as reposting
 	massThreshold   = 5  // concurrent open postings of one role that count as mass-posting
 	convergence     = 2  // number of independent signals required for likely-evergreen
+)
+
+// The ages, in whole days, at which Classify's answer changes with nothing else moving. No
+// write to the job marks them, so an index that stores the answer has to be corrected there.
+const (
+	// StaleAgeDays is the first age past the fresh window. At this age since CreatedAt a fresh
+	// job is stale, whatever else is known of it: with two evergreen signals it would not have
+	// been fresh. At this age since PostedAt an old job's IsFakeFreshness turns off.
+	StaleAgeDays = freshWindowDays + 1
+	// OldAgeDays is the age since CreatedAt at or over which the "old" signal fires. Whether that
+	// changes the class depends on the other signals.
+	OldAgeDays = 90
 )
 
 // Input is the history + text facts a classification reads. RepostCount is the number
@@ -60,12 +69,10 @@ type Result struct {
 func Classify(in Input) Result {
 	ageDays := int(in.Now.Sub(in.CreatedAt).Hours() / 24)
 
-	old := ageDays >= oldAgeDays
-	// Reposting and mass-posting must be INDEPENDENT signals: MassPostingCount (open)
-	// is a subset of RepostCount (any status), so counting both raw would let one
-	// concurrent spray fire two signals and reach the verdict alone. The repost signal
-	// therefore counts only the HISTORICAL churn — reposts beyond the concurrent open
-	// ones (roles closed and re-posted under new ids over time).
+	old := ageDays >= OldAgeDays
+	// Reposting and mass-posting must be independent signals. MassPostingCount (open)
+	// is a subset of RepostCount (any status), so the repost signal counts only the
+	// historical churn beyond the concurrent open postings.
 	massPosted := in.MassPostingCount >= massThreshold
 	reposted := in.RepostCount-in.MassPostingCount >= repostThreshold
 

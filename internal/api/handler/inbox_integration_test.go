@@ -19,8 +19,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestInboxReadSideEndToEnd(t *testing.T) {
@@ -53,15 +53,15 @@ func TestInboxReadSideEndToEnd(t *testing.T) {
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0001", time.Hour)
 	cookie, _ := iss.Issue(uid, testTokenVersion)
-	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.HireMe.test")
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuth(iss, testVersions)
-	app.Get("/api/v1/me/inbox", ra, h.GetInbox)
-	app.Get("/api/v1/me/emails/:id", ra, h.GetEmail)
-	app.Post("/api/v1/me/inbox/read-all", ra, h.MarkAllReadInbox)
-	app.Post("/api/v1/me/emails/:id/delete", ra, h.DeleteEmail)
-	app.Post("/api/v1/me/emails/:id/restore", ra, h.RestoreEmail)
+	app.Get("/api/v1/me/inbox", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Get("/api/v1/me/emails/:id", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/inbox/read-all", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/emails/:id/delete", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/emails/:id/restore", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	do := func(method, path string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, nil)
@@ -145,7 +145,7 @@ func TestInboxReadSideEndToEnd(t *testing.T) {
 //
 // The body is the point, not just the status. Fiber's SendStatus(200) writes the
 // status text "OK" as the payload, which is neither of this API's two documented
-// shapes, and any client that decodes a 2xx body chokes on it: the hireme CLI's
+// shapes, and any client that decodes a 2xx body chokes on it: the HireMeToday CLI's
 // `inbox delete` reported `decode response: invalid character 'O'` on a delete that
 // had in fact succeeded. The browser client never noticed because it discards the
 // body. This asserts on the bytes so the next non-browser caller is safe.
@@ -170,8 +170,8 @@ func TestSoftDeleteAndRestoreReturnNoBody(t *testing.T) {
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuth(iss, testVersions)
-	app.Post("/api/v1/me/emails/:id/delete", ra, h.DeleteEmail)
-	app.Post("/api/v1/me/emails/:id/restore", ra, h.RestoreEmail)
+	app.Post("/api/v1/me/emails/:id/delete", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Post("/api/v1/me/emails/:id/restore", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	for _, action := range []string{"delete", "restore"} {
 		r := httptest.NewRequest("POST", "/api/v1/me/emails/"+strconv.FormatInt(id, 10)+"/"+action, nil)
@@ -266,11 +266,11 @@ func TestMarkAllReadHonoursEveryFilterTheListingDoes(t *testing.T) {
 
 	iss := auth.NewIssuer("test-secret-that-is-long-enough-0001", time.Hour)
 	cookie, _ := iss.Issue(uid, testTokenVersion)
-	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.hireme.test")
+	h := newInboxHandlers(db.New(pool), pool, nil, nil, "", false, "inbox.HireMe.test")
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuth(iss, testVersions)
-	app.Post("/api/v1/me/inbox/read-all", ra, h.MarkAllReadInbox)
+	app.Post("/api/v1/me/inbox/read-all", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	markAll := func(query string) int64 {
 		t.Helper()

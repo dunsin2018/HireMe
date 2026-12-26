@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // bairesdev resolves BairesDev vacancies reached from an apply link
@@ -90,7 +90,7 @@ func (b bairesdev) Resolve(ctx context.Context, raw string) (sources.Job, bool, 
 		Title:       p.Title,
 		Company:     company,
 		Description: htmltext.Sanitize(desc),
-		Remote:      isTelecommute(p.JobLocationType),
+		Remote:      sources.IsTelecommute(p.JobLocationType),
 		PostedAt:    posted,
 	}, true, nil
 }

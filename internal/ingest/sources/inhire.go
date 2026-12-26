@@ -6,7 +6,7 @@ import (
 	"html"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/dict/normalize"
 )
 
 // inhire adapts InHire's public careers API (api.inhire.app), the ATS behind a number of

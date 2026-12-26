@@ -1,306 +1,286 @@
-// Command rollup-views is the standalone view-count aggregation worker. It counts
-// job views off the request path by reading nginx access logs: a serving request
-// never writes a counter, so the read path stays cheap and cacheable.
+// Command rollup-views is the standalone view-count aggregation worker. It counts job
+// views off the request path from nginx access logs, so a serving request never writes a
+// counter.
 //
-// Each run lists the rotated (non-live) access-log files, and for every file not
-// already applied (tracked by filesystem identity in processed_view_logs) it parses
-// the lines, counts unique daily visitors per job — the SSR page GET /jobs/<slug>
-// (bot-filtered) and the API read GET /api/v1/jobs/<slug> (not) — and applies the
-// per-(day, job) uniques additively into job_daily_views and jobs.view_count. The
-// day is taken from each line's timestamp, so a file spanning midnight is bucketed
-// correctly, and the additive apply lets a day split across two files sum right.
+// Each run looks at the rotated (non-live) access-log files; for every file not yet applied
+// (tracked by a signature of its content in processed_view_logs) it counts unique daily visitors
+// per job, from the SSR page GET /jobs/<slug> (bot-filtered) and the API read
+// GET /api/v1/jobs/<slug> (not), and adds the per-(day, job) uniques to job_daily_views and to
+// the job's total in job_view_counts. The day comes from each line's timestamp, so a file
+// spanning midnight is bucketed correctly and a day split across two files sums right.
 //
-// Without --backfill it processes only uncompressed rotated files (the recent ones,
-// a light daily run); with --backfill it also reads the older .gz history to seed
-// the baseline. Either way the per-file cursor makes re-runs idempotent. Where no
-// log dir exists (local/dev) it is a clean no-op. It is a run-once-and-exit worker
-// (cron-scheduled daily), exiting non-zero on failure so cron can alert.
+// Each file is applied in one transaction with its processed mark (applyFile), so a re-run is
+// idempotent and no reader meets a file half applied. Every run checks every file logrotate
+// keeps, so a day that a run missed or failed on is made up by the next one. With no log dir
+// (local/dev) it is a clean no-op.
+// Run-once-and-exit, scheduled daily, non-zero exit on failure.
+//
+// A second pass reads internal/application/agentview's day files under AGENT_VIEW_LOG_DIR
+// (postings served to agents) into job_daily_views.agent_uniques and the same total.
+//
+// Last, with MEILI_MASTER_KEY set, it writes the new totals straight into the search index
+// (pushViewCounts), not through search-drain: they only back the "Most viewed" sort, so only a
+// job whose count crossed into a new step (viewStep) is written.
 package main
 
 import (
+	"cmp"
 	"context"
-	"flag"
+	"errors"
 	"fmt"
+	"hash"
 	"hash/fnv"
 	"io"
 	"log"
-	"math/rand/v2"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/application/viewlog"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/application/viewlog"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 func main() { worker.Main(run) }
 
 func run() int {
-	backfill := flag.Bool("backfill", false, "also process older .gz history, not just the recent uncompressed rotated files")
-	flag.Parse()
-
-	ctx, _, pool, cleanup, err := worker.Bootstrap(context.Background())
+	ctx, cfg, pool, cleanup, err := worker.Bootstrap(context.Background())
 	if err != nil {
 		log.Printf("database: %v", err)
 		return 1
 	}
 	defer cleanup()
 
-	dir := envOr("VIEW_LOG_DIR", "/var/log/nginx")
-	base := envOr("VIEW_LOG_BASE", "access.log")
+	filled, err := fillViewCounts(ctx, pool)
+	if err != nil {
+		log.Printf("fill view counts: %v", err)
+		return 1
+	}
+	if filled > 0 {
+		log.Printf("rollup-views: filled the view totals of %d job(s) from the daily rows", filled)
+	}
 
+	dir := cmp.Or(os.Getenv("VIEW_LOG_DIR"), "/var/log/nginx")
+	base := cmp.Or(os.Getenv("VIEW_LOG_BASE"), "access.log")
+
+	// A failed nginx pass still fails the run, but only after the agent pass: it fails the
+	// same way on every run, and returning here would hold the agent days back.
+	exit := 0
 	files, err := viewlog.RotatedFiles(dir, base)
-	if err != nil {
+	switch {
+	case err != nil:
 		log.Printf("list logs in %s: %v", dir, err)
-		return 1
-	}
-	if !*backfill {
-		files = uncompressed(files)
-	}
-	if len(files) == 0 {
+		exit = 1
+	case len(files) == 0:
 		log.Printf("rollup-views: no rotated logs to process in %s", dir)
-		return 0
+	default:
+		done := worker.Stage("nginx logs")
+		nFiles, nViews, err := process(ctx, pool, files)
+		done()
+		reportFiles(nFiles, nViews)
+		if err != nil {
+			log.Printf("process: %v", err)
+			exit = 1
+		} else {
+			log.Printf("rollup-views: processed %d file(s), applied %d view(s)", nFiles, nViews)
+		}
 	}
 
-	nFiles, nViews, err := process(ctx, pool, files)
-	if err != nil {
-		log.Printf("process: %v", err)
-		return 1
+	// The agent pass is independent of nginx. Unset means the log is not configured.
+	if agentDir := os.Getenv("AGENT_VIEW_LOG_DIR"); agentDir != "" {
+		done := worker.Stage("agent logs")
+		nFiles, nViews, err := processAgent(ctx, pool, agentDir, time.Now())
+		done()
+		reportFiles(nFiles, nViews)
+		if err != nil {
+			log.Printf("agent views: %v", err)
+			exit = 1
+		} else {
+			log.Printf("rollup-views: agent views: processed %d file(s), applied %d view(s)", nFiles, nViews)
+		}
 	}
-	log.Printf("rollup-views: processed %d file(s), applied %d view(s)", nFiles, nViews)
-	return 0
+
+	// Runs even after a failed pass: the files that did commit moved totals too.
+	// shortcut: a failed or cut-short push (pushBudget) is not retried; those documents keep their old figure until
+	// the job is viewed again or the drain rewrites it. Persist the pending ids if the
+	// "Most viewed" sort ever needs to be exact.
+	if len(viewDeltas) > 0 && cfg.MeiliKey != "" {
+		done := worker.Stage("search view counts")
+		n, skipped, err := pushViewCounts(ctx, db.New(pool), search.NewClient(cfg.MeiliURL, cfg.MeiliKey), viewDeltas, time.Now().Add(pushBudget))
+		done()
+		if err != nil {
+			log.Printf("search view counts: wrote %d, then failed (%d jobs touched): %v", n, len(viewDeltas), err)
+			exit = 1
+		} else {
+			log.Printf("rollup-views: wrote view_count of %d of %d touched job(s) to the search index, %d left past the %v budget", n, len(viewDeltas), skipped, pushBudget)
+		}
+	}
+	return exit
 }
 
-// process applies every not-yet-processed file, skipping those already in the
-// cursor. It returns how many files it applied and the total views added.
-func process(ctx context.Context, pool *pgxpool.Pool, files []viewlog.LogFile) (nFiles, nViews int, err error) {
-	q := db.New(pool)
-	for _, f := range files {
-		counts, sig, err := aggregateFile(f)
-		if err != nil {
-			return nFiles, nViews, err
-		}
-		done, err := q.IsViewLogFileProcessed(ctx, sig)
-		if err != nil {
-			return nFiles, nViews, err
-		}
-		if done {
-			continue
-		}
-		applied, err := applyWithRetry(ctx, pool, q, f, counts, sig)
-		if err != nil {
-			return nFiles, nViews, err
-		}
-		nFiles++
-		nViews += applied
+// reportFiles reports this pass in files, the unit both figures share: every file read,
+// and all of them as changed only if the pass applied any view. Reading logs and applying
+// nothing is the case worth seeing.
+func reportFiles(nFiles, nViews int) {
+	changed := 0
+	if nViews > 0 {
+		changed = nFiles
 	}
-	return nFiles, nViews, nil
+	worker.ReportWork(int64(nFiles), int64(changed))
 }
 
-// deadlockRetries is how many times a file's apply is re-attempted after PostgreSQL
-// breaks a lock cycle by aborting it. Small on purpose: a deadlock clears as soon as
-// the other writer commits, so if three tries in a row lose, something other than
-// ordinary contention is wrong and the run should say so rather than grind.
-const deadlockRetries = 3
-
-// applyWithRetry runs applyFile, re-attempting it when PostgreSQL aborts the
-// transaction to break a deadlock.
+// process applies the files no run has applied yet. It returns how many it applied and the total
+// views added.
 //
-// A deadlock says nothing was wrong with the work — only that two writers wanted the
-// same rows in opposite orders — and applyFile is all-or-nothing: the file's counts
-// and its processed-file mark commit together, so an aborted attempt leaves no
-// partial state and a retry cannot double-count. Treating 40P01 as fatal is what
-// stopped the view rollup for two days in September 2026 while every other worker
-// carried on and nothing looked broken.
-func applyWithRetry(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, f viewlog.LogFile, counts map[string]map[string]viewlog.Counts, sig int64) (int, error) {
-	var err error
-	for attempt := 1; attempt <= deadlockRetries; attempt++ {
-		var applied int
-		applied, err = applyFile(ctx, pool, q, f, counts, sig)
-		if err == nil {
-			return applied, nil
+// Newest first, as RotatedFiles lists them: social-digest waits for yesterday, not for a gap. The
+// files behind it are read only to find them applied, about five minutes for two weeks of logs.
+func process(ctx context.Context, pool *pgxpool.Pool, files []viewlog.LogFile) (nFiles, nViews int, err error) {
+	// A failing file is reported and left; the days are independent, so the others still apply.
+	var errs []error
+	for _, f := range files {
+		if ctx.Err() != nil { // stopped: do not read the rest for nothing
+			return nFiles, nViews, errors.Join(append(errs, ctx.Err())...)
 		}
-		if !pgerr.IsDeadlock(err) {
-			return 0, err
-		}
-		log.Printf("rollup-views: %s: deadlock on attempt %d/%d, retrying: %v",
-			filepath.Base(f.Path), attempt, deadlockRetries, err)
-
-		// Backs off, and jitters, because the writer we lost to is most likely one of
-		// the ingest runs that share this slot — retrying instantly would just re-enter
-		// the same cycle.
-		delay := time.Duration(attempt) * 2 * time.Second
-		select {
-		case <-ctx.Done():
-			return 0, ctx.Err()
-		case <-time.After(delay + time.Duration(rand.Int64N(int64(time.Second)))):
+		applied, err := applyNew(ctx, pool, f, func(sig int64) ([]viewRow, error) {
+			return readFile(ctx, pool, f, sig)
+		})
+		switch {
+		case errors.Is(err, errAlreadyApplied):
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(f.Path), err))
+		default:
+			nFiles++
+			nViews += applied
 		}
 	}
-	return 0, fmt.Errorf("apply %s: still deadlocking after %d attempts: %w",
-		filepath.Base(f.Path), deadlockRetries, err)
+	return nFiles, nViews, errors.Join(errs...)
 }
 
-// aggregateFile opens a rotated file, aggregates its views, and computes the cursor
-// signature (FNV-64 over the decompressed content) in the same pass. The signature
-// is stable across rename and gzip, so a re-run recognizes an already-applied file.
-func aggregateFile(f viewlog.LogFile) (map[string]map[string]viewlog.Counts, int64, error) {
+// applyNew applies a file unless a run already has, which it reports as errAlreadyApplied. read
+// turns the file into rows, given the signature it was checked under.
+func applyNew(ctx context.Context, pool *pgxpool.Pool, f viewlog.LogFile, read func(sig int64) ([]viewRow, error)) (int, error) {
+	sig, err := signature(f)
+	if err != nil {
+		return 0, err
+	}
+	done, err := db.New(pool).IsViewLogFileProcessed(ctx, sig)
+	if err != nil {
+		return 0, err
+	}
+	if done {
+		return 0, errAlreadyApplied
+	}
+	rows, err := read(sig)
+	if err != nil {
+		return 0, err
+	}
+	return applyFile(ctx, pool, sig, filepath.Base(f.Path), rows)
+}
+
+// signature identifies a file by its decompressed content (FNV-64), so it stays the same across
+// logrotate's rename and gzip. Reading a file just for this is far cheaper than aggregating it,
+// and most files a run looks at are already applied.
+func signature(f viewlog.LogFile) (int64, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
-	defer rc.Close()
+	defer func() { _ = rc.Close() }()
+	h := fnv.New64a()
+	if _, err := io.Copy(h, rc); err != nil {
+		return 0, err
+	}
+	return signed(h), nil
+}
+
+// signed is the hash as the bigint column holds it.
+func signed(h hash.Hash64) int64 {
+	return int64(h.Sum64()) //nolint:gosec // a key, only ever compared
+}
+
+// readFile aggregates a rotated file's views into the rows applyFile takes. It hashes the content
+// again: a log rotation since the signature was taken puts another day under the same name, and
+// that day must not be applied as this one.
+func readFile(ctx context.Context, pool *pgxpool.Pool, f viewlog.LogFile, sig int64) ([]viewRow, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
 	h := fnv.New64a()
 	counts, err := viewlog.Aggregate(io.TeeReader(rc, h))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return counts, int64(h.Sum64()), nil
+	if signed(h) != sig {
+		return nil, errors.New("the logs were rotated during the run")
+	}
+	ids, err := resolveSlugs(ctx, pool, counts)
+	if err != nil {
+		return nil, err
+	}
+	return buildRows(counts, ids)
 }
 
-// applyFile applies one file's already-aggregated counts, then marks the file
-// processed — all in one transaction, so a crash leaves neither a double-count nor
-// a lost mark. It returns the total views applied. A file with no resolvable views
-// is still marked (so it is not rescanned).
-func applyFile(ctx context.Context, pool *pgxpool.Pool, q *db.Queries, f viewlog.LogFile, counts map[string]map[string]viewlog.Counts, sig int64) (int, error) {
-	ids, err := resolveSlugs(ctx, q, counts)
-	if err != nil {
-		return 0, err
-	}
-
-	params, total, err := buildParams(counts, ids)
-	if err != nil {
-		return 0, err
-	}
-
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-	qtx := q.WithTx(tx)
-
-	if len(params) > 0 {
-		br := qtx.ApplyDailyView(ctx, params)
-		var batchErr error
-		br.Exec(func(_ int, e error) {
-			if e != nil && batchErr == nil {
-				batchErr = e
-			}
-		})
-		if cerr := br.Close(); cerr != nil && batchErr == nil {
-			batchErr = cerr
-		}
-		if batchErr != nil {
-			return 0, batchErr
-		}
-	}
-	if err := qtx.MarkViewLogFileProcessed(ctx, db.MarkViewLogFileProcessedParams{
-		Signature: sig, Filename: filepath.Base(f.Path),
-	}); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-	return total, nil
-}
-
-// buildParams turns a file's aggregated counts into the batch, in a deterministic
-// order, and reports the total views it carries. Slugs that resolve to no job are
+// buildRows flattens a file's counts, in compareRows order. Slugs that resolve to no job are
 // dropped.
-//
-// The ORDER is load-bearing rather than tidiness. counts is a map of maps, and Go
-// randomises map iteration, so before this every run took row locks on up to several
-// hundred thousand `jobs` rows in a fresh random order, inside one long transaction,
-// while several ingest runs wrote to the same table beside it. That is a lock cycle
-// waiting to happen, and on 2026-09-05 it happened: 40P01, the run died, and the view
-// rollup stopped for two days without anything else noticing.
-//
-// Ascending job id gives this worker one stable order. Two of its own batches can no
-// longer deadlock each other at all, and against another writer an overlap becomes a
-// wait rather than a cycle.
-func buildParams(counts map[string]map[string]viewlog.Counts, ids map[string]int64) ([]db.ApplyDailyViewParams, int, error) {
-	var params []db.ApplyDailyViewParams
-	total := 0
+func buildRows(counts map[string]map[string]viewlog.Counts, ids map[string]int64) ([]viewRow, error) {
+	var rows []viewRow
 	for day, perSlug := range counts {
 		d, err := time.Parse("2006-01-02", day)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		for slug, c := range perSlug {
 			id, ok := ids[slug]
 			if !ok {
 				continue
 			}
-			params = append(params, db.ApplyDailyViewParams{
-				Day:        pgtype.Date{Time: d, Valid: true},
-				JobID:      id,
-				TotalDelta: int32(c.Total),
-				PageDelta:  int32(c.Page),
+			rows = append(rows, viewRow{
+				jobID: id,
+				day:   pgtype.Date{Time: d, Valid: true},
+				total: int32(c.Total), //nolint:gosec // one day's visitors of one posting
+				page:  int32(c.Page),  //nolint:gosec // no more than Total
 			})
-			// The reported figure stays the total: it is what jobs.view_count accrues
-			// and what this worker has always logged.
-			total += c.Total
 		}
 	}
-
-	sort.Slice(params, func(i, j int) bool {
-		if params[i].JobID != params[j].JobID {
-			return params[i].JobID < params[j].JobID
-		}
-		return params[i].Day.Time.Before(params[j].Day.Time)
-	})
-	return params, total, nil
+	slices.SortFunc(rows, compareRows)
+	return rows, nil
 }
 
-// resolveSlugs maps every slug appearing in counts to its job id in one query.
-func resolveSlugs(ctx context.Context, q *db.Queries, counts map[string]map[string]viewlog.Counts) (map[string]int64, error) {
+// resolveBatch is how many slugs one lookup resolves.
+const resolveBatch = 50_000
+
+// resolveSlugs maps every slug appearing in counts to its job id.
+//
+// The plan is the point. An index scan fetches the row behind every slug on its own, one random
+// read each: 101 minutes for a day's 4M slugs (2026-12-22). A bitmap scan sorts a batch's pages
+// and reads them ahead: 1.8 s against 4.8 s for the same 2,228 slugs on production. Slugs taken
+// in order also share the pages of the index.
+func resolveSlugs(ctx context.Context, pool *pgxpool.Pool, counts map[string]map[string]viewlog.Counts) (map[string]int64, error) {
 	set := make(map[string]struct{})
 	for _, perSlug := range counts {
 		for slug := range perSlug {
 			set[slug] = struct{}{}
 		}
 	}
-	if len(set) == 0 {
-		return nil, nil
-	}
-	slugs := make([]string, 0, len(set))
-	for slug := range set {
-		slugs = append(slugs, slug)
-	}
-	rows, err := q.ResolveSlugsToJobIDs(ctx, slugs)
-	if err != nil {
-		return nil, err
-	}
-	ids := make(map[string]int64, len(rows))
-	for _, r := range rows {
-		ids[r.PublicSlug] = r.ID
-	}
-	return ids, nil
-}
-
-// uncompressed drops the .gz history, leaving the recent rotated files for a light
-// daily run.
-func uncompressed(files []viewlog.LogFile) []viewlog.LogFile {
-	out := files[:0:0]
-	for _, f := range files {
-		if !strings.HasSuffix(f.Path, ".gz") {
-			out = append(out, f)
+	ids := make(map[string]int64, len(set))
+	for batch := range slices.Chunk(slices.Sorted(maps.Keys(set)), resolveBatch) {
+		rows, err := withLocal(ctx, pool, "enable_indexscan = off", func(q *db.Queries) ([]db.ResolveSlugsToJobIDsRow, error) {
+			return q.ResolveSlugsToJobIDs(ctx, batch)
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			ids[r.PublicSlug] = r.ID
 		}
 	}
-	return out
-}
-
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
+	return ids, nil
 }

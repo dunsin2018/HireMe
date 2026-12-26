@@ -3,7 +3,7 @@ package atsapply
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/autoapply"
+	"github.com/strelov1/freehire/internal/application/autoapply"
 )
 
 // The cloud browser solves supported captchas, but not always: a live Lever run reported

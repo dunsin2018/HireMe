@@ -10,9 +10,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 func stubModel(t *testing.T, responseJSON string) *llm.Client {
@@ -31,7 +31,7 @@ func stubModel(t *testing.T, responseJSON string) *llm.Client {
 }
 
 func TestLLMDrafter_ReturnsTheModelsGroundedAnswer(t *testing.T) {
-	client := stubModel(t, `{"answer":"I found this role on the hireme job board.","grounded":true}`)
+	client := stubModel(t, `{"answer":"I found this role on the HireMeToday job board.","grounded":true}`)
 	d := NewLLMDrafter(client)
 
 	answer, ok, err := d.Draft(context.Background(),
@@ -40,7 +40,7 @@ func TestLLMDrafter_ReturnsTheModelsGroundedAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Draft: %v", err)
 	}
-	if !ok || answer != "I found this role on the hireme job board." {
+	if !ok || answer != "I found this role on the HireMeToday job board." {
 		t.Errorf("got (%q, %v), want the model's grounded answer", answer, ok)
 	}
 }

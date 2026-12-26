@@ -2,11 +2,13 @@
   import { tv, type VariantProps } from 'tailwind-variants';
 
   export const tabsListVariants = tv({
-    base: 'inline-flex items-center justify-center gap-1 rounded-lg bg-muted p-1',
+    // `self-start`: the list sits in the column wrapper below, whose default stretch
+    // would otherwise widen a two-option control across the whole panel.
+    base: 'inline-flex items-center justify-center gap-1 self-start rounded-lg bg-muted p-1',
   });
 
   export const tabsTriggerVariants = tv({
-    base: 'inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+    base: 'inline-flex items-center justify-center whitespace-nowrap rounded-md px-3 py-1 text-sm font-medium transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
     variants: {
       active: {
         true: 'bg-card text-foreground shadow-sm',

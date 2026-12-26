@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CONSENT_KEY, needsBanner, readConsent, regionNeedsConsent, writeConsent } from './consent';
+import { CONSENT_KEY, gaCookieExpiries, needsBanner, readConsent, regionNeedsConsent, writeConsent } from './consent';
 import { must } from './utils';
 
 // A minimal in-memory localStorage stub for the read/write round-trip tests. The
@@ -39,6 +39,12 @@ describe('regionNeedsConsent', () => {
     expect(regionNeedsConsent('Atlantic/Canary')).toBe(true);
     expect(regionNeedsConsent('Atlantic/Madeira')).toBe(true);
     expect(regionNeedsConsent('Atlantic/Reykjavik')).toBe(true);
+  });
+
+  it('treats EU zones outside the Europe/ prefix as consent-required', () => {
+    expect(regionNeedsConsent('Asia/Nicosia')).toBe(true);
+    expect(regionNeedsConsent('Africa/Ceuta')).toBe(true);
+    expect(regionNeedsConsent('Indian/Reunion')).toBe(true);
   });
 
   it('treats non-European timezones as not consent-required', () => {
@@ -101,5 +107,23 @@ describe('readConsent / writeConsent', () => {
     expect(() => readConsent()).not.toThrow();
     expect(readConsent()).toBe(null);
     expect(() => writeConsent('granted')).not.toThrow();
+  });
+});
+
+describe('gaCookieExpiries', () => {
+  it('expires every GA cookie host-only and on each parent domain, nothing else', () => {
+    const cookie = 'hire_session=x; _ga=GA1.1.1.2; _ga_6P1PZ719T0=GS2.1.s1; ph_x=1';
+    expect(gaCookieExpiries(cookie, 'www.hiremetoday.ca')).toEqual([
+      '_ga=; Max-Age=0; path=/',
+      '_ga=; Max-Age=0; path=/; domain=www.hiremetoday.ca',
+      '_ga=; Max-Age=0; path=/; domain=hiremetoday.ca',
+      '_ga_6P1PZ719T0=; Max-Age=0; path=/',
+      '_ga_6P1PZ719T0=; Max-Age=0; path=/; domain=www.hiremetoday.ca',
+      '_ga_6P1PZ719T0=; Max-Age=0; path=/; domain=hiremetoday.ca',
+    ]);
+  });
+
+  it('gives nothing without GA cookies', () => {
+    expect(gaCookieExpiries('hire_session=x', 'hiremetoday.ca')).toEqual([]);
   });
 });

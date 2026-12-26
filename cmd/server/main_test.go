@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/api/handler"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
+	"github.com/strelov1/freehire/internal/api/handler"
+	"github.com/strelov1/freehire/internal/platform/config"
 )
 
 // TestEveryConfigFieldTheHandlerAlsoNamesIsWiredThrough guards a whole class of silent failure:

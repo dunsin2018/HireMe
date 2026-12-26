@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 func TestAlign_ChipExpands(t *testing.T) {
@@ -152,6 +152,26 @@ func TestAlign_ProseUnambiguousReplaces(t *testing.T) {
 	// The hyphenated spelling is the same term; the vacancy side gets that for free.
 	if got.Experience[0].Bullets[1] != "Used Infrastructure as Code." {
 		t.Errorf("bullet1 = %q", got.Experience[0].Bullets[1])
+	}
+}
+
+func TestAlign_ProseAlreadyInVacancySpellingIsNotRecased(t *testing.T) {
+	preferred := skilltag.PreferredFromText("We need PostgreSQL and Kubernetes and golang.")
+	doc := Document{
+		Summary: "Built services on postgresql and kubernetes.",
+		Experience: []ExperienceItem{{
+			Bullets: []string{"Tuned postgresql and kubernetes."},
+		}},
+	}
+	got, changed := Align(doc, preferred)
+	if got.Summary != doc.Summary {
+		t.Errorf("summary = %q, want unchanged %q", got.Summary, doc.Summary)
+	}
+	if got.Experience[0].Bullets[0] != doc.Experience[0].Bullets[0] {
+		t.Errorf("bullet = %q, want unchanged %q", got.Experience[0].Bullets[0], doc.Experience[0].Bullets[0])
+	}
+	if changed {
+		t.Error("changed = true for a document that only differs from the vacancy in case")
 	}
 }
 

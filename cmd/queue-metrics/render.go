@@ -4,18 +4,16 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // queueMetrics is one outbox queue's measurement. oldestAgeSeconds is the age of the
 // oldest LIVE entry, so a queue whose only old entries are dead-lettered reads as young.
 //
-// deadLetters and blocked are pointers because not every queue has the state they
-// measure: push_ticket_outbox carries neither attempts nor failed_at, and only
-// auto_apply_queue can park an entry. A nil omits that queue from the family rather than
-// publishing a zero — the same zero-versus-absent rule newestJob and lastSuccess follow,
-// applied to a state that does not exist rather than to one that measured empty. A
-// permanent zero would read as "given up on nothing so far", which is a claim about a
-// measurement nobody took.
+// deadLetters and blocked are pointers because not every queue has the state: push_ticket_outbox
+// has neither attempts nor failed_at, and only auto_apply_queue can park an entry. A nil omits
+// the queue from the family; a permanent zero would claim a measurement nobody took.
 type queueMetrics struct {
 	name             string
 	depth            int64
@@ -24,103 +22,173 @@ type queueMetrics struct {
 	oldestAgeSeconds float64
 }
 
-// providerHealth is one ingest provider's state: when its most recent board crawl
-// succeeded, and how its boards currently split across the three health states.
+// providerHealth is one ingest provider's state: its most recent successful board crawl, when
+// its oldest live board entered the catalogue, and its live boards split across the four health
+// states.
 //
-// lastSuccess is the zero time when no board of that provider has ever succeeded, which
-// render publishes as an absent sample rather than as a 1970 timestamp. The board counts
-// carry the signal that absence throws away — they exist for every provider, so a provider
-// that has never succeeded is still measurable as one with no healthy boards.
+// lastSuccess is the zero time when no live board has ever succeeded; render then omits the
+// sample rather than publish 1970. firstListed and the counts exist for every provider with a
+// live board, so a never-succeeded provider is still measurable.
 type providerHealth struct {
 	name        string
 	lastSuccess time.Time
+	firstListed time.Time
+	uncrawled   int64
 	cooled      int64
 	failing     int64
 	healthy     int64
 }
 
-// ingestVolume is how much one source wrote into the catalogue in the recent window, and
-// how many DISTINCT postings that writing stands for. The two are published separately and
-// the GAP between them is the signal: a source whose boards all fetch the same catalogue
-// writes many rows for few postings.
+// ingestVolume is how much one source wrote into the catalogue in the recent window, and how
+// many distinct postings that stands for. The gap between the two is the signal: boards that
+// all fetch the same catalogue write many rows for few postings.
 //
-// It measures what every other family here structurally cannot. The rest answer "is
-// something failing"; this answers "is what succeeded worth anything". apploi's crawls all
-// returned 200 with valid postings for two weeks while accumulating 1.5M rows standing for
-// 3,024 real jobs, and nothing in this exposition moved.
+// Every other family answers "is something failing"; this answers "is what succeeded worth
+// anything".
 type ingestVolume struct {
 	provider         string
 	rowsWritten      int64
 	distinctPostings int64
 }
 
+// qualityChecks names the per-source quality counts, in the order sourceQuality.gaps holds
+// them. It is the `check` label's whole vocabulary, a cross-repository contract (alert rules in
+// freehire-ops select on it). What each counts is AggregateOpenJobsBySource's.
+var qualityChecks = [...]string{"missing_work_mode", "missing_geo", "missing_company", "unseen_7d", "posted_over_60d"}
+
+// sourceQuality is one source's open postings and how many of them fail each quality check,
+// as cmd/rollup-stats last measured them.
+//
+// It catches a source whose crawls succeed and rows are unique, but whose rows are empty where
+// it matters (no location, nothing newly listed).
+type sourceQuality struct {
+	source     string
+	openJobs   int64
+	gaps       [len(qualityChecks)]int64
+	measuredAt time.Time
+}
+
+// notifyBacklog is the subscription-digest backlog of one deliverability state: how many
+// active subscriptions have an undelivered match, and how old the oldest such match is.
+type notifyBacklog struct {
+	pendingSubscriptions int64
+	oldestAgeSeconds     float64
+}
+
 // snapshot is everything one collection pass measured. newestJob is the zero time when
-// the catalogue holds no open job at all, which render treats as "publish nothing"
-// rather than as a 1970 timestamp.
+// the catalogue holds no open job at all, and figuresMeasured when cmd/rollup-stats has never
+// measured the catalogue; render treats both as "publish nothing" rather than as a 1970
+// timestamp.
 type snapshot struct {
 	queues []queueMetrics
-	// notifyPendingSubscriptions/notifyOldestAgeSeconds are the subscription-digest
-	// backlog. The AGE is the one that catches a starved subscription: a pass runs every
-	// five minutes, so an age climbing without bound means someone is never served — and
-	// that produces no failure in the worker's own log to notice.
-	notifyPendingSubscriptions int64
-	notifyOldestAgeSeconds     float64
+	// notifyDeliverable/notifyUndeliverable are the subscription-digest backlog, split by whether
+	// the channel can be delivered at all (NotifyBacklogMetrics, the SQL twin of
+	// notify.recipient). A climbing deliverable age means a reachable subscription is never
+	// served, with no failure in the worker's log. The undeliverable age sits at the 72h
+	// freshness window by construction, so it is published apart.
+	notifyDeliverable   notifyBacklog
+	notifyUndeliverable notifyBacklog
+	// notifyVolume is whether too many digests reach one person (NotifyDigestVolumeMetrics).
+	notifyVolume db.NotifyDigestVolumeMetricsRow
 
-	healthyBoards int64
-	failingBoards int64
-	cooledBoards  int64
-	newestJob     time.Time
-	providers     []providerHealth
-	ingest        []ingestVolume
+	newestJob       time.Time
+	figuresMeasured time.Time
+	// providers is also the fleet: freehire_boards_total is their sum, so the two board families cannot disagree.
+	providers   []providerHealth
+	ingest      []ingestVolume
+	sources     []sourceQuality
+	boilerplate employmentBoilerplate
+}
+
+type employmentBoilerplate struct {
+	counts     map[string]int64
+	sampleSize int64
+	truncated  bool
+}
+
+// fleet is the whole board fleet, summed from the per-provider rows so freehire_boards_total
+// always equals freehire_provider_boards summed by state.
+func (s snapshot) fleet() providerHealth {
+	var f providerHealth
+	for _, p := range s.providers {
+		f.healthy += p.healthy
+		f.failing += p.failing
+		f.cooled += p.cooled
+		f.uncrawled += p.uncrawled
+	}
+	return f
 }
 
 // render turns a snapshot into the Prometheus text exposition format.
 //
-// Output is grouped family-by-family rather than queue-by-queue because the format
-// requires every sample of a family to follow a single HELP/TYPE pair; iterating queues
-// on the outside would interleave the families and produce an invalid exposition.
+// Output is grouped by family because the format requires every sample of a family to follow a
+// single HELP/TYPE pair.
 //
-// The metric names and label sets below are a cross-repository contract: the dashboard
-// and alert rules that consume them live in hireme-ops and cannot be compiled against
-// this package, so render_test.go pins the exact text.
+// The metric names and label sets are a cross-repository contract (dashboards and alert rules
+// live in freehire-ops), so render_test.go pins the exact text.
 func render(s snapshot) string {
 	var b strings.Builder
 
-	writeFamily(&b, "hireme_queue_depth", "Live entries waiting in a pipeline outbox queue.",
+	writeFamily(&b, "freehire_queue_depth", "Live entries waiting in a pipeline outbox queue.",
 		func(q queueMetrics) (string, bool) { return fmt.Sprintf("%d", q.depth), true }, s.queues)
-	writeFamily(&b, "hireme_queue_dead_letters", "Entries a pipeline outbox queue has given up on.",
+	writeFamily(&b, "freehire_queue_dead_letters", "Entries a pipeline outbox queue has given up on.",
 		func(q queueMetrics) (string, bool) { return countSample(q.deadLetters) }, s.queues)
-	writeFamily(&b, "hireme_queue_blocked", "Entries a pipeline outbox queue has parked for want of data a retry cannot supply.",
+	writeFamily(&b, "freehire_queue_blocked", "Entries a pipeline outbox queue has parked for want of data a retry cannot supply.",
 		func(q queueMetrics) (string, bool) { return countSample(q.blocked) }, s.queues)
-	writeFamily(&b, "hireme_queue_oldest_age_seconds", "Age of the oldest live entry in a pipeline outbox queue.",
+	writeFamily(&b, "freehire_queue_oldest_age_seconds", "Age of the oldest live entry in a pipeline outbox queue.",
 		func(q queueMetrics) (string, bool) { return fmt.Sprintf("%.3f", q.oldestAgeSeconds), true }, s.queues)
 
-	writeHeader(&b, "hireme_notify_pending_subscriptions",
-		"Active subscriptions with at least one undelivered match.")
-	fmt.Fprintf(&b, "hireme_notify_pending_subscriptions %d\n", s.notifyPendingSubscriptions)
-	writeHeader(&b, "hireme_notify_oldest_pending_age_seconds",
-		"Age of the oldest undelivered subscription match.")
-	fmt.Fprintf(&b, "hireme_notify_oldest_pending_age_seconds %.3f\n", s.notifyOldestAgeSeconds)
-
-	writeHeader(&b, "hireme_boards_total", "Ingest boards by health state.")
-	for _, st := range boardStates(s.healthyBoards, s.failingBoards, s.cooledBoards) {
-		fmt.Fprintf(&b, "hireme_boards_total{state=%q} %d\n", st.name, st.count)
+	// Both deliverability states are always published, as explicit zeros when empty: an absent
+	// series is how the rules recognize a dead exporter.
+	notify := [2]struct {
+		label string
+		notifyBacklog
+	}{{"true", s.notifyDeliverable}, {"false", s.notifyUndeliverable}}
+	writeHeader(&b, "freehire_notify_pending_subscriptions",
+		"Active subscriptions with at least one undelivered match, by whether their channel can be delivered.")
+	for _, n := range notify {
+		fmt.Fprintf(&b, "freehire_notify_pending_subscriptions{deliverable=%q} %d\n", n.label, n.pendingSubscriptions)
+	}
+	writeHeader(&b, "freehire_notify_oldest_pending_age_seconds",
+		"Age of the oldest undelivered subscription match, by whether its channel can be delivered.")
+	for _, n := range notify {
+		fmt.Fprintf(&b, "freehire_notify_oldest_pending_age_seconds{deliverable=%q} %.3f\n", n.label, n.oldestAgeSeconds)
+	}
+	v := s.notifyVolume
+	for _, g := range []struct {
+		name, help string
+		value      int64
+	}{
+		{"freehire_notify_digests_24h", "Subscription digests delivered in the last 24 hours.", v.Digests},
+		{"freehire_notify_digest_recipients_24h", "Users who received at least one subscription digest in the last 24 hours.", v.Recipients},
+		{"freehire_notify_digests_max_per_user_24h", "Most subscription digests one user received in the last 24 hours.", v.MaxPerUser},
+		{"freehire_notify_users_over_daily_cap_24h", "Users who received more than 24 subscription digests in the last 24 hours.", v.UsersOverDailyCap},
+		{"freehire_notify_profile_alerts_rewritten_1h", "Profile-derived saved searches created earlier and updated in the last hour.", v.ProfileAlertsRewritten1h},
+	} {
+		writeHeader(&b, g.name, g.help)
+		fmt.Fprintf(&b, "%s %d\n", g.name, g.value)
 	}
 
-	// A zero timestamp would be read as 1970, i.e. a catalogue infinitely overdue for
-	// new postings. An empty catalogue is a fresh-install state and not an incident,
-	// so the honest exposition omits the sample and lets the alert rule's no-data
-	// handling decide what that means.
+	// An empty fleet still publishes four explicit zeros (an absent series reads as a dead exporter).
+	writeHeader(&b, "freehire_boards_total", "Ingest boards by health state.")
+	for _, st := range s.fleet().boardStates() {
+		fmt.Fprintf(&b, "freehire_boards_total{state=%q} %d\n", st.name, st.count)
+	}
+
+	// A zero timestamp would read as 1970, a catalogue infinitely overdue. An empty catalogue is
+	// a fresh install, so the sample is omitted and the alert's no-data handling decides.
 	if !s.newestJob.IsZero() {
-		writeHeader(&b, "hireme_catalogue_newest_job_timestamp_seconds", "Unix time the newest open job was created.")
-		fmt.Fprintf(&b, "hireme_catalogue_newest_job_timestamp_seconds %d\n", s.newestJob.Unix())
+		writeHeader(&b, "freehire_catalogue_newest_job_timestamp_seconds", "Unix time the newest open job was created.")
+		fmt.Fprintf(&b, "freehire_catalogue_newest_job_timestamp_seconds %d\n", s.newestJob.Unix())
+	}
+	if !s.figuresMeasured.IsZero() {
+		writeHeader(&b, "freehire_catalogue_figures_measured_timestamp_seconds", "Unix time the public catalogue figures were last measured.")
+		fmt.Fprintf(&b, "freehire_catalogue_figures_measured_timestamp_seconds %d\n", s.figuresMeasured.Unix())
 	}
 
-	// Per-provider freshness: the signal the catalogue-wide gauge above cannot give. That
-	// one stays young while any provider produces, so a provider that stopped is invisible
-	// in it — which is how a 13-day proxy outage went unnoticed until someone looked by
-	// hand. A provider with no measurement is omitted rather than zeroed, and the whole
-	// family is omitted when none has one, on the same reasoning as newestJob.
+	// Per-provider freshness: the catalogue-wide gauge above stays young while any provider
+	// produces, so it cannot show a provider that stopped. A provider with no measurement is
+	// omitted rather than zeroed, as is the whole family when none has one.
 	measured := make([]providerHealth, 0, len(s.providers))
 	for _, p := range s.providers {
 		if !p.lastSuccess.IsZero() {
@@ -128,96 +196,139 @@ func render(s snapshot) string {
 		}
 	}
 	if len(measured) > 0 {
-		writeHeader(&b, "hireme_provider_last_success_timestamp_seconds",
+		writeHeader(&b, "freehire_provider_last_success_timestamp_seconds",
 			"Unix time an ingest provider's most recent board crawl succeeded.")
 		for _, p := range measured {
-			fmt.Fprintf(&b, "hireme_provider_last_success_timestamp_seconds{provider=%q} %d\n",
+			fmt.Fprintf(&b, "freehire_provider_last_success_timestamp_seconds{provider=%q} %d\n",
 				p.name, p.lastSuccess.Unix())
 		}
 	}
 
-	// Per-provider board states: the companion the timestamp above needs, because omitting
-	// the never-succeeded case is exactly what hid gulftalent. It sat at 19,828 postings
-	// unrefreshed since 2026-07-07 with its systemd timer disabled — no crawl, so no
-	// success, so no timestamp sample, so nothing for an alert to be late about. These
-	// counts exist for every provider board_health knows, so `healthy == 0` names it.
+	// When each provider's oldest live board entered the catalogue: the fallback for a provider
+	// that never succeeded, published for all so a rule can use `last_success or first_listed`.
+	// The OLDEST board, because adding a board to a failing provider must not restart its clock
+	// (see ProviderIngestHealth).
+	listed := make([]providerHealth, 0, len(s.providers))
+	for _, p := range s.providers {
+		if !p.firstListed.IsZero() {
+			listed = append(listed, p)
+		}
+	}
+	if len(listed) > 0 {
+		writeHeader(&b, "freehire_provider_first_listed_timestamp_seconds",
+			"Unix time an ingest provider's oldest live board entered the catalogue.")
+		for _, p := range listed {
+			fmt.Fprintf(&b, "freehire_provider_first_listed_timestamp_seconds{provider=%q} %d\n",
+				p.name, p.firstListed.Unix())
+		}
+	}
+
+	// Per-provider board states: the companion the timestamp above needs, since a provider
+	// with no crawl has no success timestamp to be late about. These counts exist for every
+	// provider with a live board, so `healthy == 0` names it, including an uncrawled one.
 	//
-	// Published as raw counts under one state label rather than as a baked-in "is this
-	// provider down" boolean: the fleet runs a few percent failing boards as background, so
-	// what separates a broken provider from a normal one is the RATIO, and which ratio
-	// deserves a page belongs in the alert rule, not here. Same three mutually exclusive
-	// states as hireme_boards_total, so summing these by state reproduces it.
+	// Raw counts, not a "provider down" boolean: a few percent failing is normal background, so
+	// the ratio that deserves a page belongs in the alert rule.
 	if len(s.providers) > 0 {
-		writeHeader(&b, "hireme_provider_boards", "Ingest boards by health state, per provider.")
+		writeHeader(&b, "freehire_provider_boards", "Ingest boards by health state, per provider.")
 		for _, p := range s.providers {
-			for _, st := range boardStates(p.healthy, p.failing, p.cooled) {
-				fmt.Fprintf(&b, "hireme_provider_boards{provider=%q,state=%q} %d\n",
+			for _, st := range p.boardStates() {
+				fmt.Fprintf(&b, "freehire_provider_boards{provider=%q,state=%q} %d\n",
 					p.name, st.name, st.count)
 			}
 		}
 	}
 
-	// Ingest volume against distinct postings: the only family here that can catch a source
-	// whose crawls all SUCCEED and whose output is worthless. Everything above measures
-	// failure — a queue backing up, a board cooling, a provider going quiet — and apploi
-	// tripped none of it for two weeks while writing 518 copies of every posting under 518
-	// different employers.
+	// Ingest volume against distinct postings: the only family that catches a source whose
+	// crawls all succeed but whose output is worthless.
 	//
-	// Two raw counts, deliberately not a ratio. Which multiple deserves a page depends on
-	// the source (a keyword-sliced aggregator legitimately stores one posting under two
-	// boards; jobleads measured 2.1 on 2026-09-16), so the threshold belongs to the alert
-	// rule — the same division hireme_provider_boards already makes. Dividing them in
-	// Prometheus also degrades gracefully: rows/postings is simply absent for a source that
-	// wrote nothing, where a ratio computed here would have to invent a number.
+	// Two raw counts, not a ratio: which multiple deserves a page depends on the source (a
+	// keyword-sliced aggregator legitimately stores one posting under two boards), and a ratio
+	// in Prometheus is simply absent for a source that wrote nothing.
 	//
-	// A source that wrote nothing in the window yields no row, and the whole family is
-	// omitted rather than zeroed — a zero here would claim the source was measured and
-	// found idle, when the window may simply not have contained its crawl.
+	// A source that wrote nothing in the window yields no row; the family is omitted, not zeroed,
+	// since the window may not have contained its crawl.
 	if len(s.ingest) > 0 {
-		writeHeader(&b, "hireme_ingest_rows_written",
+		writeHeader(&b, "freehire_ingest_rows_written",
 			"Open postings a source wrote into the catalogue in the recent window.")
 		for _, v := range s.ingest {
-			fmt.Fprintf(&b, "hireme_ingest_rows_written{provider=%q} %d\n", v.provider, v.rowsWritten)
+			fmt.Fprintf(&b, "freehire_ingest_rows_written{provider=%q} %d\n", v.provider, v.rowsWritten)
 		}
-		writeHeader(&b, "hireme_ingest_distinct_postings",
+		writeHeader(&b, "freehire_ingest_distinct_postings",
 			"Distinct postings those rows stand for; a gap below rows_written means one posting stored under many boards.")
 		for _, v := range s.ingest {
-			fmt.Fprintf(&b, "hireme_ingest_distinct_postings{provider=%q} %d\n", v.provider, v.distinctPostings)
+			fmt.Fprintf(&b, "freehire_ingest_distinct_postings{provider=%q} %d\n", v.provider, v.distinctPostings)
 		}
 	}
+
+	// Per-source quality: raw counts beside their denominator, never a share, since several
+	// sources are legitimately geo-less or never re-listed; the rule watches a share change.
+	//
+	// The measurement time is published once (the snapshot is rebuilt in one transaction); it
+	// tells a stopped rollup from an unchanged fleet. With no snapshot all three families are
+	// omitted rather than zeroed.
+	if len(s.sources) > 0 {
+		writeHeader(&b, "freehire_source_open_jobs", "Open postings a source carries, as the per-source snapshot last measured them.")
+		for _, q := range s.sources {
+			fmt.Fprintf(&b, "freehire_source_open_jobs{source=%q} %d\n", q.source, q.openJobs)
+		}
+		writeHeader(&b, "freehire_source_quality_gap", "Open postings of a source that fail a quality check.")
+		for _, q := range s.sources {
+			for i, check := range qualityChecks {
+				fmt.Fprintf(&b, "freehire_source_quality_gap{source=%q,check=%q} %d\n", q.source, check, q.gaps[i])
+			}
+		}
+		writeHeader(&b, "freehire_source_stats_measured_timestamp_seconds", "Unix time the per-source snapshot was measured.")
+		fmt.Fprintf(&b, "freehire_source_stats_measured_timestamp_seconds %d\n", s.sources[0].measuredAt.Unix())
+	}
+
+	writeEmploymentBoilerplate(&b, s.boilerplate)
 
 	return b.String()
 }
 
-// boardState pairs one of the three mutually exclusive board health states with how many
+func writeEmploymentBoilerplate(b *strings.Builder, measured employmentBoilerplate) {
+	writeHeader(b, "freehire_employment_boilerplate",
+		"Open postings in the recent sample whose stored employment type is explained only by boilerplate the dictionary ignores.")
+	for _, kind := range employmentBoilerplateKinds {
+		fmt.Fprintf(b, "freehire_employment_boilerplate{kind=%q} %d\n", kind, measured.counts[kind])
+	}
+	writeHeader(b, "freehire_employment_boilerplate_sample_size",
+		"Open postings examined for an employment-type boilerplate label, at most 500.")
+	fmt.Fprintf(b, "freehire_employment_boilerplate_sample_size %d\n", measured.sampleSize)
+	truncated := 0
+	if measured.truncated {
+		truncated = 1
+	}
+	writeHeader(b, "freehire_employment_boilerplate_truncated",
+		"1 when the employment-type boilerplate sample hit its cap and older rows in the window were not examined.")
+	fmt.Fprintf(b, "freehire_employment_boilerplate_truncated %d\n", truncated)
+}
+
+// boardState pairs one of the four mutually exclusive board health states with how many
 // boards are in it.
 type boardState struct {
 	name  string
 	count int64
 }
 
-// boardStates returns those three in the order both board families publish them.
+// boardStates returns those four in the order both board families (freehire_boards_total and
+// freehire_provider_boards) publish them; the vocabulary lives here once so they cannot drift.
 //
-// Two families carry these labels — hireme_boards_total fleet-wide and
-// hireme_provider_boards per provider — and a dashboard that stacks one against the
-// other only reads correctly while they agree on the names and the order. Spelled twice
-// they can drift apart without failing to compile, and the drift shows up as a graph that
-// quietly disagrees with itself, so the vocabulary lives here once.
-//
-// The precedence behind the counts (cooled over failing, so the three sum to the fleet
-// rather than double-counting) is BoardHealthMetrics' in queries/metrics.sql; this only
-// fixes how they are named and ordered.
-func boardStates(healthy, failing, cooled int64) [3]boardState {
-	return [3]boardState{
-		{"healthy", healthy},
-		{"failing", failing},
-		{"cooled", cooled},
+// The precedence behind the counts (uncrawled when no health row exists, then cooled over
+// failing) is ProviderIngestHealth's in queries/metrics_ingest.sql. uncrawled is last so the three
+// older series keep their place on a graph.
+func (p providerHealth) boardStates() [4]boardState {
+	return [4]boardState{
+		{"healthy", p.healthy},
+		{"failing", p.failing},
+		{"cooled", p.cooled},
+		{"uncrawled", p.uncrawled},
 	}
 }
 
-// countSample renders an optional count, reporting whether the queue has that state at
-// all. It is the one place the nil-means-omit rule on queueMetrics is applied, so the
-// two optional families cannot answer it differently.
+// countSample renders an optional count, reporting whether the queue has that state at all.
+// It is the one place the nil-means-omit rule on queueMetrics is applied.
 func countSample(n *int64) (string, bool) {
 	if n == nil {
 		return "", false
@@ -225,14 +336,8 @@ func countSample(n *int64) (string, bool) {
 	return fmt.Sprintf("%d", *n), true
 }
 
-// writeFamily emits one metric family: its HELP and TYPE lines, then one sample per
-// queue that HAS the state, labelled by queue name. A queue whose value function
-// declines is left out of that family — see queueMetrics on why an absent sample and a
-// zero are different statements.
-//
-// A family no queue answers is omitted head and all, the same rule the provider
-// timestamp family follows: a bare HELP/TYPE pair with no samples is valid and says
-// nothing.
+// writeFamily emits one metric family: HELP and TYPE, then one sample per queue that has the
+// state. A family no queue answers is omitted entirely.
 func writeFamily(b *strings.Builder, name, help string, value func(queueMetrics) (string, bool), queues []queueMetrics) {
 	var samples strings.Builder
 	for _, q := range queues {
@@ -249,8 +354,7 @@ func writeFamily(b *strings.Builder, name, help string, value func(queueMetrics)
 	b.WriteString(samples.String())
 }
 
-// writeHeader emits the HELP and TYPE lines a family must be preceded by. Every metric
-// here is a gauge: each is a level measured at collection time, never a running total.
+// writeHeader emits the HELP and TYPE lines a family needs. Every metric here is a gauge.
 func writeHeader(b *strings.Builder, name, help string) {
 	fmt.Fprintf(b, "# HELP %s %s\n", name, help)
 	fmt.Fprintf(b, "# TYPE %s gauge\n", name)

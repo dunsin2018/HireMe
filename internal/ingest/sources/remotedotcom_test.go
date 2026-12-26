@@ -3,12 +3,13 @@ package sources
 import (
 	"context"
 	"errors"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // remotedotcomHTTP is a route-aware fake for the one transport remote.com needs. Both request
@@ -70,37 +71,6 @@ func remotedotcomDetailFlight(posting string) string {
 	return `0:["$","html",null,{}]` +
 		row("a", `{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[]}`) +
 		row("13", posting)
-}
-
-func TestRemotedotcomProvider(t *testing.T) {
-	if got := NewRemotedotcom(nil).Provider(); got != "remotedotcom" {
-		t.Errorf("Provider() = %q, want remotedotcom", got)
-	}
-}
-
-func TestRemotedotcomIsBoardlessAggregatorHydrating(t *testing.T) {
-	s := NewRemotedotcom(nil)
-	if _, ok := s.(boardless); !ok {
-		t.Error("remotedotcom should implement the boardless marker (one public listing)")
-	}
-	if _, ok := s.(aggregator); !ok {
-		t.Error("remotedotcom should implement the aggregator marker (many employers)")
-	}
-	if _, ok := s.(HydratingSource); !ok {
-		t.Error("remotedotcom should be a HydratingSource (the listing carries no body)")
-	}
-	if _, ok := s.(CoverageGated); !ok {
-		t.Error("remotedotcom should be CoverageGated (most of its board is already ATS-covered)")
-	}
-}
-
-func TestRemotedotcomRegisteredAndFilterable(t *testing.T) {
-	if _, ok := All(nil)["remotedotcom"]; !ok {
-		t.Error("All() should register provider remotedotcom")
-	}
-	if !slices.Contains(FilterableProviders(), "remotedotcom") {
-		t.Error("FilterableProviders() should include remotedotcom")
-	}
 }
 
 // remotedotcomTwoPageFake serves a two-page board whose first page carries the mapping cases
@@ -422,6 +392,34 @@ func TestRemotedotcomWalkStopsOnAnEmptyPage(t *testing.T) {
 	}
 	if !slices.Equal(fake.gotPages, []int{1, 2}) {
 		t.Errorf("walked pages %v, want [1 2]", fake.gotPages)
+	}
+}
+
+// remote.com emptied its board behind a well-formed listing ("No jobs match that search",
+// totalCount 0, every stored posting 404). Read as a quiet board it was a clean success with
+// ingested=0, so board_health stayed green and nothing swept the 3.2k dead postings (#5355).
+func TestRemotedotcomEmptyFirstPageIsBoardError(t *testing.T) {
+	fake := &remotedotcomHTTP{pages: map[int]string{
+		1: remotedotcomListFlight(`{"jobs":[],"totalCount":0,"totalPages":0}`),
+	}}
+	s := NewRemotedotcom(fake)
+	for name, fetch := range map[string]func() ([]Job, error){
+		"Fetch": func() ([]Job, error) { return s.Fetch(context.Background(), CompanyEntry{}) },
+		"FetchNew": func() ([]Job, error) {
+			return s.(HydratingSource).FetchNew(context.Background(), CompanyEntry{}, func(string) bool { return false })
+		},
+		"FetchNewGated": func() ([]Job, error) {
+			return s.(CoverageGated).FetchNewGated(context.Background(), CompanyEntry{},
+				func(string) bool { return false }, DetailGate{Covered: func([]string) map[string]bool { return nil }})
+		},
+	} {
+		jobs, err := fetch()
+		if err == nil || len(jobs) != 0 {
+			t.Errorf("%s: got %d jobs, err %v; want an empty board error", name, len(jobs), err)
+		}
+	}
+	if !slices.Equal(fake.gotPages, []int{1, 1, 1}) {
+		t.Errorf("walked pages %v, want page 1 only per fetch", fake.gotPages)
 	}
 }
 

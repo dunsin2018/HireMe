@@ -2,10 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // fakeHurma serves the paginated list from list[page] and each vacancy's detail from
@@ -35,12 +36,6 @@ func (f *fakeHurma) GetJSONWithHeaders(_ context.Context, url string, headers ma
 		return errors.New("fakeHurma: no canned detail for " + id)
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestHurmaProvider(t *testing.T) {
-	if got := NewHurma(nil).Provider(); got != "hurma" {
-		t.Errorf("Provider() = %q, want %q", got, "hurma")
-	}
 }
 
 func TestHurmaFetch(t *testing.T) {

@@ -1,35 +1,45 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
-  import { Button } from '$lib/ui';
+  import { MCP_CATALOG_PITCH } from '#lib/mcpCopy.js';
+  import { Button } from '#lib/ui/index.js';
+  import { CHATGPT_APP_URL, OPENAI_MARK } from '#lib/appLinks.js';
+  import { glyphColorFor } from '#lib/markColor.js';
 
-  // The published custom GPT. Public, so it opens for anyone with a ChatGPT
-  // account; tracking actions additionally need the visitor's own API key.
-  const GPT_URL = 'https://chatgpt.com/g/g-6a5281b64948819193bf3a1021e075da-hireme';
+  // The older custom GPT over the REST API. Still published, and still an alternative
+  // for tracking from ChatGPT with an API key instead of OAuth.
+  const GPT_URL = 'https://chatgpt.com/g/g-6a5281b64948819193bf3a1021e075da-HireMe';
 
-  // What the GPT can do, framed as the two halves of the job hunt: find, then
-  // track. Mirrors the CLI page so the two agent surfaces read as one product.
-  const discover = [
-    { title: 'Search with real filters', body: 'Region, work mode, stack, seniority, salary — the GPT calls the live hireme search, not the open web.' },
-    { title: 'Open a job or company', body: 'Full posting details, similar roles, and company context, straight from the catalogue.' },
-    { title: 'Every result is real', body: 'Each job links back to its hireme page and the original apply URL — nothing invented.' },
-  ];
-
-  const track = [
-    { title: 'Save & apply', body: 'Bookmark roles and mark the ones you applied to, by asking in plain language.' },
-    { title: 'Move stages', body: 'Set applied → screening → interview → offer and add notes as you go.' },
-    { title: 'Review your pipeline', body: 'Ask for your saved or applied jobs and the GPT reads them back from your account.' },
+  // What the app answers, one line each. Every row is a tool the published app's
+  // server (`/api/v1/mcp`, internal/api/mcpapp) actually has.
+  const answers = [
+    {
+      title: 'Search with real filters',
+      body: 'Region, work mode, stack, seniority, salary — ChatGPT searches the live HireMeToday catalogue, not the open web.',
+    },
+    {
+      title: 'Jobs as cards',
+      body: 'Results and postings render as cards right in the chat, each linking to its HireMeToday page and the employer.',
+    },
+    {
+      title: 'Is it still open?',
+      body: 'Paste a shortlist and ChatGPT checks which postings are still open and which have closed.',
+    },
+    { title: 'Similar roles', body: 'Ask for more like the one you picked — the same neighbours the job page shows.' },
+    { title: 'Salary ranges', body: 'What a role pays by seniority, from postings that state a salary.' },
+    { title: 'Market breakdowns', body: 'Which skills, countries and work modes a search turns up most.' },
+    {
+      title: 'Your search progress',
+      body: 'Connect with OAuth to read your profile, save jobs, update tracking and manage alerts.',
+    },
   ];
 </script>
 
 <div class="gpt">
-  <!-- Hero. Left: the pitch. Right: a chat mockup — the ChatGPT analogue of the
-       CLI page's terminal. -->
+  <!-- Hero. Left: the pitch and the one-click install. Right: a chat mockup. -->
   <section class="grid-bg relative -mx-4 px-4 pb-16 pt-12 sm:pt-16">
     <div class="grid items-center gap-12 lg:grid-cols-[1.05fr_0.95fr]">
       <div>
-        <p class="reveal font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground" style="--d:0ms">
-          // hireme inside ChatGPT
-        </p>
+        <p class="reveal font-mono text-xs text-muted-foreground" style="--d:0ms">// HireMeToday app for ChatGPT</p>
 
         <h1
           class="reveal mt-6 max-w-2xl text-balance text-4xl font-semibold leading-[0.98] tracking-tighter sm:text-6xl"
@@ -39,113 +49,122 @@
         </h1>
 
         <p class="reveal mt-7 max-w-xl text-lg leading-relaxed text-muted-foreground" style="--d:160ms">
-          <span class="text-foreground">hireme GPT</span> is a custom GPT wired to the same job API the
-          site runs on. Ask for jobs in plain language and it searches the live
-          <code class="font-mono text-foreground">hireme</code> catalogue — then saves, applies and tracks
-          them on your account. (You still apply on the employer's site; the GPT records that you did.)
+          {MCP_CATALOG_PITCH} Ask ChatGPT for roles that match your stack, location and salary expectations, and explore the
+          results as job cards. Sign in to HireMeToday with OAuth when you connect, then save your shortlist and keep track of
+          your applications.
         </p>
 
         <div class="reveal mt-9 flex flex-wrap items-center gap-3" style="--d:240ms">
-          <Button href={GPT_URL} target="_blank" rel="noopener noreferrer" variant="primary" size="lg">
-            Open hireme GPT ↗
-          </Button>
-          <Button href={resolve('/my/api-keys')} variant="outline" size="lg">Get an API key</Button>
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
+          <a
+            href={CHATGPT_APP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex h-11 items-center gap-2 rounded-lg px-5 text-base font-medium transition-opacity hover:opacity-90"
+            style:background-color="#{OPENAI_MARK.hex}"
+            style:color={glyphColorFor(`#${OPENAI_MARK.hex}`)}
+          >
+            <svg viewBox={OPENAI_MARK.viewBox} class="size-5 fill-current" aria-hidden="true"
+              ><path d={OPENAI_MARK.path} /></svg
+            >
+            Add to ChatGPT ↗
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          <Button href={resolve('/mcp')} variant="outline" size="lg">Other assistants</Button>
         </div>
-
-        <p class="reveal mt-5 text-sm leading-relaxed text-muted-foreground" style="--d:300ms">
-          Using a different assistant? <a
-            href={resolve('/agents')}
-            class="font-medium text-foreground underline-offset-4 hover:underline"
-            >Every way to connect an agent</a
-          > — the CLI, MCP hosts, and your own client.
-        </p>
       </div>
 
       <figure
         class="reveal overflow-hidden rounded-xl border border-border bg-secondary/60 text-sm shadow-sm"
         style="--d:320ms"
       >
-        <figcaption
-          class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs text-muted-foreground"
-        >
+        <figcaption class="flex items-center gap-2 border-b border-border px-4 py-2.5 text-xs text-muted-foreground">
           <span class="size-2.5 rounded-full bg-muted-foreground/30"></span>
-          ChatGPT · hireme
+          ChatGPT · HireMeToday
         </figcaption>
         <div class="flex flex-col gap-4 p-4 leading-relaxed">
           <div class="self-end max-w-[85%] rounded-2xl rounded-br-sm bg-foreground px-3.5 py-2 text-background">
-            Find remote senior backend Go jobs in Europe
+            @HireMe remote senior backend Go jobs in Europe
           </div>
           <div class="max-w-[92%] rounded-2xl rounded-bl-sm border border-border bg-background px-3.5 py-2.5">
-            <p class="text-muted-foreground">Here are open roles from hireme:</p>
-            <p class="mt-2 font-medium text-foreground">Senior Go Backend Engineer — Wolt</p>
-            <p class="text-xs text-muted-foreground">Remote · Helsinki / Stockholm · EU</p>
-            <p class="mt-1 font-mono text-xs text-muted-foreground">hiremetoday.ca/jobs/…-wolt</p>
+            <p class="text-muted-foreground">Here are open roles from HireMe:</p>
+            <p class="mt-2 font-medium text-foreground">Senior Go Engineer — payments platform</p>
+            <p class="text-xs text-muted-foreground">Remote · EU · €85–100k</p>
+            <p class="mt-2 font-medium text-foreground">Senior Backend Engineer (Go, Kafka)</p>
+            <p class="text-xs text-muted-foreground">Remote · Germany, Netherlands</p>
           </div>
           <div class="self-end max-w-[85%] rounded-2xl rounded-br-sm bg-foreground px-3.5 py-2 text-background">
-            Save it and mark me as applied
+            Which of these are still open, and what do they pay?
           </div>
         </div>
       </figure>
     </div>
   </section>
 
-  <!-- What it does — the two halves, compact. -->
+  <!-- What it answers. -->
   <section class="border-t border-border py-14 sm:py-16">
-    <p class="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">// what it does</p>
-    <div class="mt-8 grid gap-x-12 gap-y-8 sm:grid-cols-2">
-      <div>
-        <h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">Find jobs</h2>
-        <dl class="mt-4 space-y-4">
-          {#each discover as row (row.title)}
-            <div>
-              <dt class="text-sm font-medium text-foreground">{row.title}</dt>
-              <dd class="text-sm leading-relaxed text-muted-foreground">{row.body}</dd>
-            </div>
-          {/each}
-        </dl>
-      </div>
-      <div>
-        <h2 class="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-          Track applications
-        </h2>
-        <dl class="mt-4 space-y-4">
-          {#each track as row (row.title)}
-            <div>
-              <dt class="text-sm font-medium text-foreground">{row.title}</dt>
-              <dd class="text-sm leading-relaxed text-muted-foreground">{row.body}</dd>
-            </div>
-          {/each}
-        </dl>
-      </div>
-    </div>
-    <p class="mt-8 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      Everything you save, apply to and stage shows up on your
-      <a href={resolve('/my/tracking')} class="font-medium text-foreground underline-offset-4 hover:underline">Tracking</a>
-      board — the same account the site and
-      <a href={resolve('/cli')} class="font-medium text-foreground underline-offset-4 hover:underline">CLI</a>
-      use.
-    </p>
+    <p class="font-mono text-xs text-muted-foreground">// what it answers</p>
+    <dl class="mt-8 grid gap-x-12 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
+      {#each answers as row (row.title)}
+        <div>
+          <dt class="text-sm font-medium text-foreground">{row.title}</dt>
+          <dd class="text-sm leading-relaxed text-muted-foreground">{row.body}</dd>
+        </div>
+      {/each}
+    </dl>
   </section>
 
-  <!-- Setup — one step to unlock tracking. Search works without a key. -->
+  <!-- Setup. -->
   <section class="border-t border-border py-14 sm:py-16">
-    <p class="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">// setup</p>
+    <p class="font-mono text-xs text-muted-foreground">// setup</p>
     <ol class="mt-6 max-w-2xl space-y-3 text-sm leading-relaxed text-muted-foreground">
       <li>
         <span class="font-medium text-foreground">1.</span>
-        <a href={GPT_URL} target="_blank" rel="noopener noreferrer" class="font-medium text-foreground underline-offset-4 hover:underline">Open hireme GPT</a>
-        and start asking for jobs — search needs no setup.
+        <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
+        <a
+          href={CHATGPT_APP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="font-medium text-foreground underline-offset-4 hover:underline">Open HireMeToday in ChatGPT</a
+        ><!-- eslint-enable svelte/no-navigation-without-resolve -->
+        and choose Add.
       </li>
       <li>
         <span class="font-medium text-foreground">2.</span>
-        To save, apply and track, create an
-        <a href={resolve('/my/api-keys')} class="font-medium text-foreground underline-offset-4 hover:underline">API key</a>
-        and paste it into the GPT's authentication field.
+        In a new chat, pick HireMeToday from the + menu (or type @HireMe) and ask a job question.
       </li>
     </ol>
-    <p class="mt-6 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      The GPT calls the same public endpoints documented in the
-      <a href={resolve('/docs/api')} class="font-medium text-foreground underline-offset-4 hover:underline">API reference</a>.
+
+    <!-- Every tool uses OAuth on the one MCP connection. -->
+    <h2 class="mt-10 text-sm font-semibold text-muted-foreground">Save and track</h2>
+    <p class="mt-4 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+      Use the same HireMeToday connection to save jobs and update your
+      <a href={resolve('/my/tracking')} class="font-medium text-foreground underline-offset-4 hover:underline"
+        >Tracking</a
+      >
+      board. When ChatGPT asks for access, sign in with HireMeToday and approve the connection. The connection uses OAuth and
+      needs no API key. The
+      <a href={resolve('/mcp')} class="font-medium text-foreground underline-offset-4 hover:underline">setup guide</a>
+      also covers custom connections to the same MCP address.
+    </p>
+    <p class="mt-4 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+      Prefer an API key? The older
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- external GPT URL, not a SvelteKit route -->
+      <a
+        href={GPT_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-foreground underline-offset-4 hover:underline">HireMeToday GPT ↗</a
+      ><!-- eslint-enable svelte/no-navigation-without-resolve -->
+      still works: paste an
+      <a
+        href={resolve('/my/integrations/api-keys')}
+        class="font-medium text-foreground underline-offset-4 hover:underline">API key</a
+      >
+      into its authentication field. It calls the endpoints in the
+      <a href={resolve('/docs/api')} class="font-medium text-foreground underline-offset-4 hover:underline"
+        >API reference</a
+      >.
     </p>
   </section>
 
@@ -154,7 +173,7 @@
     <p class="text-sm leading-relaxed text-muted-foreground">
       Free and open source — no tracking, no lock-in. Read every line on
       <a
-        href="https://github.com/dunsin2018/HireMe"
+        href="https://github.com/strelov1/freehire"
         target="_blank"
         rel="noopener noreferrer"
         class="font-medium text-foreground underline-offset-4 hover:underline">GitHub ↗</a

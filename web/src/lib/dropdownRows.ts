@@ -9,6 +9,7 @@
 // Pure by design: no Svelte, no DOM, no network.
 
 import type { PastedJobLink } from './jobLink';
+import type { OperatorOption } from './searchOperators';
 import type { Suggestion } from './suggestions';
 import type { Job, CompanyListItem } from './types';
 
@@ -21,6 +22,7 @@ export type DropdownRow = { key: string; first: boolean } & (
   | { kind: 'company'; company: CompanyListItem }
   | { kind: 'text'; text: string }
   | { kind: 'link'; link: PastedJobLink }
+  | { kind: 'operator'; option: OperatorOption }
 );
 
 /** Keep only the companies the typed text actually NAMES.
@@ -50,11 +52,7 @@ export type DropdownRow = { key: string; first: boolean } & (
  *
  *  Deliberately NOT pushed into the endpoint: fuzzy matching is correct for its other
  *  caller, and this is a rule about what a three-row section may show. */
-export function namedCompanies(
-  companies: readonly CompanyListItem[],
-  text: string,
-  limit = 3,
-): CompanyListItem[] {
+export function namedCompanies(companies: readonly CompanyListItem[], text: string, limit = 3): CompanyListItem[] {
   const q = text.trim().toLowerCase();
   if (q === '') return [];
   return companies.filter((c) => c.name.toLowerCase().startsWith(q)).slice(0, limit);
@@ -70,6 +68,9 @@ export interface DropdownContent {
   /** The link recognised in `text`, when it is one. Set means the panel offers exactly
    *  one thing — see below. */
   link?: PastedJobLink | null;
+  /** The options for the operator the caret is in (`company:goo`). Set means the
+   *  panel offers only these — see below. */
+  operator?: readonly OperatorOption[] | null;
 }
 
 /** Flatten the sections into the single list the keyboard walks.
@@ -84,6 +85,19 @@ export function dropdownRows(content: DropdownContent): DropdownRow[] {
   // that does the one useful thing is the whole panel here.
   if (content.link) {
     return [{ kind: 'link', link: content.link, key: 'l', first: true }];
+  }
+
+  // Inside an operator's value the visitor is choosing ONE kind of thing, so the
+  // panel is that kind alone. The free-text row goes too: it would search the
+  // half-typed `company:goo` as words. No match is an empty panel, not the ordinary
+  // one — the ordinary rows answer a different question.
+  if (content.operator) {
+    return content.operator.map((option, i) => ({
+      kind: 'operator',
+      option,
+      key: `o:${option.key}:${option.id}`,
+      first: i === 0,
+    }));
   }
 
   const rows: DropdownRow[] = [];
@@ -112,4 +126,22 @@ export function dropdownRows(content: DropdownContent): DropdownRow[] {
   if (text !== '') rows.push({ kind: 'text', text, key: 't', first: true });
 
   return rows;
+}
+
+const OPERATOR_HEADINGS = { company: 'Companies', source: 'Sources', title: 'Titles' } as const;
+
+/** The label above a section's first row, or null for a section that needs none.
+ *
+ *  An EMPTY box gets none. Its rows are the only thing in the panel — there is no
+ *  second section to tell them apart from — so the heading was a line of small caps
+ *  introducing a list nobody could confuse with anything. A typed box does have
+ *  neighbours (postings, companies), and there "Filter by" says what picking one of
+ *  these rows does rather than what it is. */
+export function sectionHeading(row: DropdownRow, emptyBox: boolean): string | null {
+  const kind = row.kind;
+  if (kind === 'operator') return OPERATOR_HEADINGS[row.option.key];
+  if (kind === 'text' || kind === 'link') return null;
+  if (kind === 'job') return 'Jobs';
+  if (kind === 'company') return 'Companies';
+  return emptyBox ? null : 'Filter by';
 }

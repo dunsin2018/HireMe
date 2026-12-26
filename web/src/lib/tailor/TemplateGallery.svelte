@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { api, ApiError } from '$lib/api';
-  import type { CvTemplate } from '$lib/cv';
+  import { api, ApiError } from '#lib/api.js';
+  import type { CvTemplate } from '#lib/cv.js';
   import { messages } from './TemplateGallery.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { format, t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { format, t } from '#lib/i18n/t.js';
 
   // The template gallery: a grid of static preview thumbnails (served from
   // /cv-previews/<id>.svg) with the current template highlighted. Two modes:
@@ -38,10 +38,7 @@
     let cancelled = false;
     void (async () => {
       try {
-        const [list, photo] = await Promise.all([
-          api.listCvTemplates(),
-          api.getPhoto().catch(() => null),
-        ]);
+        const [list, photo] = await Promise.all([api.listCvTemplates(), api.getPhoto().catch(() => null)]);
         if (cancelled) return;
         templates = list;
         hasPhoto = photo === null ? null : photo.enabled && photo.present;
@@ -107,9 +104,7 @@
           aria-pressed={t.id === current}
           class={[
             'group flex flex-col overflow-hidden rounded-lg border text-left transition-colors disabled:opacity-60',
-            t.id === current
-              ? 'border-primary ring-2 ring-primary/40'
-              : 'border-border hover:border-foreground/40',
+            t.id === current ? 'border-primary ring-2 ring-primary/40' : 'border-border hover:border-foreground/40',
           ]}
         >
           <img

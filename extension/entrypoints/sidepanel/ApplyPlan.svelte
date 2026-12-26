@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, Loader, Minus } from '@lucide/svelte';
-  import { Card } from 'hireme-design-system';
+  import { Card } from 'HireMe-design-system';
   import type { ApplyPlan, PlanItem } from '../../lib/applyPlan';
 
   /**
@@ -90,7 +90,6 @@
       <div class="fill" style="width: {plan.required.percent}%"></div>
     </div>
   {/if}
-
 
   {@render group('Required', required)}
   {@render group('Optional', optional)}

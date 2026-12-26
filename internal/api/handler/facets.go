@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"log"
 	"net/url"
 	"slices"
 	"sort"
@@ -12,67 +12,125 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/api/apigen"
+	"github.com/strelov1/freehire/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
-// facetCacheTTL bounds how stale a cached facet distribution may be. Facet counts
-// are identical for every caller and change only when ingest lands a wave (a few
-// times an hour), so a minute of staleness is invisible to a user while collapsing
-// the repeated recomputation that the see-also block and crawler traffic drive —
-// the endpoint measured at 55% of API handler time. It is deliberately short: the
-// win is in absorbing bursts of identical requests, not in holding a count for long.
-const facetCacheTTL = time.Minute
+// facetCacheTTL bounds how stale a cached facet distribution may be. Counts are
+// identical for every caller and change only when ingest lands a wave, so the win
+// is absorbing bursts of identical requests, not holding a count for long. Server
+// renders keep their own ten-minute copy (web/src/lib/server/facetCache.ts).
+const facetCacheTTL = 5 * time.Minute
 
 // cachedFacetCounts wraps facetCounter.FacetCounts with a best-effort read-through
-// cache. A nil cache, a miss, or any cache error all fall straight through to a
-// live count — the cache can never fail or refuse the request, only skip work.
-// The key is a hash of the exact FacetParams (query, filter, requested attributes),
-// so two requests share a cached result only when they would compute the identical
-// one. The disjunctive path is intentionally not routed here: it is the interactive
-// live-modal experience, lower volume, and its per-facet fan-out keys poorly.
+// cache: a nil cache, a miss or any cache error falls through to a live count.
+// The key hashes the exact FacetParams. The disjunctive path is not routed here:
+// it is the interactive live-modal path and its per-facet fan-out keys poorly.
 func (h *searchHandlers) cachedFacetCounts(ctx context.Context, p search.FacetParams) (search.FacetResult, error) {
 	return cachedFacetCounts(ctx, h.facets, h.cache, p)
 }
 
-// cachedFacetCounts is the cache-through facet read, a function rather than only a method so
-// the ChatGPT app's job_market_stats shares the website's cache slots instead of computing
-// the same distributions twice. A nil cache reads straight through.
+// cachedFacetCounts is the cache-through facet read. It is a function so the ChatGPT
+// app's job_market_stats shares the website's cache slots. A nil cache reads through.
 func cachedFacetCounts(ctx context.Context, f facetCounter, c cache.Cache, p search.FacetParams) (search.FacetResult, error) {
+	key := facetCacheKey(p)
+	if res, ok := cachedFacets(ctx, c, key); ok {
+		return res, nil
+	}
+
+	ch := facetFlight.DoChan(key, func() (any, error) {
+		// A flight that finished between our miss and this call has already stored it.
+		if res, ok := cachedFacets(ctx, c, key); ok {
+			return res, nil
+		}
+		// The count is shared, so one caller going away must not cancel it for the others;
+		// the engine client sets no timeout of its own, so the count gets one here.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), facetCountTimeout)
+		defer cancel()
+		res, err := countFacets(ctx, f, p)
+		if err != nil {
+			return nil, err
+		}
+		if c != nil {
+			// Store is best-effort: a failed write just means the next request recomputes.
+			_ = cache.SetJSON(ctx, c, key, res, facetCacheTTL)
+		}
+		return res, nil
+	})
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return search.FacetResult{}, r.Err
+		}
+		return r.Val.(search.FacetResult), nil
+	case <-ctx.Done():
+		return search.FacetResult{}, ctx.Err()
+	}
+}
+
+// cachedFacets reads one facet result from the cache. A nil cache, a miss and a cache
+// error all report not found.
+func cachedFacets(ctx context.Context, c cache.Cache, key string) (search.FacetResult, bool) {
 	if c == nil {
+		return search.FacetResult{}, false
+	}
+	res, found, err := cache.GetJSON[search.FacetResult](ctx, c, key)
+	return res, err == nil && found
+}
+
+// facetFlight collapses concurrent misses on one cache key into a single count, so
+// an expired key does not send every request to Meilisearch at once. Callers only
+// read the shared result.
+var facetFlight singleflight.Group
+
+// facetCountTimeout bounds a shared count, which no single caller's deadline does.
+const facetCountTimeout = 30 * time.Second
+
+// companyAttr is the index attribute behind the company_slug facet.
+var companyAttr = search.StringFacets[companyFacetParam]
+
+// countFacets runs the facet query and, when the company distribution is among
+// the requested attributes, the exact distinct-company count beside it. They are
+// two concurrent requests and must stay two: `distinct` in the facet request
+// would collapse every facet count to 1 (see search.Client.DistinctCount).
+func countFacets(ctx context.Context, f facetCounter, p search.FacetParams) (search.FacetResult, error) {
+	if !slices.Contains(p.Facets, companyAttr) {
 		return f.FacetCounts(ctx, p)
 	}
-
-	key := facetCacheKey(p)
-	if cached, found, err := cache.GetJSON[search.FacetResult](ctx, c, key); err == nil && found {
-		return cached, nil
+	var (
+		res       search.FacetResult
+		companies int64
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() (err error) {
+		res, err = f.FacetCounts(gctx, p)
+		return err
+	})
+	g.Go(func() (err error) {
+		companies, err = f.DistinctCount(gctx, p.Query, p.Filter, companyAttr)
+		return err
+	})
+	if err := g.Wait(); err != nil {
+		return search.FacetResult{}, err
 	}
-
-	res, err := f.FacetCounts(ctx, p)
-	if err != nil {
-		return res, err
-	}
-	// Store is best-effort: a failed write just means the next request recomputes.
-	_ = cache.SetJSON(ctx, c, key, res, facetCacheTTL)
+	res.Companies = &companies
 	return res, nil
 }
 
-// facetCacheKey derives a deterministic cache key from the params that fully
-// determine a facet result. It marshals FacetParams to JSON and hashes it, so the
-// key is bounded in length regardless of how many filter values a request carries.
-// FacetParams marshals in practice (Query string, Filter [][]string, Facets
-// []string); the error branch is a guard, not a real path, and its fixed key just
-// means any unmarshalable request degrades to sharing one cache slot rather than
-// panicking.
+// facetCacheKey derives a bounded, deterministic cache key by hashing the JSON of
+// the params. The marshal error branch is a guard, not a real path: it degrades to
+// one shared slot instead of panicking.
 //
-// The filter must be canonicalized first. search.FilterFromValues builds the
-// [][]string by ranging over a map (query_filter.go), so its group order — and the
-// value order inside the location OR-group — is randomized per request. Left as-is,
-// the SAME multi-facet request would hash to different keys on successive calls and
-// miss its own cache entry, defeating the cache on exactly the filtered traffic it
-// targets. AND across groups and OR within one are both order-independent, so
-// sorting is safe for keying and never touches the filter actually sent to Meili.
+// The filter is canonicalized first: search.FilterFromValues ranges over a map, so
+// group and value order is random per request and the same request would miss its
+// own cache entry. AND across groups and OR within one are order-independent, so
+// sorting is safe and never touches the filter sent to Meili.
 func facetCacheKey(p search.FacetParams) string {
 	p.Filter = canonicalFilter(p.Filter)
 	raw, err := json.Marshal(p)
@@ -83,10 +141,8 @@ func facetCacheKey(p search.FacetParams) string {
 	return "jobfacets:v1:" + hex.EncodeToString(sum[:])
 }
 
-// canonicalFilter returns f with a stable ordering when it is the [][]string the
-// facet filter uses (sorted within each group, then across groups), so an
-// order-only difference cannot change the cache key. Any other shape is returned
-// unchanged — the key still reflects it, just without canonicalization.
+// canonicalFilter sorts a [][]string filter within and across groups so order alone
+// cannot change the cache key. Any other shape is returned unchanged.
 func canonicalFilter(f any) any {
 	groups, ok := f.([][]string)
 	if !ok {
@@ -98,28 +154,32 @@ func canonicalFilter(f any) any {
 		slices.Sort(g)
 		out[i] = g
 	}
-	slices.SortFunc(out, func(a, b []string) int {
-		return slices.Compare(a, b)
-	})
+	slices.SortFunc(out, slices.Compare)
 	return out
 }
 
-// facetCounter is the analytics backend the facets handler depends on. It is
-// deliberately separate from searcher: counting facet distributions is a
-// distinct responsibility from returning ranked hits, so the handler depends
-// only on the method it uses. *search.Client satisfies both; a nil counter
-// means search is unconfigured and the endpoint reports 503.
+// facetCounter is the analytics backend the facets handler depends on, separate
+// from searcher so the handler needs only the method it uses. *search.Client
+// satisfies both; a nil counter means search is unconfigured and the endpoint 503s.
 type facetCounter interface {
 	FacetCounts(ctx context.Context, p search.FacetParams) (search.FacetResult, error)
 	// DisjunctiveFacetCounts counts each facet under its own reduced filter (see
 	// the disjunctive mode of JobFacets) plus the total under the full filter.
 	DisjunctiveFacetCounts(ctx context.Context, query string, reqs []search.FacetReq, totalFilter any) (search.FacetResult, error)
+	// DistinctCount is the exact number of distinct values of attr under the
+	// filter — how many companies a search spans, past the facet value cap.
+	DistinctCount(ctx context.Context, query string, filter any, attr string) (int64, error)
 }
 
-// facetExtra describes a facetable attribute that is not a string-equality facet
-// in search.StringFacets. statOnly marks a continuous numeric facet exposed only
-// as min/max stats: Meili always also returns a per-value distribution for a
-// faceted attribute, but a bucket per distinct salary is noise, so it is dropped.
+// companyNamer resolves display names for company slugs in one read.
+// *db.Queries satisfies it; a nil one names every company by its slug.
+type companyNamer interface {
+	CompanyNamesBySlugs(ctx context.Context, slugs []string) ([]db.CompanyNamesBySlugsRow, error)
+}
+
+// facetExtra describes a facetable attribute that is not a string-equality facet in
+// search.StringFacets. statOnly marks a continuous numeric facet exposed only as
+// min/max stats: its per-value distribution (a bucket per salary) is dropped.
 type facetExtra struct {
 	attr     string
 	statOnly bool
@@ -135,24 +195,27 @@ var facetExtraParams = map[string]facetExtra{
 	"experience_years_min": {attr: "enrichment.experience_years_min", statOnly: true},
 }
 
-// facetsNoDistribution are string facets we filter on but never request a value
-// distribution for. company_slug has thousands of values; the sidebar company
-// filter is a server-backed typeahead (GET /api/v1/companies, count-ordered), not
-// a facet distribution — and Meili would only return a capped, alphabetical slice
-// anyway. It stays in search.StringFacets so `?company_slug=` filtering still
-// works; we just stop computing a distribution the UI no longer reads.
-var facetsNoDistribution = map[string]bool{"company_slug": true}
+// companyFacetParam is the one facet outside the default set, counted only when
+// `facets=` names it: it has thousands of values and the sidebar filter is a
+// server-backed typeahead. A caller that names it gets the exact distinct-company
+// count and the top topCompaniesLimit companies (see JobFacets).
+const companyFacetParam = "company_slug"
 
-// facetAttributes is the list of index attributes to request facets for: every
-// string facet (the same attributes search.StringFacets filters on), minus the
-// ones in facetsNoDistribution, plus the extras. Sorted for a deterministic
-// request. This is the single source shared with the search filter vocabulary —
-// a new facet added to search.StringFacets is counted here automatically.
+// topCompaniesLimit bounds the named company distribution: the response carries
+// the busiest companies, not the up-to-maxValuesPerFacet tail Meili returns.
+const topCompaniesLimit = 50
+
+// facetsNoDistribution are string facets we filter on but leave out of the
+// DEFAULT distribution set; each is counted only when `facets=` names it.
+var facetsNoDistribution = map[string]bool{companyFacetParam: true}
+
+// facetAttributes lists the index attributes to request facets for: every string
+// facet (the same attributes search.StringFacets filters on) minus
+// facetsNoDistribution, plus the extras. Sorted for a deterministic request.
 //
-// `only` narrows the set to the named public params. A distribution is counted
-// per attribute and the wide-valued ones (cities, skills) dominate — on prod the
-// full set costs 284ms against ?work_mode=remote versus 10ms for one attribute —
-// so a caller that reads a single key should not pay for the other twenty-six.
+// `only` narrows the set to the named public params and is the only way to reach a
+// facet in facetsNoDistribution. Wide-valued attributes (cities, skills) dominate
+// the cost, so a caller that reads one key should not pay for the rest.
 func facetAttributes(only ...string) []string {
 	want := make(map[string]bool, len(only))
 	for _, p := range only {
@@ -163,7 +226,7 @@ func facetAttributes(only ...string) []string {
 
 	attrs := make([]string, 0, len(search.StringFacets)+len(facetExtraParams))
 	for param, attr := range search.StringFacets {
-		if facetsNoDistribution[param] || !keep(param) {
+		if !keep(param) || (facetsNoDistribution[param] && !want[param]) {
 			continue
 		}
 		attrs = append(attrs, attr)
@@ -181,12 +244,11 @@ func facetAttributes(only ...string) []string {
 // requestedFacets reads the optional `facets=`: a comma-separated list of public
 // facet params to count instead of all of them.
 //
-// An unknown name is an error, not a silent no-op. Callers read counts by key and
-// already treat a missing one as "Meili's per-facet cap dropped this value", so a
-// typo would hide indefinitely. company_slug is refused for the reason it is
-// absent from the full set: thousands of values, and the UI uses the typeahead.
-func requestedFacets(c *fiber.Ctx) ([]string, error) {
-	raw := c.Query("facets")
+// An unknown name is an error, not a no-op: callers read counts by key and treat a
+// missing one as "dropped by Meili's per-facet cap", so a typo would hide. company_slug
+// is accepted although absent from the default set: naming it is the opt-in.
+func requestedFacets(vals url.Values) ([]string, error) {
+	raw := vals.Get("facets")
 	if raw == "" {
 		return nil, nil
 	}
@@ -199,7 +261,7 @@ func requestedFacets(c *fiber.Ctx) ([]string, error) {
 		}
 		_, isString := search.StringFacets[name]
 		_, isExtra := facetExtraParams[name]
-		if (!isString && !isExtra) || facetsNoDistribution[name] {
+		if !isString && !isExtra {
 			return nil, fiber.NewError(fiber.StatusBadRequest, "unknown facet: "+name)
 		}
 		out = append(out, name)
@@ -208,16 +270,13 @@ func requestedFacets(c *fiber.Ctx) ([]string, error) {
 }
 
 // locationFacetParams are the geography facets that share ONE OR-group in
-// FilterFromValues (their included values widen the results together, not
-// intersect). Disjunctive counting of any one of them must drop the whole group's
-// contribution, not just that param — otherwise selecting a country would zero
-// every sibling region (the reverse of what disjunctive mode is for).
-var locationFacetParams = []string{"regions", "countries", "cities"}
+// FilterFromValues. Disjunctive counting of one must drop the whole group, or
+// selecting a country would zero every sibling region.
+var locationFacetParams = []string{"regions", "countries", "cities", "metros"}
 
-// facetReqs builds one disjunctive request per distribution attribute: each
-// counted under the filter with its own facet's params removed, so a facet's
-// selection doesn't hide its alternatives. For a location facet, the whole
-// location OR-group is removed (see locationFacetParams).
+// facetReqs builds one disjunctive request per distribution attribute, counted
+// under the filter with its own facet's params removed (the whole location
+// OR-group for a location facet), so a selection doesn't hide its alternatives.
 func facetReqs(vals url.Values) []search.FacetReq {
 	param := facetParamByAttr()
 	attrs := facetAttributes()
@@ -275,52 +334,125 @@ var facetsParams = []string{"q", "facets", "disjunctive"}
 // filters (the same query params as SearchJobs), instead of a page of jobs. It
 // is public like the other job reads. The response is keyed by the public facet
 // param names. Response: {"data": {total, facets, stats}}.
-func (h *searchHandlers) JobFacets(c *fiber.Ctx) error {
+func (h *searchHandlers) JobFacets(ctx context.Context, _ apigen.JobFacetsParams) (*apigen.JobFacetsOK, error) {
 	if h.facets == nil {
-		return fiber.NewError(fiber.StatusServiceUnavailable, "search is not available")
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "search is not available")
 	}
 
-	q := c.Query("q")
-	only, err := requestedFacets(c)
+	vals := contractQuery(ctx)
+	q := vals.Get("q")
+	only, err := requestedFacets(vals)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var res search.FacetResult
-	if c.QueryBool("disjunctive") {
-		// Disjunctive: each facet counted under the full filter minus its own
-		// selection, so a selected facet still shows its siblings (the live-modal
-		// experience). The total stays the full-filter count.
-		//
-		// `facets=` is refused, not ignored: disjunctive derives one query per
-		// facet from the SELECTION, so narrowing the output saves none of them —
-		// full price for a partial answer.
+	if wantsParam(vals, "disjunctive") {
+		// Each facet is counted under the full filter minus its own selection. `facets=`
+		// is refused, not ignored: disjunctive derives one query per facet from the
+		// selection, so narrowing the output saves nothing.
 		if len(only) > 0 {
-			return fiber.NewError(fiber.StatusBadRequest, "facets= cannot be combined with disjunctive")
+			return nil, fiber.NewError(fiber.StatusBadRequest, "facets= cannot be combined with disjunctive")
 		}
-		vals := queryValues(c)
-		res, err = h.facets.DisjunctiveFacetCounts(c.Context(), q, facetReqs(vals), search.FilterFromValues(vals))
+		res, err = h.facets.DisjunctiveFacetCounts(ctx, q, facetReqs(vals), search.FilterFromValues(vals))
 	} else {
-		res, err = h.cachedFacetCounts(c.Context(), search.FacetParams{
+		res, err = h.cachedFacetCounts(ctx, search.FacetParams{
 			Query:  q,
-			Filter: buildSearchFilter(c),
+			Filter: buildSearchFilter(vals),
 			Facets: facetAttributes(only...),
 		})
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	return dataResponseWithIgnored(c, facetView(res), ignoredParams(c, facetsParams))
+	view := facetView(res)
+	h.nameCompanies(ctx, view.TopCompanies)
+	data, err := json.Marshal(view)
+	if err != nil {
+		return nil, err
+	}
+	out := &apigen.JobFacetsOK{Data: data}
+	ignored, values := ignoredParams(vals, facetsParams), ignoredJobValues(vals)
+	if len(ignored) > 0 || len(values) > 0 {
+		out.Meta = apigen.NewOptIgnoredMeta(apigen.IgnoredMeta{
+			IgnoredParams: contractIgnoredParams(ignored), IgnoredValues: contractIgnoredValues(values),
+		})
+	}
+	return out, nil
+}
+
+// nameCompanies fills each top company's display name from the companies table
+// in one read. A slug with no row yet (the table trails ingest) keeps its slug as
+// its name, so every entry carries one.
+//
+// The names only decorate the counts, so a failed read is logged and every company
+// keeps its slug: the caller still gets the facets and the exact total.
+func (h *searchHandlers) nameCompanies(ctx context.Context, top []companyFacetValue) {
+	if len(top) == 0 {
+		return
+	}
+	names := map[string]string{}
+	if h.companyNames != nil {
+		slugs := make([]string, len(top))
+		for i, t := range top {
+			slugs[i] = t.Slug
+		}
+		rows, err := h.companyNames.CompanyNamesBySlugs(ctx, slugs)
+		if err != nil {
+			log.Printf("facets: company names unavailable, using slugs: %v", err)
+		}
+		for _, r := range rows {
+			names[r.Slug] = r.Name
+		}
+	}
+	for i := range top {
+		if n := names[top[i].Slug]; n != "" {
+			top[i].Name = n
+		} else {
+			top[i].Name = top[i].Slug
+		}
+	}
 }
 
 // facetPayload is the public shape of a facet result: distributions and numeric
 // stats keyed by the query-param names callers filter by, never by the internal
-// Meilisearch attributes.
+// Meilisearch attributes. CompaniesTotal and TopCompanies appear only when the
+// company_slug facet was requested; the company distribution travels as the
+// ordered, named TopCompanies rather than inside Facets.
 type facetPayload struct {
-	Total  int64                       `json:"total"`
-	Facets map[string]map[string]int64 `json:"facets"`
-	Stats  map[string]search.FacetStat `json:"stats"`
+	Total          int64                       `json:"total"`
+	Facets         map[string]map[string]int64 `json:"facets"`
+	Stats          map[string]search.FacetStat `json:"stats"`
+	CompaniesTotal *int64                      `json:"companies_total,omitempty"`
+	TopCompanies   []companyFacetValue         `json:"top_companies,omitempty"`
+}
+
+// companyFacetValue is one company of the trimmed company distribution.
+type companyFacetValue struct {
+	Slug  string `json:"slug"`
+	Name  string `json:"name"`
+	Count int64  `json:"count"`
+}
+
+// topCompanies orders a company distribution by job count (slug breaks ties, so
+// the order is stable) and keeps the first topCompaniesLimit. Names are filled by
+// the caller, which has the database.
+func topCompanies(dist map[string]int64) []companyFacetValue {
+	out := make([]companyFacetValue, 0, len(dist))
+	for slug, n := range dist {
+		out = append(out, companyFacetValue{Slug: slug, Count: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Count != out[j].Count {
+			return out[i].Count > out[j].Count
+		}
+		return out[i].Slug < out[j].Slug
+	})
+	if len(out) > topCompaniesLimit {
+		out = out[:topCompaniesLimit]
+	}
+	return out
 }
 
 // facetView re-keys a raw facet result to the public param names. It is shared by
@@ -329,12 +461,16 @@ type facetPayload struct {
 func facetView(res search.FacetResult) facetPayload {
 	param := facetParamByAttr()
 
-	// Distributions, dropping the noisy per-value distribution of the continuous
-	// numeric facets (kept only as stats below).
+	// The continuous numeric facets keep only their stats.
 	facets := make(map[string]map[string]int64, len(res.Facets))
+	var top []companyFacetValue
 	for attr, dist := range res.Facets {
 		p, ok := param[attr]
 		if !ok || facetExtraParams[p].statOnly {
+			continue
+		}
+		if p == companyFacetParam {
+			top = topCompanies(dist)
 			continue
 		}
 		facets[p] = dist
@@ -346,5 +482,5 @@ func facetView(res search.FacetResult) facetPayload {
 			stats[p] = st
 		}
 	}
-	return facetPayload{Total: res.Total, Facets: facets, Stats: stats}
+	return facetPayload{Total: res.Total, Facets: facets, Stats: stats, CompaniesTotal: res.Companies, TopCompanies: top}
 }

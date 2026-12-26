@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // The mapping may only speak in vocabularies that exist. A typo on either side would

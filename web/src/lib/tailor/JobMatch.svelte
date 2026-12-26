@@ -8,9 +8,9 @@
   // teaches the candidate to ignore it; an absence teaches nothing.
   import { viewJobMatch, scoreTone, type JobMatchTone } from './jobmatch';
   import ScoreCategoryRow from './ScoreCategoryRow.svelte';
-  import type { CvJobMatch } from '$lib/cv';
+  import type { CvJobMatch } from '#lib/cv.js';
   import SkillIcon from '../components/SkillIcon.svelte';
-  import { skillLabel } from '$lib/facets';
+  import { skillLabel } from '#lib/facets.js';
 
   let { data }: { data: CvJobMatch | null | undefined } = $props();
 
@@ -42,11 +42,10 @@
       <div class="h-full rounded-full transition-[width] {toneBar[tone]}" style="width: {view.overall}%"></div>
     </div>
 
-    <p class="mb-3 text-[11px] leading-snug text-muted-foreground">
+    <p class="mb-3 text-xs leading-snug text-muted-foreground">
       Scored on your tailored CV as it renders now, against this vacancy.
       {#if view.partial}
-        Some categories could not be checked and were left out of the score rather than
-        counted against you.
+        Some categories could not be checked and were left out of the score rather than counted against you.
       {/if}
     </p>
 
@@ -65,13 +64,11 @@
 
     {#if view.missingSkills.length}
       <div class="mt-3 rounded-lg bg-warning/10 px-2 py-1.5">
-        <p class="mb-1 text-xs font-medium text-warning-strong">
-          Skills this vacancy names that your CV does not
-        </p>
+        <p class="mb-1 text-xs font-medium text-warning-strong">Skills this vacancy names that your CV does not</p>
         <ul class="flex flex-wrap gap-1">
           {#each view.missingSkills as skill, i (i)}
             <li
-              class="flex items-center gap-1 rounded border border-warning/30 bg-background/60 px-1.5 py-0.5 text-[11px] text-warning-strong"
+              class="flex items-center gap-1 rounded border border-warning/30 bg-background/60 px-1.5 py-0.5 text-xs text-warning-strong"
             >
               <SkillIcon slug={skill} />{skillLabel(skill)}
             </li>
@@ -102,9 +99,8 @@
     {#if view.requirements.unverifiable.length}
       <details class="mt-3">
         <summary class="cursor-pointer text-xs text-muted-foreground">
-          {view.requirements.unverifiable.length} requirement{view.requirements.unverifiable.length === 1
-            ? ''
-            : 's'} could not be checked automatically
+          {view.requirements.unverifiable.length} requirement{view.requirements.unverifiable.length === 1 ? '' : 's'} could
+          not be checked automatically
         </summary>
         <ul class="mt-1 space-y-1 text-xs text-muted-foreground">
           {#each view.requirements.unverifiable as req, i (i)}
@@ -113,7 +109,9 @@
               <span>
                 {req.text}
                 {#if req.cached_status}
-                  <span class="text-muted-foreground/70">— the earlier match analysis read this as {req.cached_status}</span>
+                  <span class="text-muted-foreground"
+                    >— the earlier match analysis read this as {req.cached_status}</span
+                  >
                 {/if}
               </span>
             </li>

@@ -1,13 +1,13 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import { api, ApiError } from '$lib/api';
-  import { AsyncData } from '$lib/asyncData.svelte';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
-  import type { Contribution, ResolvedLink } from '$lib/types';
-  import { Button, Input } from '$lib/ui';
-  import { timeAgo } from '$lib/utils';
+  import { api, ApiError } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import type { Contribution, ResolvedLink } from '#lib/types.js';
+  import { Button, Input } from '#lib/ui/index.js';
+  import { timeAgo } from '#lib/utils.js';
   import { messages } from './ContributeView.messages';
   import IntakeOutcome from './IntakeOutcome.svelte';
   import States from './States.svelte';
@@ -39,9 +39,7 @@
   // Where a row came from, appended to its line. Rows recorded before surfaces were tracked
   // (or by a client that sends no tag) read "unknown" and are better left unlabelled.
   function surfaceLabel(surface: string): string {
-    return !surface || surface === 'unknown' || surface === 'web'
-      ? ''
-      : ` · ${s.viaPrefix} ${surface}`;
+    return !surface || surface === 'unknown' || surface === 'web' ? '' : ` · ${s.viaPrefix} ${surface}`;
   }
 
   // A review row carries no board — show the link's host as its label instead.
@@ -81,7 +79,7 @@
 {:else}
   <div class="flex flex-col gap-6">
     <div class="flex flex-col gap-1">
-      <h1 class="text-2xl font-semibold tracking-tight">{s.title}</h1>
+      <h2 class="text-lg font-semibold tracking-tight">{s.title}</h2>
       <p class="text-sm text-muted-foreground">{s.description}</p>
     </div>
 
@@ -119,14 +117,15 @@
           {#each contributions as c (c.id)}
             <li class="flex items-start justify-between gap-3 px-4 py-3">
               <div class="flex min-w-0 flex-col gap-0.5">
-                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external board URL, opened in a new tab; not an internal route -->
-                <a href={c.url}
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- external board URL, opened in a new tab; not an internal route -->
+                <a
+                  href={c.url}
                   target="_blank"
                   rel="noopener noreferrer"
                   class="truncate text-sm font-medium hover:underline"
                 >
                   {c.board || hostOf(c.url)}
-                </a>
+                </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
                 <span class="truncate text-xs text-muted-foreground">
                   {#if c.status === 'review'}
                     <span class="font-medium text-foreground">{s.underReview}</span>

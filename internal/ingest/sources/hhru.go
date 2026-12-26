@@ -2,13 +2,16 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -21,27 +24,117 @@ import (
 // the vacancy page's JobPosting ld+json, and only for postings the catalogue does not already have
 // (HydratingSource.FetchNew). Multi-company, board-based.
 //
-// Caveat/seam: HH-Lux-InitialState is a frontend detail (the client-hydration state), not a
-// documented API, so a hh.ru frontend change can move the vacancy list within it. The public
-// render must carry the data somewhere; today it is this template.
+// Caveat: HH-Lux-InitialState is a frontend detail, not a documented API, so a hh.ru frontend
+// change can move the vacancy list within it.
 //
-// Listing and detail are two separate transports (http, detailHTTP) because they don't need the
-// same one: hh.ru's detail pages sit behind DDoS-Guard in a way the listing page does not (see
-// firecrawltier.go's hh entry). With FIRECRAWL_API_KEY configured, ApplyFirecrawlEgress rewires
-// detail onto Firecrawl while listing stays on a plain, unproxied client; without a key (e.g.
-// local/dev), NewHH gives both fields the same caller-supplied client, exactly as before this
-// split existed.
+// Listing and detail use separate transports (http, detailHTTP): detail pages sit behind
+// DDoS-Guard (see scraplingtier.go's hh entry). With SCRAPLING_FETCH_URL set, ApplyScraplingEgress
+// moves detail onto the Scrapling tier while listing stays on a plain client; without it, NewHH
+// gives both fields the same client.
 type hh struct {
 	http       HTMLGetter // listing (search) pages
 	detailHTTP HTMLGetter // per-vacancy detail pages
+	details    *hhDetailRun
 }
 
 // NewHH builds the hh.ru adapter over one shared HTML-getter client for both listing and detail.
 func NewHH(c HTMLGetter) Source { return NewHHWithDetailGetter(c, c) }
 
 // NewHHWithDetailGetter builds the hh.ru adapter with listing and detail on separate transports.
+// The detail getter must already be paced (pacedHHDetail): the run budget below bounds how many
+// pages a run reads, not how fast.
 func NewHHWithDetailGetter(listing, detail HTMLGetter) Source {
-	return hh{http: listing, detailHTTP: detail}
+	return hh{http: listing, detailHTTP: detail, details: &hhDetailRun{budget: hhDetailRunBudget}}
+}
+
+// hh.ru answers a burst of vacancy pages with a captcha redirect for every later request from the
+// IP: on 2026-12-08 a run with 20 freshly added roles got 79 pages and then ~16k captchas at
+// ~37 requests/s, where the usual 5–70 pages a run had always been served. The limit is unknown, so
+// the pace is far below the refused one.
+const (
+	hhDetailInterval = 2 * time.Second
+	hhDetailBurst    = 1
+)
+
+// pacedHHDetail paces the vacancy-page getter; one limiter is shared by every role of the run.
+func pacedHHDetail(c HTMLGetter) HTMLGetter {
+	return pacedHTMLGetter(c, hhDetailInterval, hhDetailBurst)
+}
+
+const (
+	// hhDetailRunBudget caps the vacancy pages one run reads across all roles: at hhDetailInterval
+	// it is 20 minutes of a 50-minute run. New postings past it wait for a later run, so a newly
+	// added role accretes over several runs instead of arriving as one burst.
+	hhDetailRunBudget = 600
+	// hhDetailMissLimit is how many vacancy pages in a row may come back without a posting before
+	// the run stops asking. A captcha arrives as an ordinary 200 page, so a run of misses is the
+	// only sign of it, and every further request would be answered alike.
+	hhDetailMissLimit = 5
+)
+
+// hhDetailRun is the detail-hydration state shared by every role of one run. cmd/ingest crawls
+// one provider per process, so nothing carries a stop into the next run.
+type hhDetailRun struct {
+	budget int
+
+	mu       sync.Mutex
+	spent    int
+	misses   int // consecutive
+	stopped  bool
+	deferred int
+}
+
+// hhDetailGrant is acquire's answer for one new posting.
+type hhDetailGrant int
+
+const (
+	hhDetailGranted hhDetailGrant = iota
+	hhDetailBudgetSpent
+	hhDetailRunStopped
+)
+
+// acquire charges one vacancy page to the run, or says why it cannot: the run has stopped or the
+// budget is spent. The posting is then deferred.
+func (r *hhDetailRun) acquire() hhDetailGrant {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.stopped:
+		r.deferred++
+		return hhDetailRunStopped
+	case r.spent >= r.budget:
+		r.deferred++
+		return hhDetailBudgetSpent
+	}
+	r.spent++
+	return hhDetailGranted
+}
+
+// settle records whether an acquired page yielded a posting and stops the run after
+// hhDetailMissLimit misses in a row.
+func (r *hhDetailRun) settle(ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ok {
+		r.misses = 0
+		return
+	}
+	r.deferred++
+	r.misses++
+	if r.misses >= hhDetailMissLimit && !r.stopped {
+		r.stopped = true
+		log.Printf("hh: %d vacancy pages in a row carried no posting; deferring the rest of this run's hydration", r.misses)
+	}
+}
+
+// report logs how the run's hydration stands once a role has been read.
+func (r *hhDetailRun) report(role string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.deferred > 0 {
+		log.Printf("hh: role %s read; this run has spent %d of %d vacancy pages and left %d new postings for a later run",
+			role, r.spent, r.budget, r.deferred)
+	}
 }
 
 func (hh) Provider() string { return "hh" }
@@ -50,12 +143,16 @@ func (hh) Provider() string { return "hh" }
 // posts on its own ATS appears here too, so the cross-source dedup pass prefers the first-party
 // ATS copy over the hh.ru re-listing. Unlike the boardless aggregators hh still requires a board
 // (professional_role id) to bound the crawl, so it is not boardless.
-func (hh) aggregator() {}
+func (hh) Aggregator() {}
 
-// hh deliberately does NOT implement fullBoardListing. hh.ru's own search UI caps a query's
-// reachable depth at ~2000 results independent of a role's true count — see crawl's own comment
-// for the live 2026-09-08 confirmation against a currently-configured board — so this adapter
-// cannot structurally prove it reached a busy board's real end the way the marker requires.
+// hh reads each role as only its newest ~2000 postings of the last 7 days, so a live posting
+// older than that is never listed again; cmd/liveness reads its archived flag off the page.
+func (hh) LivenessProbed() {}
+
+// hh deliberately does NOT implement fullBoardListing: hh.ru's search UI caps a query's reachable
+// depth at ~2000 results regardless of a role's true count (see crawl), so the adapter cannot
+// prove it reached a busy board's real end. Aged-out postings are closed by cmd/liveness (see
+// cmd/liveness/hh.go).
 
 const (
 	hhSearchURL  = "https://hh.ru/search/vacancy"
@@ -131,14 +228,24 @@ func (s hh) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
 // FetchNew hydrates a posting's description from its vacancy page only for a posting the catalogue
 // does not already have (seen); a seen posting yields the list-only job marked SeenRefresh, so the
 // pipeline refreshes liveness without re-downloading the ~1 MB detail page or wiping the hydrated
-// body. A single detail failure is isolated (logged, list-only fallback) — a posting is never
-// dropped over a missing detail.
+// body.
+//
+// A new posting that gets no body — its page failed, the run's budget is spent, or the run stopped
+// on a captcha — is DEFERRED rather than stored list-only: a stored row is seen and, since the
+// salary paragraph alone makes its description non-empty, would never be hydrated again, while a
+// deferred one is simply new on a later run. hh is not a fullBoardListing, so leaving it out closes
+// nothing.
+//
+// A role that needed vacancy pages and read none of them fails, whether its own requests missed or
+// an earlier role's misses had already stopped the run. A spent budget alone is not a failure.
 func (s hh) FetchNew(ctx context.Context, e CompanyEntry, seen func(externalID string) bool) ([]Job, error) {
 	postings, err := s.crawl(ctx, e)
 	if err != nil {
 		return nil, err
 	}
-	return fetchDetails(postings, defaultDetailWorkers, func(v hhVacancy) (Job, bool) {
+	var asked, read atomic.Int64 // vacancy pages requested by this role, and those that carried a body
+	var refused atomic.Int64     // new postings this role could not ask for because the run had stopped
+	jobs := fetchDetails(postings, defaultDetailWorkers, func(v hhVacancy) (Job, bool) {
 		base, ok := v.toJob()
 		if !ok {
 			return Job{}, false // unusable posting — dropped, as in Fetch
@@ -147,29 +254,38 @@ func (s hh) FetchNew(ctx context.Context, e CompanyEntry, seen func(externalID s
 			base.SeenRefresh = true
 			return base, true
 		}
-		if body, ok := s.detail(ctx, base.URL); ok {
-			base.Description += body // base.Description is the salary paragraph (or "")
-		} else {
-			log.Printf("hh: detail %q failed; ingesting list-only", base.URL)
+		switch s.details.acquire() {
+		case hhDetailRunStopped:
+			refused.Add(1)
+			return Job{}, false
+		case hhDetailBudgetSpent:
+			return Job{}, false
+		case hhDetailGranted:
 		}
+		asked.Add(1)
+		body, ok := s.detail(ctx, base.URL)
+		s.details.settle(ok)
+		if !ok {
+			return Job{}, false
+		}
+		read.Add(1)
+		base.Description += body // base.Description is the salary paragraph (or "")
 		return base, true
-	}), nil
+	})
+	s.details.report(e.Board)
+	if needed := asked.Load() + refused.Load(); needed > 0 && read.Load() == 0 {
+		return nil, fmt.Errorf("hh: role %q needed %d vacancy pages and read none of them", e.Board, needed)
+	}
+	return jobs, nil
 }
 
 // crawl pages the search listing, decoding each page's embedded state, until a page yields no new
-// vacancy or the depth cap is hit — the shared list walk behind Fetch and FetchNew. Promoted (ad)
-// vacancies are skipped: they are injected across searches regardless of the role filter, so each
-// role crawl keeps only genuine matches. A later page failing to fetch or decode is now a hard
-// Fetch failure (matching the other hand-rolled adapters — a mid-crawl request failure is not
-// evidence of anything). Reaching hhMaxPages, however, is deliberately NOT a hard failure here,
-// unlike the sibling adapters in this batch: hh.ru's OWN search UI caps a query's reachable depth
-// at ~2000 results (hhMaxPages == 2000/hhPageSize) regardless of how many more a role's true
-// count is, so a busy role can legitimately exhaust the cap on every run. Confirmed live
-// 2026-09-08 against a currently-configured board (professional_role 96): hh.ru's own paging
-// state reports totalResults=6657 for the 7-day window while capping its own lastPage at index
-// 19 — the exact ceiling hhMaxPages encodes. Treating that as a Fetch failure would fail this
-// board's crawl on every run, not surface a genuine truncation; hh therefore does NOT earn the
-// fullBoardListing marker (see its own note below) and keeps the original soft return here.
+// vacancy or the depth cap is hit; it is the shared walk behind Fetch and FetchNew. Promoted (ad)
+// vacancies are skipped: they are injected across searches regardless of the role filter. A later
+// page failing to fetch or decode is a hard Fetch failure. Reaching hhMaxPages is deliberately
+// NOT: hh.ru caps a query's reachable depth at ~2000 results (hhMaxPages == 2000/hhPageSize)
+// however large the role is, so a busy role can exhaust the cap on every run and failing would
+// fail that board each time. That is also why hh does not earn the fullBoardListing marker.
 func (s hh) crawl(ctx context.Context, e CompanyEntry) ([]hhVacancy, error) {
 	var out []hhVacancy
 	seen := map[int64]bool{}
@@ -309,7 +425,7 @@ func hhEmploymentType(t string) string {
 }
 
 // detail fetches the vacancy page and returns its sanitized JobPosting description, ok=false on a
-// failed request or a page with no JobPosting ld+json so the caller falls back to the list-only job.
+// failed request or a page with no JobPosting ld+json (a captcha page among them).
 func (s hh) detail(ctx context.Context, vacancyURL string) (string, bool) {
 	root, err := s.detailHTTP.GetHTML(ctx, vacancyURL)
 	if err != nil {

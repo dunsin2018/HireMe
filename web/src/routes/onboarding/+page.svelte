@@ -1,540 +1,629 @@
 <script lang="ts">
-  // The onboarding wizard: eight steps, all skippable, each saved as it is left.
+  // The onboarding flow, open to anybody: one field takes a CV (a PDF dropped anywhere on
+  // the page, or pasted text) or a phrase describing the search, and the matching open
+  // jobs show at once beside a panel of what was understood — role, level, skills, where,
+  // minimum pay — which the visitor edits and the results follow. All before any account
+  // exists. Signing up from the results carries the CV, the search profile and an email
+  // alert into the new account (openspec cv-first-onboarding).
   //
-  // GATING (whether to be on this route at all) lives in the root layout and reads one
-  // fact: `users.onboarding_completed_at`. Null routes the account here, a timestamp never
-  // does. This page assumes it is here for a reason and runs the steps that still have
-  // something to ask.
+  // The phase machine and every mapping are pure and live in #lib/onboardingFlow; carrying
+  // into the account is #lib/onboardingCarry; the browser-side draft that survives an
+  // OAuth round trip is #lib/onboardingDraft.
   //
-  // An anonymous visitor has no steps to run: the effect below bounces them to /signin
-  // (carrying this page's own URL, returnTo and all, as ITS returnTo) before any wizard
-  // markup renders, and /signin sends them right back once they have an account.
+  // GATING lives in the root layout: an account that has not been through here is routed
+  // here once (carrying `returnTo`, where "Skip for now" and the finished flow go), and
+  // this page marks it complete the moment it is shown, so leaving on the first step never
+  // brings it back. Nothing routes anybody away from here.
   //
-  // WHY EACH STEP SAVES ITSELF rather than one commit at the end: the wizard now runs once
-  // per account and asks eight questions. A run abandoned on the sixth used to lose all
-  // five earlier answers, and there was no second chance to collect them. Each step writes
-  // to the store that already owns its fact — the search profile, the screening answers,
-  // the candidate-owned résumé overlay, the survey — so a failure in one cannot corrupt
-  // another, and no store here exists only to serve this page.
-  import { onDestroy } from 'svelte';
-  import { goto } from '$app/navigation';
+  // A DRAFT REACHES AN ACCOUNT ONLY WHEN THIS BROWSER STARTED A SIGN-UP FROM IT. In a shared
+  // browser the draft may be somebody else's anonymous run; see `arrivalAction`.
+  import { onDestroy, untrack } from 'svelte';
+  import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import { ArrowLeft, ArrowRight, LoaderCircle, X } from '@lucide/svelte';
-  import { api, ApiError } from '$lib/api';
-  import { completeOnboarding, isAuthenticated } from '$lib/auth.svelte';
-  import { onboardingGate } from '$lib/onboardingGate.svelte';
-  import { nextResumePollDelayMs, type CvParseState } from '$lib/onboardingResumeWait';
-  import { ORDERED_STEPS, plannedSteps, type OnboardingAnswered, type StepKind } from '$lib/onboardingSteps';
-  import { persistStep, type SaveDeps, type WizardAnswers } from '$lib/onboardingSave';
-  import { splitProfileLinks, type ProfileLinks } from '$lib/profileLinks';
-  import { profileStore } from '$lib/profile.svelte';
-  import { syncProfileAlert } from '$lib/profileAlertSync';
-  import { safeRedirect } from '$lib/safeRedirect';
-  import { signinUrl } from '$lib/signin';
-  import { focusTrap } from '$lib/actions/focusTrap';
-  import type { CandidateContacts, LocationPreferences, ResumeMeta } from '$lib/types';
-  import type { MergedFacets } from '$lib/onboardingImport';
-  import ChallengeStep from '$lib/components/onboarding/ChallengeStep.svelte';
-  import ConfirmStep from '$lib/components/onboarding/ConfirmStep.svelte';
-  import CvStep from '$lib/components/onboarding/CvStep.svelte';
-  import ExperienceStep from '$lib/components/onboarding/ExperienceStep.svelte';
-  import LocationStep from '$lib/components/onboarding/LocationStep.svelte';
-  import MoneyStep from '$lib/components/onboarding/MoneyStep.svelte';
-  import SkillsStep from '$lib/components/onboarding/SkillsStep.svelte';
-  import StageStep from '$lib/components/onboarding/StageStep.svelte';
+  import { ArrowRight, FileUp, Gauge, RotateCcw, UserRound } from '@lucide/svelte';
+  import { api, ApiError } from '#lib/api.js';
+  import { currentUser, isAuthenticated } from '#lib/auth.svelte.js';
+  import { filtersToParams } from '#lib/facetModel.js';
+  import { filtersFromProfile } from '#lib/profileFilters.js';
+  import { gotoPath } from '#lib/gotoPath.js';
+  import { carryFailureMessage, carryInto, type CarryStep } from '#lib/onboardingCarry.js';
+  import { onboardingCarryDeps } from '#lib/onboardingCarryDeps.js';
+  import { arrivalAction, onboardingDraft } from '#lib/onboardingDraft.js';
+  import {
+    asProfile,
+    FIRST_WINDOW_DAYS,
+    matchQuery,
+    nextPhase,
+    notApplied as phraseNotApplied,
+    panelFromInterpretation,
+    panelFromParse,
+    profileFromPanel,
+    roleFacetQuery,
+    widenedWindow,
+    type FlowEvent,
+    type Panel,
+    type Phase,
+  } from '#lib/onboardingFlow.js';
+  import { onboardingGate } from '#lib/onboardingGate.svelte.js';
+  import { cvFailure, isPdf, phraseFailure, readPasted, readPdf, readPhrase } from '#lib/onboardingRead.js';
+  import { profileStore } from '#lib/profile.svelte.js';
+  import { safeRedirect } from '#lib/safeRedirect.js';
+  import { signinUrl } from '#lib/signin.js';
+  import { REVEAL_MS, topPlatforms, type Platform, type ReadKind } from '#lib/onboardingReading.js';
+  import type { OnboardingDictionaryParse, OnboardingMatch, OnboardingParse } from '#lib/types.js';
+  import { Button, Card } from '#lib/ui/index.js';
+  import AtsScorecard from '#lib/components/onboarding/AtsScorecard.svelte';
+  import CvDropStep from '#lib/components/onboarding/CvDropStep.svelte';
+  import FlowStep from '#lib/components/onboarding/FlowStep.svelte';
+  import GuestSave from '#lib/components/onboarding/GuestSave.svelte';
+  import OnboardingResults from '#lib/components/onboarding/OnboardingResults.svelte';
+  import ProfilePanel from '#lib/components/onboarding/ProfilePanel.svelte';
+  import ReadingSteps from '#lib/components/onboarding/ReadingSteps.svelte';
 
-  // Where finishing or skipping sends the visitor — the page they were on when they landed
-  // here, not always home. Validated the same way every other returnTo in the app is
-  // (safeRedirect: same-origin relative path only), since it arrives as a query param a
-  // visitor's browser holds.
-  const returnTo = $derived(safeRedirect(page.url.searchParams.get('returnTo')) ?? '/');
+  let phase = $state<Phase>('drop');
+  function step(event: FlowEvent) {
+    phase = nextPhase(phase, event);
+  }
 
-  $effect(() => {
-    if (isAuthenticated()) {
-      void profileStore.ensureLoaded();
-      return;
-    }
-    // `returnTo` for /signin is THIS page's own URL, so a successful sign-in lands back
-    // here. `cancelTo` is deliberately NOT this page: it is where this page's own returnTo
-    // points, so /signin's close button skips both the credential form and the wizard
-    // instead of bouncing back here and right back to /signin in a loop.
-    const here = page.url.pathname + page.url.search;
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- signinUrl() wraps resolve('/signin'); the rule can't see through the appended query
-    void goto(signinUrl({ returnTo: here, cancelTo: returnTo }));
-  });
+  // ---- what the flow holds ----
 
-  // ---- staged answers ----
-  //
-  // Seeded once from what the account already has, so a step that IS shown (because its
-  // sibling question on the same screen is unanswered) still opens with the stored value
-  // rather than blank.
+  /** The CV as given: a PDF, or pasted text kept as a file. None for a phrase. */
+  let file = $state.raw<Blob | null>(null);
+  let fileName = $state('cv.pdf');
+  let parse = $state.raw<OnboardingParse | null>(null);
+  let panel = $state.raw<Panel | null>(null);
+  let text = $state('');
+  /** What the phrase asked for that the panel cannot hold; empty for a CV. */
+  let notApplied = $state.raw<string[]>([]);
 
-  let specializations = $state.raw<string[]>([]);
-  let seniorities = $state.raw<string[]>([]);
-  let skills = $state.raw<string[]>([]);
-  let location = $state<LocationPreferences | null>(null);
-  let links = $state<ProfileLinks>({ linkedin: '', github: '', other: [] });
-  let linksPrefilled = $state(false);
-  // The account's whole owned résumé overlay, held because every write to it is a FULL
-  // REPLACE — see onboardingSave.ts's header. Kept current from each write's response.
-  let contacts = $state<CandidateContacts>({});
-  let totalYears = $state<number | null>(null);
-  let derivedTotalYears = $state<number | null>(null);
-  let currentIncome = $state<number | null>(null);
-  let desiredSalary = $state<number | null>(null);
-  let moneyCurrency = $state('USD');
-  let moneyPeriod = $state('month');
-  let searchStage = $state<string | null>(null);
-  let challenge = $state<string | null>(null);
-  let challengeNote = $state('');
+  /** Keep the draft for the hop to the sign-in page, so signing up — through an OAuth
+   *  provider too — carries it. Written only then; the page deletes it on reading it back. */
+  function persist(pendingSignupAt: number): Promise<void> {
+    if (isAuthenticated() || !panel) return Promise.resolve();
+    // IndexedDB stores by structured clone, which refuses a Svelte proxy outright — and the
+    // draft store swallows the failure, losing the save (and its sign-up mark) silently.
+    const plainPanel = $state.snapshot(panel);
+    return onboardingDraft.save({ file, fileName, parse, panel: plainPanel, savedAt: Date.now(), pendingSignupAt });
+  }
 
-  // ---- what this account has already answered ----
-
-  let steps = $state.raw<StepKind[]>(ORDERED_STEPS);
-  let loaded = $state(false);
-
-  // One load of everything the plan depends on. A failed read is not fatal: the wizard then
-  // plans every step, which asks a question or two the candidate has already answered —
-  // strictly better than skipping one it has not.
-  $effect(() => {
-    if (!isAuthenticated() || loaded) return;
-    void (async () => {
-      const [resume, screening, survey] = await Promise.all([
-        api.getResume().catch(() => null),
-        api.getScreeningAnswers().catch(() => null),
-        api.getSurvey().catch(() => null),
-      ]);
-      await profileStore.ensureLoaded().catch(() => {});
-      const profile = profileStore.profile;
-
-      specializations = profile ? [...profile.specializations] : [];
-      seniorities = profile ? [...profile.seniorities] : [];
-      skills = profile ? [...profile.skills] : [];
-      location = profile?.location_preferences ?? null;
-
-      // Contacts are the candidate's own edits; the structured extract is what the CV said.
-      // Prefer the former, fall back to the latter — the same precedence the résumé screens
-      // use, so the wizard never shows a stale link beside a corrected one.
-      contacts = resume?.contacts ?? {};
-      const storedLinks = resume?.contacts?.links ?? resume?.structured?.links ?? [];
-      if (storedLinks.length > 0) {
-        links = splitProfileLinks(storedLinks);
-        linksPrefilled = links.linkedin !== '' || links.github !== '';
-      }
-
-      const ownedYears = resume?.contacts?.total_years;
-      const ownedYearsSet = resume?.contacts?.total_years_set === true;
-      if (ownedYearsSet || (ownedYears ?? 0) > 0) totalYears = ownedYears ?? 0;
-      derivedTotalYears = resume?.structured?.total_years ?? null;
-
-      if (screening?.desired_salary_amount != null) {
-        desiredSalary = screening.desired_salary_amount;
-        if (screening.desired_salary_currency) moneyCurrency = screening.desired_salary_currency;
-        if (screening.desired_salary_period) moneyPeriod = screening.desired_salary_period;
-      }
-      if (survey?.current_income_amount != null) currentIncome = survey.current_income_amount;
-      searchStage = survey?.job_search_stage ?? null;
-      challenge = survey?.biggest_challenge ?? null;
-      challengeNote = survey?.biggest_challenge_note ?? '';
-
-      const answered: OnboardingAnswered = {
-        hasResume: resume?.present === true,
-        hasSpecializations: specializations.length > 0,
-        hasProfileLinks: storedLinks.length > 0,
-        hasTotalYears: totalYears !== null,
-        hasSkills: skills.length > 0,
-        hasLocation: location !== null,
-        hasDesiredSalary: desiredSalary !== null,
-        hasCurrentIncome: currentIncome !== null,
-        hasStage: searchStage !== null,
-        hasChallenge: challenge !== null,
-      };
-      steps = plannedSteps(answered);
-      // The plan replaces a provisional list of all eight steps, so the cursor has to go
-      // back to the start with it — a Skip pressed while the load was still in flight would
-      // otherwise leave it pointing past the end of the real plan, at nothing.
-      index = 0;
-      loaded = true;
-
-      // An account with nothing left to ask should not be shown a wizard with no steps in
-      // it. Mark it done and send it on — this is the path an existing, fully-filled-in
-      // account takes on its one and only routing here.
-      if (steps.length === 0) void leave();
-    })();
-  });
-
-  let index = $state(0);
-  // Undefined only in the instant between the plan coming back empty and `leave()` taking
-  // the visitor away — the markup is gated on `loaded` and the plan is never empty past
-  // that point, but the type has to admit the gap rather than be asserted away.
-  const currentKind = $derived<StepKind | undefined>(steps[index]);
-  const isLast = $derived(index >= steps.length - 1);
-
-  // ---- saving ----
-
-  let saving = $state(false);
-  let saveError = $state<string | null>(null);
-
-  // What the dispatch in onboardingSave.ts is handed. Assembled here rather than there so
-  // that module stays Svelte-free and its tests need no runes.
-  const wizardAnswers = $derived<WizardAnswers>({
-    specializations,
-    skills,
-    seniorities,
-    excludedSkills: profileStore.profile?.excluded_skills ?? [],
-    excludedSources: profileStore.profile?.excluded_sources ?? [],
-    excludedCompanies: profileStore.profile?.excluded_companies ?? [],
-    location,
-    links,
-    contacts,
-    totalYears,
-    derivedTotalYears,
-    currentIncome,
-    desiredSalary,
-    currency: moneyCurrency,
-    period: moneyPeriod,
-    stage: searchStage,
-    challenge,
-    challengeNote,
-  });
-
-  const saveDeps: SaveDeps = {
-    saveProfile: async (spec, sk, sen, excl, exclSources, exclCompanies, loc) => {
-      const result = await profileStore.save(spec, sk, sen, excl, exclSources, exclCompanies, loc);
-      void syncProfileAlert();
-      return result;
-    },
-    putResumeContacts: (c) => api.putResumeContacts(c),
-    updateScreeningAnswers: (p) => api.updateScreeningAnswers(p),
-    updateSurvey: (p) => api.updateSurvey(p),
-  };
-
-  // True when Level and/or Location have a pick the profile save is about to drop, for the
-  // reason saveProfile explains. Shown as a heads-up rather than a blocker — the
-  // alternative was the picks vanishing with no explanation.
-  const willLoseOrphanedPicks = $derived(
-    (seniorities.length > 0 || location !== null) && (specializations.length === 0 || skills.length === 0),
+  /** Where a signed-in visitor was headed when the layout sent them here. */
+  const returnTo = $derived(safeRedirect(page.url.searchParams.get('returnTo')));
+  /** This page as the sign-in page should bring the visitor back to it — still carrying
+   *  where they were headed, so saving can end there. */
+  const here = $derived(
+    returnTo ? `${resolve('/onboarding')}?${new URLSearchParams({ returnTo })}` : resolve('/onboarding'),
   );
 
-  /** Save the current step and move on. On the last one, finish. */
-  async function advance() {
-    if (saving || !loaded || currentKind === undefined) return;
-    const kind = currentKind;
-    saving = true;
-    saveError = null;
-    try {
-      // The response IS the new stored overlay, so keeping it is what stops a later contacts
-      // write spreading something three screens stale — see onboardingSave.ts's header.
-      contacts = await persistStep(kind, wizardAnswers, saveDeps);
-    } catch (err) {
-      // The server's own message when there is one: a rejection names the field it refused
-      // ("too many specializations (max 10)"), and that is something the candidate can act
-      // on, unlike "couldn't save that just now" — which is all a candidate on prod ever
-      // saw while the 400 went to their browser console.
-      saveError =
-        err instanceof ApiError
-          ? `${err.message}. Fix it above, or skip this step.`
-          : "Couldn't save that just now. Try again, or skip this step.";
-      saving = false;
-      return;
-    }
-    // An account that arrived here with a CV already stored gets one wait started on its
-    // behalf, since nothing was uploaded on this run to start one. A run that DID upload is
-    // already waiting (CvStep calls onCvUploaded the moment the upload lands, which is
-    // seconds earlier than this), and must not be restarted — that would throw away a
-    // backoff already several steps in.
-    if (kind === 'cv' && cvParse !== 'waiting') void waitForResumeStructure();
-    saving = false;
-    if (isLast) await leave();
-    else index += 1;
-  }
+  // ---- arrival ----
 
-  /** Move on WITHOUT saving. Skipping is a choice not to answer, so it must not persist a
-   *  slider's resting position as though the candidate had put it there.
-   *
-   *  Guarded on `saving` for the same reason Continue is: without it, clicking Continue and
-   *  then Skip advances the index twice — once here and once when the save resolves — and
-   *  the step in between is never shown, never asked, never saved. */
-  async function skip() {
-    if (saving || !loaded) return;
-    if (isLast) await leave();
-    else index += 1;
-  }
-
-  /** Re-read the résumé and take anything it now offers that the candidate has not answered
-   *  themselves. Best-effort and non-destructive: a value the candidate set always wins, and
-   *  a parse still in flight simply yields nothing rather than blocking the wizard.
-   *
-   *  Returns what the server said about the résumé, so the caller can tell a parse that is
-   *  still running from one that has landed or given up. Null when the read itself failed. */
-  async function refreshFromResume(): Promise<ResumeMeta | null> {
-    const resume = await api.getResume().catch(() => null);
-    if (!resume) return null;
-    contacts = resume.contacts ?? contacts;
-    derivedTotalYears = resume.structured?.total_years ?? derivedTotalYears;
-    const storedLinks = resume.contacts?.links ?? resume.structured?.links ?? [];
-    if (storedLinks.length === 0) return resume;
-    const found = splitProfileLinks(storedLinks);
-    // Fill only the boxes the candidate has left empty, and keep every link we did not
-    // recognise so a round trip cannot lose one.
-    links = {
-      linkedin: links.linkedin || found.linkedin,
-      github: links.github || found.github,
-      other: [...new Set([...links.other, ...found.other])],
-    };
-    linksPrefilled = linksPrefilled || links.linkedin !== '' || links.github !== '';
-    return resume;
-  }
-
-  /** Whether the CV's background parse is still being waited on, and how it ended.
-   *  'failed' is shown to the candidate — a CV we could not read is the one case where the
-   *  empty link boxes in front of them are our doing and not theirs. */
-  let cvParse = $state<CvParseState>('idle');
-  // Supersedes an in-flight wait: bumped by a newer upload and by leaving the page, so a
-  // resolved poll can tell whether it is still the one anybody is waiting for.
-  let waitToken = 0;
-
-  /** Keep asking for the CV's structured parse until it lands, filling in what it offers
-   *  each time round.
-   *
-   *  Runs in the BACKGROUND on purpose. The parse takes seconds and the candidate has steps
-   *  to answer meanwhile, so blocking Continue on it would trade an empty box for a spinner
-   *  and make an optional step feel mandatory. A link that arrives late still lands: every
-   *  step reads `links` live, and refreshFromResume never touches a box already typed in.
-   *
-   *  `structure_pending` is deliberately NOT the signal read here. The server sets it for a
-   *  parse that FAILED as well as one still running (see resume.go's GetResume), so waiting
-   *  on it would wait forever for the third of uploads whose extraction times out. The
-   *  three-valued `parse_status` is what tells those apart. */
-  async function waitForResumeStructure() {
-    const token = ++waitToken;
-    cvParse = 'waiting';
-    for (let attempt = 0; ; attempt++) {
-      // oxlint-disable-next-line no-await-in-loop -- a backoff poll IS sequential: each read decides whether there is a next one, so there is no set of promises to run together
-      const resume = await refreshFromResume();
-      if (token !== waitToken) return; // a newer upload, or the wizard is gone
-      // Storage off, or nothing stored: there is no parse to wait for and never will be.
-      if (resume && (!resume.enabled || !resume.present)) {
-        cvParse = 'idle';
-        return;
-      }
-      if (resume && resume.parse_status !== 'pending') {
-        cvParse = resume.parse_status === 'failed' ? 'failed' : 'idle';
-        // A parse that landed is what makes the server able to derive a location from the
-        // CV, and that field reaches the wizard only through the profile store — which was
-        // read on arrival, before this CV existed. Without this the location step offers a
-        // new candidate no derived address at all, which is the one case it is there for.
-        // Best-effort and not awaited: a failed read keeps the previous copy, and the step
-        // is several clicks away (see ProfileStore.refresh).
-        if (resume.parse_status !== 'failed') void profileStore.refresh();
-        return;
-      }
-      // A read that failed outright (resume === null) is treated as still pending: one
-      // dropped request during a wizard is far likelier than a parse that finished in the
-      // same instant, and the table below bounds the retrying either way.
-      const delay = nextResumePollDelayMs(attempt);
-      if (delay === null) {
-        cvParse = 'idle';
-        return;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- the wait between reads is the point; running these together would be no backoff at all
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      if (token !== waitToken) return;
-    }
-  }
-
-  // Stop waiting when the wizard goes away. Without this the loop outlives the page for up
-  // to a minute, re-reading a résumé for a wizard nobody is looking at — and, after a
-  // sign-out, for an account that is no longer the caller.
-  onDestroy(() => {
-    waitToken++;
+  // Once, on the first client render. Untracked: the reads below must not re-run arrival
+  // when the session or a store changes later (a sign-up mid-flow carries by itself).
+  let arrived = false;
+  $effect(() => {
+    if (arrived) return;
+    arrived = true;
+    untrack(() => void arrive());
   });
 
-  function back() {
-    if (index > 0) index -= 1;
+  /** Shown means done. The raw call: the gate's dismissal covers the rest of this visit. */
+  function markShown() {
+    onboardingGate.dismiss();
+    void api.completeOnboarding().catch(() => {});
   }
 
-  /** End the wizard for good: mark the account complete and go where the visitor was
-   *  headed. Called on finishing the last step and on an explicit close — both are the
-   *  candidate deciding they are done here.
-   *
-   *  Merely navigating away calls none of this: that account is asked again on a later
-   *  visit, and `onboardingGate.dismiss()` is what stops the layout re-capturing them
-   *  within this one. Best-effort on the marker — a failed write must not trap someone on
-   *  this page; the worst case is being asked once more. */
-  async function leave() {
-    onboardingGate.dismiss();
-    try {
-      await completeOnboarding();
-    } catch {
-      // best-effort — see doc comment above.
+  async function arrive() {
+    const authenticated = isAuthenticated();
+    // Read before marking: the gate's mark is written on arrival.
+    const onboardedBefore = currentUser()?.onboarding_completed_at != null;
+    if (authenticated && !onboardedBefore) markShown();
+    const draft = await onboardingDraft.load();
+    if (!draft) return;
+    // Single use: read back once and gone, whatever happens next. A sign-up left on the
+    // sign-in page must not leave a marked draft for the next person at this browser.
+    await onboardingDraft.clear();
+    const created = Date.parse(currentUser()?.created_at ?? '');
+    const accountCreatedAt = Number.isNaN(created) ? null : created;
+    const action = arrivalAction(draft, { authenticated, accountCreatedAt, now: Date.now() });
+    if (action === 'discard' || phase !== 'drop') return;
+    file = draft.file;
+    fileName = draft.fileName;
+    parse = draft.parse;
+    panel = draft.panel;
+    phase = 'results';
+    if (action === 'carry') {
+      // Back from a sign-up this browser started, into the account it created.
+      void carry();
+      return;
     }
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- returnTo is a validated same-origin path (safeRedirect), not a typed route
-    void goto(returnTo);
+    // Restored — with the explicit save for an account that existed before ('offer-save').
+    loadRoleCounts();
+    void search();
   }
 
-  function onExtracted(merged: MergedFacets) {
-    specializations = merged.specializations;
-    seniorities = merged.seniorities;
-    skills = merged.skills;
+  // ---- reading what was given ----
+
+  let inputError = $state<string | null>(null);
+  let limited = $state(false);
+  let readGen = 0;
+  /** The dictionary half of the CV read in progress, while the full read is on its way. */
+  let quick = $state.raw<OnboardingDictionaryParse | null>(null);
+  /** The read in progress started the search from its dictionary half. */
+  let searchedEarly = false;
+
+  /** Read the visitor in: `label` names it while it is read; `fail` words what went wrong. */
+  async function readIn(
+    kind: ReadKind,
+    label: string,
+    load: (onQuick: (d: OnboardingDictionaryParse) => void) => Promise<{
+      file: File | null;
+      parse: OnboardingParse | null;
+      panel: Panel;
+    }>,
+    fail: (e: unknown) => string,
+  ) {
+    const gen = ++readGen;
+    stopSearch();
+    inputError = null;
+    limited = false;
+    fileName = label;
+    readKind = kind;
+    readAnswered = false;
+    parse = null;
+    quick = null;
+    searchedEarly = false;
+    notApplied = [];
+    matches = [];
+    searched = false;
+    roleCounts = undefined;
+    step('read');
+    loadCatalog();
+    loadPlatforms();
+    // The CV's skills and level, in before the rest of the read: shown on the reading screen,
+    // and the search starts on them — it needs nothing the rest of the read adds.
+    const onQuick = (d: OnboardingDictionaryParse) => {
+      if (gen !== readGen || readAnswered) return;
+      quick = d;
+      panel = panelFromParse(d);
+      searchedEarly = true;
+      loadRoleCounts();
+      void search();
+    };
+    try {
+      const result = await load(onQuick);
+      if (gen !== readGen) return;
+      file = result.file;
+      parse = result.parse;
+      panel = result.panel;
+      if (result.file) fileName = result.file.name;
+      // The search starts now, unless the quick read started it on the same panel (an
+      // identical search is not sent again); the read stays on screen a beat so what it
+      // found is seen.
+      if (!searchedEarly) loadRoleCounts();
+      void search();
+      readAnswered = true;
+      if (result.parse) await new Promise((r) => setTimeout(r, REVEAL_MS));
+      if (gen !== readGen) return;
+      step('ready');
+    } catch (e) {
+      if (gen !== readGen) return;
+      ++readGen; // a quick read landing after this must not start a search
+      stopSearch();
+      limited = e instanceof ApiError && e.status === 429 && kind !== 'phrase';
+      inputError = fail(e);
+      step('failed');
+    }
   }
 
-  /** Escape leaves the wizard for THIS VISIT only — it does not mark onboarding complete.
-   *
-   *  Deliberately weaker than the close button beside it. Escape is not always aimed at the
-   *  dialog: the skills typeahead and the specialization search both use it to dismiss their
-   *  own popups and do not stop it propagating, so a candidate closing a dropdown reaches
-   *  this handler. While completion was a per-visit flag that misfire cost them nothing —
-   *  they were asked again next time. Now that it is a permanent account fact, treating a
-   *  stray keypress as "I am done with onboarding forever" would end the wizard for good for
-   *  someone who never meant to leave it. */
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape') return;
+  let readKind = $state<ReadKind>('pdf');
+  let readAnswered = $state(false);
+
+  function read(f: File) {
+    if (!isPdf(f)) {
+      inputError = 'Please choose a PDF file.';
+      return;
+    }
+    void readIn(
+      'pdf',
+      f.name,
+      async (onQuick) => {
+        const r = await readPdf(f, onQuick);
+        return { ...r, panel: panelFromParse(r.parse) };
+      },
+      (e) => cvFailure(e),
+    );
+  }
+
+  function readText(input: string, kind: 'cv' | 'phrase') {
+    if (kind === 'cv') {
+      void readIn(
+        'text',
+        'your CV',
+        async (onQuick) => {
+          const r = await readPasted(input, onQuick);
+          return { ...r, panel: panelFromParse(r.parse) };
+        },
+        (e) => cvFailure(e, true),
+      );
+      return;
+    }
+    void readIn(
+      'phrase',
+      'your words',
+      async () => {
+        const interpretation = await readPhrase(input);
+        notApplied = phraseNotApplied(interpretation);
+        return { file: null, parse: null, panel: panelFromInterpretation(interpretation) };
+      },
+      phraseFailure,
+    );
+  }
+
+  // A PDF dropped anywhere on the page reads in — on the start screen and over results alike.
+  let dragging = $state(false);
+  const droppable = $derived(phase === 'drop' || phase === 'results');
+  const carriesFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false;
+  function onDragOver(e: DragEvent) {
+    if (!droppable || !carriesFiles(e)) return;
+    e.preventDefault();
+    dragging = true;
+  }
+  function onDragLeave(e: DragEvent) {
+    // Only leaving the window ends it; moving between elements fires leave too.
+    if (e.relatedTarget === null) dragging = false;
+  }
+  function onDrop(e: DragEvent) {
+    if (!droppable || !carriesFiles(e)) return;
+    e.preventDefault();
+    dragging = false;
+    const f = e.dataTransfer?.files?.[0];
+    if (f) read(f);
+  }
+
+  // ---- the panel ----
+
+  function edit(patch: Partial<Panel>) {
+    if (!panel) return;
+    panel = { ...panel, ...patch };
+    schedule();
+  }
+
+  // The role choices offer what the catalogue holds for the skills, counted once per read.
+  // A failed count leaves the source's own roles, which need no catalogue.
+  let roleCounts = $state.raw<Record<string, number> | undefined>(undefined);
+  let roleGen = 0;
+  function loadRoleCounts() {
+    if (!panel) return;
+    const gen = ++roleGen;
+    api
+      .facetCounts(roleFacetQuery(panel), { facets: ['category'] })
+      .then((res) => {
+        if (gen === roleGen) roleCounts = res.facets.category ?? {};
+      })
+      .catch(() => {});
+  }
+
+  // ---- the search ----
+
+  // The published snapshots the reading screen names: the catalogue's open jobs and the
+  // ATS platforms holding the most, each read once. A figure that was not measured is left
+  // out, never shown as zero; a failed read leaves the steps without them.
+  let catalog: Promise<unknown> | null = null;
+  let totalJobs = $state<number | null>(null);
+  function loadCatalog() {
+    catalog ??= api
+      .catalogScale()
+      .then((s) => {
+        if (s.exact && s.unique_open_jobs > 0) totalJobs = s.unique_open_jobs;
+      })
+      .catch(() => {});
+  }
+  let sources: Promise<unknown> | null = null;
+  let platforms = $state.raw<Platform[]>([]);
+  function loadPlatforms() {
+    sources ??= api
+      .listSources()
+      .then((list) => (platforms = topPlatforms(list)))
+      .catch(() => {});
+  }
+
+  let matches = $state.raw<OnboardingMatch[]>([]);
+  let total = $state(0);
+  let days = $state(FIRST_WINDOW_DAYS);
+  let widened = $state(false);
+  let searching = $state(false);
+  let searched = $state(false);
+  let searchError = $state<string | null>(null);
+
+  // Every panel edit searches again, once the edits pause. The search in flight is
+  // cancelled by the next one, so an older answer never replaces a newer one, and a search
+  // identical to the last one sent is not sent again. A refusal is shown, never retried.
+  const SEARCH_DEBOUNCE_MS = 400;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inflight: AbortController | null = null;
+  let lastSent = '';
+
+  function schedule() {
+    clearTimeout(timer);
+    timer = setTimeout(() => void search(), SEARCH_DEBOUNCE_MS);
+  }
+
+  function stopSearch() {
+    clearTimeout(timer);
+    inflight?.abort();
+    inflight = null;
+    lastSent = '';
+    searching = false;
+  }
+
+  async function search(force = false) {
+    clearTimeout(timer);
+    const p = panel;
+    if (!p) return;
+    const sent = JSON.stringify([p.skills, matchQuery(p, FIRST_WINDOW_DAYS)]);
+    if (!force && sent === lastSent) return;
+    lastSent = sent;
+    inflight?.abort();
+    const ctl = new AbortController();
+    inflight = ctl;
+    searching = true;
+    searchError = null;
+    try {
+      let span = FIRST_WINDOW_DAYS;
+      let res = await api.onboardingMatches(p.skills, matchQuery(p, span), ctl.signal);
+      const wider = widenedWindow(span, res.meta.total);
+      if (wider !== null && !ctl.signal.aborted) {
+        span = wider;
+        res = await api.onboardingMatches(p.skills, matchQuery(p, span), ctl.signal);
+      }
+      if (ctl.signal.aborted) return;
+      matches = res.data;
+      total = res.meta.total;
+      days = span;
+      widened = wider !== null;
+      searched = true;
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      lastSent = ''; // the same panel may be tried again
+      searchError =
+        e instanceof ApiError && e.status === 429
+          ? 'Too many searches at once. Wait a moment, then try again.'
+          : "The search didn't go through. Change something or try again.";
+    } finally {
+      if (inflight === ctl) {
+        inflight = null;
+        searching = false;
+      }
+    }
+  }
+
+  // ---- into the account ----
+
+  let carryFailed = $state.raw<CarryStep[]>([]);
+
+  const carryDeps = onboardingCarryDeps();
+
+  async function carry(steps?: CarryStep[]) {
+    if (!panel) return;
+    step('carry');
+    stopSearch();
+    // Leaving now (the header is still there) must not land back here.
     onboardingGate.dismiss();
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- returnTo is a validated same-origin path (safeRedirect), not a typed route
-    void goto(returnTo);
+    carryFailed = [];
+    const failed = await carryInto({ file, fileName, panel }, carryDeps, steps);
+    // Every step has been tried: the draft has done its job. What failed stays in memory
+    // for "Try again"; a later visit must not run the whole carry a second time.
+    await onboardingDraft.clear();
+    carryFailed = failed;
+    // Saving outlives the page: a visitor who navigated away meanwhile stays where they went.
+    if (failed.length === 0 && !left) await goToFeed();
   }
+
+  /** Where the visitor was headed when the layout sent them here, else the account's feed:
+   *  the jobs search under the saved profile's own filters. */
+  async function goToFeed() {
+    if (returnTo) return gotoPath(returnTo);
+    const profile = profileStore.profile ?? (panel ? asProfile(profileFromPanel(panel)) : null);
+    const query = profile ? filtersToParams(filtersFromProfile(profile)).toString() : '';
+    await gotoPath(`${resolve('/jobs')}${query ? `?${query}` : ''}`);
+  }
+
+  /** Where leaving the flow goes: where the visitor was headed, else the jobs. */
+  const leaveTo = $derived(returnTo ?? resolve('/jobs'));
+
+  /** Leaving the flow at any step goes where the visitor was headed, else to the jobs. */
+  async function skip(e?: MouseEvent) {
+    e?.preventDefault();
+    left = true; // a save still in flight must not navigate after this
+    stopSearch();
+    onboardingGate.dismiss();
+    // Queued after any save in flight, and awaited: a full-page navigation would unload first.
+    await onboardingDraft.clear();
+    await gotoPath(leaveTo);
+  }
+
+  /** A guest who wants an account without a CV (to save a job, tailor, follow) goes straight to
+   *  the sign-up form and comes back to where they were headed. Marked first: the new account has
+   *  been through this page, so the layout must not route it back (see `skipAsGuest`). */
+  function skipToSignUp() {
+    onboardingGate.skipAsGuest();
+    void gotoPath(signinUrl({ returnTo: returnTo ?? resolve('/') }));
+  }
+
+  let left = false;
+  onDestroy(() => {
+    left = true;
+    ++readGen; // a read still in flight must not start searches for a page that is gone
+    stopSearch();
+  });
+
+  /** Sign-up from the results goes through the sign-in page and comes back here. The draft
+   *  is marked first: only a marked draft is carried on the way back, so a browser that
+   *  never started a sign-up from here never carries one (see `arrivalAction`). */
+  async function signUp() {
+    await persist(Date.now());
+    if (!left) await gotoPath(signinUrl({ returnTo: here }));
+  }
+
+  async function startOver() {
+    ++readGen;
+    ++roleGen;
+    stopSearch();
+    await onboardingDraft.clear();
+    file = null;
+    parse = null;
+    panel = null;
+    matches = [];
+    searched = false;
+    searchError = null;
+    roleCounts = undefined;
+    carryFailed = [];
+    inputError = null;
+    limited = false;
+    step('restart');
+  }
+
+  const started = $derived(phase === 'results' || phase === 'carrying');
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window ondragover={onDragOver} ondragleave={onDragLeave} ondrop={onDrop} />
 
-{#if !isAuthenticated()}
-  <!-- Redirecting to /signin — see the effect above. Nothing to render meanwhile, since the
-       wizard below assumes an account already exists. -->
-{:else}
-  <div class="fixed inset-0 z-50 flex flex-col bg-background">
-    <div
-      class="flex h-full w-full flex-col overflow-hidden"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Finish setting up your account"
-      {@attach focusTrap()}
+{#snippet account()}
+  {#if phase === 'carrying' && carryFailed.length > 0}
+    <div class="flex w-full flex-col gap-3 rounded-xl border border-border bg-background p-4" role="alert">
+      <p class="text-sm">{carryFailureMessage(carryFailed)}</p>
+      <div class="flex flex-wrap justify-end gap-2">
+        <Button variant="primary" onclick={() => void carry(carryFailed)}>Try again</Button>
+        <Button variant="outline" onclick={() => void goToFeed()}>Go to my feed</Button>
+      </div>
+    </div>
+  {:else if phase === 'carrying'}
+    <p class="text-sm text-muted-foreground" aria-live="polite">
+      {file ? 'Saving your CV, profile and alert…' : 'Saving your profile and alert…'}
+    </p>
+  {:else if isAuthenticated()}
+    <Button variant="cta" class="gap-1.5" onclick={() => void carry()}>
+      Save and go to my feed
+      <ArrowRight class="size-4" aria-hidden="true" />
+    </Button>
+  {:else}
+    <GuestSave onsignedin={(created) => (created ? carry() : markShown())} onotherway={() => void signUp()} />
+  {/if}
+{/snippet}
+
+{#snippet leaveLink()}
+  {#if phase !== 'carrying'}
+    <!-- eslint-disable svelte/no-navigation-without-resolve -- leaveTo is resolve('/jobs') or a checked same-site returnTo -->
+    <a
+      href={leaveTo}
+      onclick={(e) => void skip(e)}
+      class="self-center text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
     >
-      <!-- header: step dots + skip + close -->
-      <div class="flex items-center gap-3 border-b border-border px-5 py-3">
-        <div class="flex flex-1 items-center gap-1.5" aria-hidden="true">
-          {#each steps as _, i (i)}
-            <span class={['h-1 w-7 rounded-full transition-colors', i <= index ? 'bg-brand' : 'bg-border']}></span>
-          {/each}
+      {returnTo ? 'Skip for now' : 'I just want to browse jobs →'}
+    </a><!-- eslint-enable svelte/no-navigation-without-resolve -->
+  {/if}
+{/snippet}
+
+<svelte:head>
+  <title>Find jobs that fit your CV · HireMeToday</title>
+</svelte:head>
+
+{#if dragging}
+  <div
+    class="pointer-events-none fixed inset-0 z-50 flex items-center justify-center border-4 border-dashed border-brand bg-brand-muted/80"
+    aria-hidden="true"
+  >
+    <p class="flex items-center gap-2 text-lg font-semibold text-brand-strong">
+      <FileUp class="size-5" /> Drop your CV (PDF) to read it
+    </p>
+  </div>
+{/if}
+
+{#if !started}
+  <div class="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10 sm:py-16">
+    <header class="flex flex-col gap-2 text-center">
+      <h1 class="text-2xl font-semibold tracking-tight text-balance sm:text-4xl">Your matching jobs, in 30 seconds</h1>
+      <p class="text-sm text-muted-foreground text-balance sm:text-base">
+        Drop your CV, paste it, or just say what you want. No account, no form.
+      </p>
+    </header>
+
+    <Card class="p-4 sm:p-5">
+      {#if phase === 'drop'}
+        <CvDropStep
+          bind:text
+          error={inputError}
+          {limited}
+          {here}
+          {returnTo}
+          onfile={read}
+          onwords={readText}
+          onskip={skipToSignUp}
+        />
+      {:else}
+        <ReadingSteps kind={readKind} answered={readAnswered} {parse} {quick} {totalJobs} {platforms} />
+      {/if}
+    </Card>
+
+    {@render leaveLink()}
+  </div>
+{:else if panel}
+  <div class="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:py-8 lg:flex-row lg:items-start lg:gap-8">
+    <aside class="lg:sticky lg:top-20 lg:w-80 lg:shrink-0">
+      <ProfilePanel {panel} {parse} {roleCounts} {notApplied} disabled={phase === 'carrying'} onedit={edit} />
+    </aside>
+
+    <div class="flex min-w-0 flex-1 flex-col gap-6">
+      {#if phase === 'carrying' && !searched}
+        <!-- Straight back from a sign-up: no search ran, so there are no results to show. -->
+        <Card class="p-4 sm:p-5">
+          <FlowStep icon={UserRound} title="Saving to your account" state={carryFailed.length ? 'active' : 'working'}>
+            {@render account()}
+          </FlowStep>
+        </Card>
+      {:else}
+        <OnboardingResults
+          {matches}
+          {total}
+          {days}
+          {widened}
+          skills={panel.skills}
+          query={matchQuery(panel, days)}
+          {searching}
+          {searched}
+          error={searchError}
+          onretry={() => void search(true)}
+        />
+
+        <!-- One closing row under one rule: the actions on the right, starting over beside saving. -->
+        <div class="flex flex-wrap items-center justify-end gap-3 border-t border-dashed border-border pt-4">
+          {#if phase === 'results'}
+            <p class="mr-auto text-xs text-muted-foreground text-pretty">
+              {isAuthenticated()
+                ? 'Saving replaces your stored CV and search profile.'
+                : 'Free — your CV and answers come with you.'}
+            </p>
+            <Button variant="ghost" size="sm" onclick={() => void startOver()}>
+              <RotateCcw class="size-3.5" aria-hidden="true" /> Start over
+            </Button>
+          {/if}
+          {@render account()}
         </div>
-        <button
-          type="button"
-          onclick={() => void skip()}
-          disabled={saving || !loaded}
-          class="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
-        >
-          Skip
-        </button>
-        <button
-          type="button"
-          onclick={() => void leave()}
-          aria-label="Close"
-          class="flex size-8 items-center justify-center rounded-lg border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <X class="size-4" />
-        </button>
-      </div>
+      {/if}
 
-      <!-- body -->
-      <div class="no-scrollbar mx-auto min-h-0 w-full max-w-lg flex-1 overflow-y-auto px-5 py-6">
-        {#if !loaded}
-          <div class="flex items-center gap-2 py-10 text-sm text-muted-foreground">
-            <LoaderCircle class="size-4 animate-spin" aria-hidden="true" /> Getting your details…
-          </div>
-        {:else}
-          <div class="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-strong">
-            Step {index + 1} of {steps.length}
-          </div>
-          {#if currentKind === 'cv'}
-            <CvStep
-              staged={{ specializations, seniorities, skills }}
-              {onExtracted}
-              onCvUploaded={() => void waitForResumeStructure()}
-              onAdvance={() => void advance()}
-            />
-          {:else if currentKind === 'confirm'}
-            <ConfirmStep
-              {specializations}
-              {seniorities}
-              {links}
-              {linksPrefilled}
-              {cvParse}
-              onSpecializationsChange={(next) => (specializations = next)}
-              onSenioritiesChange={(next) => (seniorities = next)}
-              onLinksChange={(next) => (links = next)}
-            />
-          {:else if currentKind === 'experience'}
-            <ExperienceStep
-              value={totalYears}
-              fromCv={derivedTotalYears}
-              onChange={(years) => (totalYears = years)}
-            />
-          {:else if currentKind === 'skills'}
-            <SkillsStep {skills} onChange={(next) => (skills = next)} />
-          {:else if currentKind === 'location'}
-            <LocationStep
-              value={location}
-              derivedLocation={profileStore.profile?.derived_location}
-              onChange={(next) => (location = next)}
-            />
-          {:else if currentKind === 'money'}
-            <MoneyStep
-              {currentIncome}
-              {desiredSalary}
-              currency={moneyCurrency}
-              period={moneyPeriod}
-              onCurrentIncomeChange={(amount) => (currentIncome = amount)}
-              onDesiredSalaryChange={(amount) => (desiredSalary = amount)}
-              onCurrencyChange={(c) => (moneyCurrency = c)}
-              onPeriodChange={(p) => (moneyPeriod = p)}
-            />
-          {:else if currentKind === 'stage'}
-            <StageStep value={searchStage} onChange={(v) => (searchStage = v)} />
-          {:else if currentKind === 'challenge'}
-            <ChallengeStep
-              value={challenge}
-              note={challengeNote}
-              onChange={(v) => (challenge = v)}
-              onNoteChange={(n) => (challengeNote = n)}
-            />
-          {/if}
-        {/if}
-      </div>
-
-      <!-- footer: back / continue|finish -->
-      <div class="mx-auto w-full max-w-lg border-t border-border px-5 py-3">
-        {#if saveError}
-          <p class="mb-2 text-xs text-destructive">{saveError}</p>
-        {:else if willLoseOrphanedPicks && (currentKind === 'skills' || currentKind === 'location')}
-          <p class="mb-2 text-xs text-muted-foreground">
-            Add a specialization and a skill (on the Confirm step) to save your level/location picks — otherwise they won't be kept.
-          </p>
-        {/if}
-        <div class="flex items-center gap-3">
-          {#if index > 0}
-            <button
-              type="button"
-              onclick={back}
-              class="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <ArrowLeft class="size-4" /> Back
-            </button>
-          {/if}
-          <div class="flex-1"></div>
-          <button
-            type="button"
-            onclick={() => void advance()}
-            disabled={saving || !loaded}
-            class="inline-flex h-11 items-center gap-1.5 rounded-lg bg-brand px-6 text-sm font-semibold text-brand-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
+      {#if parse}
+        <Card class="p-4 sm:p-5">
+          <FlowStep
+            icon={Gauge}
+            title="Your CV's ATS score"
+            subtitle="How well an applicant tracking system reads it."
+            state="done"
           >
-            {#if saving}
-              <LoaderCircle class="size-4 animate-spin" aria-hidden="true" /> Saving…
-            {:else}
-              {isLast ? 'Finish' : 'Continue'} <ArrowRight class="size-4" />
-            {/if}
-          </button>
-        </div>
-      </div>
+            <AtsScorecard report={parse.report} />
+          </FlowStep>
+        </Card>
+      {/if}
+
+      {@render leaveLink()}
     </div>
   </div>
 {/if}

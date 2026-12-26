@@ -7,18 +7,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
 )
 
 // employmentRow is what Repository returns for one employment, independent of sqlc's
-// per-query row type. Each of the six employment queries below selects a different
-// column set than the full experience_employments table (period_start/period_end text
-// are gone from all of them; ListExperienceEmploymentDatesForBackfill selects only
-// those, for the backfill worker), so sqlc generates a distinct Go type per query
-// instead of the one shared db.ExperienceEmployment these used to return. One shape
-// here means employmentFromRow (store.go) has exactly one type to convert from,
-// and fakeRepo (store_test.go) needs no sqlc-generated type at all.
+// per-query row type. Each employment query selects a different column set, so sqlc
+// generates a distinct Go type per query; one shape here gives employmentFromRow (store.go)
+// a single type to convert from, and fakeRepo (store_test.go) needs no sqlc types.
 type employmentRow struct {
 	ID               uuid.UUID
 	UserID           int64
@@ -40,8 +37,7 @@ type employmentRow struct {
 
 // PeriodToColumns splits d into the two nullable columns experience_employments stores a
 // period boundary as — both invalid (NULL) for a nil date, month additionally invalid for
-// a year-only date. Exported so cmd/backfill-experience-dates, which fills these same
-// columns from parsed free text, shares this mapping instead of re-deriving it.
+// a year-only date.
 func PeriodToColumns(d *perioddate.PeriodDate) (year pgtype.Int4, month pgtype.Int2) {
 	if d == nil {
 		return year, month
@@ -224,8 +220,8 @@ func (r queriesRepository) MergeAtoms(ctx context.Context, userID int64, keepID,
 	row, err := r.q.MergeExperienceAtoms(ctx, db.MergeExperienceAtomsParams{
 		Context: a.Context, Metrics: a.Metrics, Skills: a.Skills,
 		Provenance: string(a.Provenance), KeepID: keepID, UserID: userID, LoserID: loserID,
-		KeepUpdatedAt:  pgtype.Timestamptz{Time: keepUpdatedAt, Valid: true},
-		LoserUpdatedAt: pgtype.Timestamptz{Time: loserUpdatedAt, Valid: true},
+		KeepUpdatedAt:  pgconv.Instant(keepUpdatedAt),
+		LoserUpdatedAt: pgconv.Instant(loserUpdatedAt),
 	})
 	if err != nil {
 		return db.ExperienceAtom{}, err

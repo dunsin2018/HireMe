@@ -2,13 +2,14 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // appleFake is a test transport for the Apple adapter: the listing is a POST whose page
@@ -58,12 +59,6 @@ func (f *appleFake) GetJSON(_ context.Context, url string, v any) error {
 		raw = `{"res":{}}`
 	}
 	return json.Unmarshal([]byte(raw), v)
-}
-
-func TestAppleProvider(t *testing.T) {
-	if got := NewApple(nil).Provider(); got != "apple" {
-		t.Errorf("Provider() = %q, want %q", got, "apple")
-	}
 }
 
 func TestAppleDescriptionBuildsSanitizedHTML(t *testing.T) {
@@ -217,15 +212,5 @@ func TestAppleTransportErrorFailsBoard(t *testing.T) {
 	fake := &appleFake{postFail: true}
 	if _, err := NewApple(fake).Fetch(context.Background(), CompanyEntry{Company: "Apple"}); err == nil {
 		t.Fatal("Fetch: want transport error, got nil")
-	}
-}
-
-func TestAppleRegisteredInAllAndBoardless(t *testing.T) {
-	s, ok := All(nil)["apple"]
-	if !ok {
-		t.Fatal(`All(nil)["apple"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("apple should be boardless (single company, no board id)")
 	}
 }

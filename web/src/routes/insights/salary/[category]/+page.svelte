@@ -1,10 +1,11 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import InsightsPageShell from '$lib/components/InsightsPageShell.svelte';
-  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '$lib/seo';
-  import { formatSalary, seniorityLabel } from '$lib/insights';
-  import { Table } from '$lib/ui';
+  import Seo from '#lib/components/Seo.svelte';
+  import InsightsPageShell from '#lib/components/InsightsPageShell.svelte';
+  import SalaryHistoryChart from '#lib/components/SalaryHistoryChart.svelte';
+  import { breadcrumbJsonLd, datasetJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { formatSalary, seniorityLabel } from '#lib/insights.js';
+  import { Table } from '#lib/ui/index.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -13,17 +14,15 @@
   const canonical = $derived(`${origin}/insights/salary/${data.category}`);
   // The heading is the page's own name; the title is that plus the brand suffix a
   // browser tab and a SERP need. Kept apart deliberately — one variable serving both
-  // is how "· hireme" ended up inside the <h1>.
+  // is how "· HireMeToday" ended up inside the <h1>.
   const heading = $derived(`${data.label} Salaries`);
-  const title = $derived(`${heading} · hireme`);
-  const updated = $derived(
-    new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
-  );
+  const title = $derived(`${heading} · HireMeToday`);
+  const updated = $derived(new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }));
   const jsonLd = $derived(
     jsonLdScript([
       datasetJsonLd(`${data.label} salaries`, data.intro, canonical, origin),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Insights', url: `${origin}/insights` },
         { name: `${data.label} Salaries`, url: canonical },
       ]),
@@ -46,6 +45,7 @@
   {updated}
   covered={data.covered}
 >
+  <SalaryHistoryChart rows={data.history} currentMonth={data.currentMonth} />
   {#if data.bands.length === 0}
     <p class="text-muted-foreground">No salary figures disclosed for this category yet.</p>
   {:else}

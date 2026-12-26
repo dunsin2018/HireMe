@@ -1,20 +1,22 @@
 <script lang="ts">
+  import AccountPageHeading from '#lib/components/AccountPageHeading.svelte';
   import { ArrowLeft } from '@lucide/svelte';
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { api, type SkillPulse } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { skillLabel } from '$lib/facets';
-  import { buildSkillDetailChart } from '$lib/skillDetailChart';
-  import { pickTickIndices } from '$lib/activityChart';
-  import { formatCount } from '$lib/utils';
-  import { Button } from '$lib/ui';
-  import States from '$lib/components/States.svelte';
-  import SkillDeltaBadge from '$lib/components/SkillDeltaBadge.svelte';
-  import { must } from '$lib/utils';
+  import { api, type SkillPulse } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { skillLabel } from '#lib/facets.js';
+  import { buildSkillDetailChart } from '#lib/skillDetailChart.js';
+  import { pickTickIndices } from '#lib/activityChart.js';
+  import { chartTipPosition, nearestIndexByX, nextChartIndex } from '#lib/chartKeys.js';
+  import { formatCount } from '#lib/utils.js';
+  import { Button } from '#lib/ui/index.js';
+  import States from '#lib/components/States.svelte';
+  import SkillDeltaBadge from '#lib/components/SkillDeltaBadge.svelte';
+  import { must } from '#lib/utils.js';
   import { messages } from './messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { format, plural, t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { format, plural, t } from '#lib/i18n/t.js';
 
   // One skill's full retained history, zoomed in from the /my/market-pulse card
   // grid. Reuses the same GET /me/market-pulse call (already returns every
@@ -53,24 +55,35 @@
   let tipY = $state(0);
   const hoveredPoint = $derived(hovered === null || !model ? null : (model.points[hovered] ?? null));
 
-  // Nearest-point-by-x rather than a slot-index formula: the series is short
-  // (≤26 points) so an O(n) scan is trivial, and it stays correct regardless
-  // of how the chart module spaces points.
+  let chartEl = $state<HTMLDivElement | null>(null);
+  let valuesEl = $state<HTMLUListElement | null>(null);
+
+  function showPoint(i: number) {
+    if (!model) return;
+    const point = model.points[i];
+    if (!point) return;
+    hovered = i;
+    if (!chartEl) return;
+    const tip = chartTipPosition(chartEl, point.x / model.width);
+    tipX = tip.x;
+    tipY = tip.y;
+  }
+
+  function onValueKey(e: KeyboardEvent) {
+    if (!model) return;
+    const i = nextChartIndex(e.key, hovered, model.points.length);
+    if (i === null) return;
+    e.preventDefault();
+    showPoint(i);
+    valuesEl?.querySelectorAll('button')[i]?.focus();
+  }
+
   function onMove(e: PointerEvent) {
     if (!model || model.points.length === 0) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     if (rect.width === 0) return;
     const vbX = ((e.clientX - rect.left) / rect.width) * model.width;
-    let nearest = 0;
-    let nearestDist = Infinity;
-    model.points.forEach((p, i) => {
-      const d = Math.abs(p.x - vbX);
-      if (d < nearestDist) {
-        nearestDist = d;
-        nearest = i;
-      }
-    });
-    hovered = nearest;
+    hovered = nearestIndexByX(model.points, vbX);
     tipX = e.clientX - rect.left;
     tipY = e.clientY - rect.top;
   }
@@ -103,11 +116,13 @@
   <p class="py-12 text-center text-sm text-muted-foreground">{s.signedOut}</p>
 {:else}
   <div class="flex flex-col gap-4">
+    <AccountPageHeading>{label}</AccountPageHeading>
     <a
       href={resolve('/my/market-pulse')}
       class="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
     >
-      <ArrowLeft class="size-4" /> {s.backLink}
+      <ArrowLeft class="size-4" />
+      {s.backLink}
     </a>
 
     {#if status === 'loading'}
@@ -125,7 +140,6 @@
     {:else}
       <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 class="text-2xl font-semibold tracking-tight">{label}</h1>
           <div class="mt-1 flex items-baseline gap-2">
             <span class="text-3xl font-semibold tabular-nums">{skill.open_count}</span>
             <span class="text-sm text-muted-foreground">{plural(locale(), skill.open_count, s.openRoles)}</span>
@@ -138,6 +152,7 @@
         class="relative rounded-lg border border-border p-4"
         role="img"
         aria-label={format(s.demandAriaLabel, { label })}
+        bind:this={chartEl}
         onpointermove={onMove}
         onpointerleave={() => (hovered = null)}
       >
@@ -183,13 +198,7 @@
           {#each ticks as i (i)}
             {@const p = model.points[i]}
             {#if p}
-              <text
-                x={p.x}
-                y={model.baselineY + 16}
-                text-anchor="middle"
-                class="fill-muted-foreground"
-                font-size="11"
-              >
+              <text x={p.x} y={model.baselineY + 16} text-anchor="middle" class="fill-muted-foreground" font-size="11">
                 {shortDate(p.weekStart)}
               </text>
             {/if}
@@ -209,6 +218,21 @@
           </div>
         {/if}
       </div>
+      <ul class="sr-only" bind:this={valuesEl}>
+        {#each model.points as p, i (p.weekStart)}
+          <li>
+            <button
+              type="button"
+              tabindex={i === (hovered ?? 0) ? 0 : -1}
+              onfocus={() => showPoint(i)}
+              onkeydown={onValueKey}
+            >
+              {fullDate(p.weekStart)}: {p.openCount.toLocaleString()}
+              {plural(locale(), p.openCount, s.openRoles)}
+            </button>
+          </li>
+        {/each}
+      </ul>
 
       {#if model.points.length === 1}
         <p class="text-center text-xs text-muted-foreground">

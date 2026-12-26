@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -11,8 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // The reindex feed deliberately includes closed jobs: open ones are upserted as
@@ -73,31 +75,39 @@ func TestSplitJobs_PrivateJobsAreDeletedNotIndexed(t *testing.T) {
 	}
 }
 
-// A job whose category neither the title dictionary nor the LLM ever resolved must not
-// be indexed, and is deleted so a stale pre-rule copy leaves the index (see
-// search.CategoryUnresolved and internal/search/AGENTS.md).
-func TestSplitJobs_CategoryUnresolvedDeletedNotIndexed(t *testing.T) {
-	categorized := db.Job{ID: 1, Title: "Backend Engineer", PublicSlug: "backend-x", Category: "backend", Description: "<p>Build things.</p>"}
-	unresolved := db.Job{ID: 2, Title: "Overnight Stocking", PublicSlug: "stocking-x"}
-	llmOther := db.Job{ID: 3, Title: "Mystery Role", PublicSlug: "mystery-x",
+// A job no category resolved is indexed under the residual "other" bucket (#4412); a resolved
+// category is kept, and a job with no body is still withheld.
+func TestSplitJobs_UncategorizedIndexedAsOther(t *testing.T) {
+	body := "<p>Stock shelves overnight.</p>"
+	categorized := db.Job{ID: 1, Title: "Electrician", PublicSlug: "elec-x", Category: "skilled_trades", Description: body}
+	unresolved := db.Job{ID: 2, Title: "Overnight Stocking", PublicSlug: "stocking-x", Description: body}
+	llmOther := db.Job{ID: 3, Title: "Mystery Role", PublicSlug: "mystery-x", Description: body,
 		Enrichment: []byte(`{"category":"other"}`)}
+	techNoCategory := db.Job{ID: 4, Title: "Platform Wrangler", PublicSlug: "wrangler-x", Description: body,
+		IsTech: pgtype.Bool{Valid: true, Bool: true}}
+	bodiless := db.Job{ID: 5, Title: "Overnight Stocking", PublicSlug: "stocking-y"}
 
-	docs, deleteIDs, err := splitJobs([]db.Job{categorized, unresolved, llmOther}, nil, nil, time.Now())
+	docs, deleteIDs, err := splitJobs([]db.Job{categorized, unresolved, llmOther, techNoCategory, bodiless}, nil, nil, time.Now())
 	if err != nil {
 		t.Fatalf("splitJobs: %v", err)
 	}
-	if len(docs) != 1 || docs[0].ID != 1 {
-		t.Fatalf("docs = %+v, want only the categorized job", docs)
+	got := map[int64]string{}
+	for _, d := range docs {
+		got[d.ID] = d.Enrichment.Category
 	}
-	if got, want := deleteIDs, []int64{2, 3}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("deleteIDs = %v, want %v", got, want)
+	want := map[int64]string{1: "skilled_trades", 2: "other", 3: "other", 4: "other"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("indexed categories = %v, want %v", got, want)
+	}
+	if !reflect.DeepEqual(deleteIDs, []int64{5}) {
+		t.Fatalf("deleteIDs = %v, want [5] (no body)", deleteIDs)
 	}
 }
 
 // A posting whose detail fetch never landed carries a title and nothing under it. It is a
 // legitimate row (a later crawl can still hydrate it) but not a listing anyone can read, so it
 // is kept out of the index and deleted from it — and re-enters by itself once the body arrives.
-// Markup with no words in it counts as empty. hireme#1866.
+// Markup with no words in it counts as empty. HireMe#1866.
 func TestSplitJobs_BodylessJobsDeletedNotIndexed(t *testing.T) {
 	readable := db.Job{ID: 1, Title: "Backend Engineer", PublicSlug: "backend-x",
 		Category: "backend", Description: "<p>Build things.</p>"}
@@ -117,6 +127,40 @@ func TestSplitJobs_BodylessJobsDeletedNotIndexed(t *testing.T) {
 	}
 }
 
+// A crawled posting its source has not shown for longer than search.UnseenWindow leaves the
+// index — the safety net for a board whose failing crawl never swept it — while a source no
+// adapter re-crawls (telegram) and a source whose unseen reading is not evidence (adzuna,
+// judged by its own liveness probe) keep theirs.
+func TestSplitJobs_UnseenPostingsDeletedNotIndexed(t *testing.T) {
+	now := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	stale := pgtype.Timestamptz{Time: now.Add(-search.UnseenWindow - time.Hour), Valid: true}
+	fresh := pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true}
+	job := func(id int64, source string, seen pgtype.Timestamptz) db.Job {
+		return db.Job{ID: id, Source: source, Title: "Backend Engineer", PublicSlug: fmt.Sprintf("j-%d", id),
+			Category: "backend", Description: "<p>Build things.</p>", LastSeenAt: seen}
+	}
+
+	docs, deleteIDs, err := splitJobs([]db.Job{
+		job(1, "greenhouse", fresh),
+		job(2, "greenhouse", stale),
+		job(3, "telegram", stale),
+		job(4, "adzuna", stale),
+	}, nil, nil, now)
+	if err != nil {
+		t.Fatalf("splitJobs: %v", err)
+	}
+	var indexed []int64
+	for _, d := range docs {
+		indexed = append(indexed, d.ID)
+	}
+	if want := []int64{1, 3, 4}; !reflect.DeepEqual(indexed, want) {
+		t.Fatalf("indexed = %v, want %v", indexed, want)
+	}
+	if want := []int64{2}; !reflect.DeepEqual(deleteIDs, want) {
+		t.Fatalf("deleteIDs = %v, want %v", deleteIDs, want)
+	}
+}
+
 // A canonical row's document is widened with the geography of every open row it REPRESENTS —
 // its duplicate closure — so a collapsed multi-country role stays findable by every country the
 // rows it hides are open in.
@@ -132,11 +176,11 @@ func TestSplitJobs_CanonGetsClosureGeoUnion(t *testing.T) {
 		Countries:   []string{"de"}, Regions: []string{"eu"}, Cities: []string{"München"},
 		Category: "backend", Description: "<p>Build things.</p>",
 	}
-	geo := func(ownerID int64) ([]string, []string, []string) {
+	geo := func(ownerID int64) jobview.ClosureGeo {
 		if ownerID == 1 {
-			return []string{"at", "de", "pl"}, []string{"eu"}, []string{"München", "Wien"}
+			return jobview.ClosureGeo{Countries: []string{"at", "de", "pl"}, Regions: []string{"eu"}, Cities: []string{"München", "Wien"}, Metros: []string{"Munich (DE)", "Vienna (AT)"}}
 		}
-		return nil, nil, nil
+		return jobview.ClosureGeo{}
 	}
 
 	docs, _, err := splitJobs([]db.Job{canon}, nil, geo, time.Now())
@@ -152,6 +196,9 @@ func TestSplitJobs_CanonGetsClosureGeoUnion(t *testing.T) {
 	if got, want := docs[0].Cities, []string{"München", "Wien"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("cities = %v, want closure union %v", got, want)
 	}
+	if got, want := docs[0].Metros, []string{"Munich (DE)", "Vienna (AT)"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("metros = %v, want closure union %v", got, want)
+	}
 }
 
 // A row the closure query left out (it represents nobody) keeps its own geography. The lookup
@@ -164,7 +211,7 @@ func TestSplitJobs_ClosureMissLeavesGeographyAlone(t *testing.T) {
 		Countries:   []string{"de"}, Regions: []string{"eu"}, Cities: []string{"München"},
 		Category: "backend", Description: "<p>Build things.</p>",
 	}
-	geo := func(int64) ([]string, []string, []string) { return nil, nil, nil }
+	geo := func(int64) jobview.ClosureGeo { return jobview.ClosureGeo{} }
 
 	docs, _, err := splitJobs([]db.Job{solo}, nil, geo, time.Now())
 	if err != nil {
@@ -228,7 +275,7 @@ func TestReindexFull_PushesOpenDocsThenPromotes(t *testing.T) {
 	reader := &fakePageReader{pages: map[int64][]db.Job{0: page}}
 
 	f := &fakeRebuilder{}
-	indexed, skipped, err := reindexFull(context.Background(), reader, f, nil, nil, time.Now())
+	indexed, skipped, err := reindexFull(context.Background(), reader, f, nil, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatalf("reindexFull: %v", err)
 	}
@@ -254,7 +301,7 @@ func TestReindexFull_CleansUpOnAbort(t *testing.T) {
 	reader := &fakePageReader{pages: map[int64][]db.Job{0: {{ID: 1, Title: "A", PublicSlug: "a", Category: "backend", Description: "<p>Build things.</p>"}}}}
 	f := &fakeRebuilder{pushErr: errors.New("push boom")}
 
-	_, _, err := reindexFull(context.Background(), reader, f, nil, nil, time.Now())
+	_, _, err := reindexFull(context.Background(), reader, f, nil, nil, nil, nil, time.Now())
 	if err == nil {
 		t.Fatal("expected reindexFull to return the push error")
 	}
@@ -272,7 +319,7 @@ func TestReindexFull_NoCleanupOnSuccess(t *testing.T) {
 	reader := &fakePageReader{pages: map[int64][]db.Job{0: {{ID: 1, Title: "A", PublicSlug: "a", Category: "backend", Description: "<p>Build things.</p>"}}}}
 	f := &fakeRebuilder{}
 
-	if _, _, err := reindexFull(context.Background(), reader, f, nil, nil, time.Now()); err != nil {
+	if _, _, err := reindexFull(context.Background(), reader, f, nil, nil, nil, nil, time.Now()); err != nil {
 		t.Fatalf("reindexFull: %v", err)
 	}
 	if slices.Contains(f.calls, "cleanup") {
@@ -295,7 +342,7 @@ func TestReindexFull_SkipsCorruptedRowAndPromotes(t *testing.T) {
 	}
 
 	f := &fakeRebuilder{}
-	indexed, skipped, err := reindexFull(context.Background(), reader, f, nil, nil, time.Now())
+	indexed, skipped, err := reindexFull(context.Background(), reader, f, nil, nil, nil, nil, time.Now())
 	if err != nil {
 		t.Fatalf("reindexFull: %v", err)
 	}

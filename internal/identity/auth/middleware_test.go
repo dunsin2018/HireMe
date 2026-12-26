@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,8 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // protectedApp mounts a single route behind RequireAuth that echoes the user id
@@ -117,7 +118,7 @@ func TestRequireAuth_RejectsUnauthorized(t *testing.T) {
 
 type errVersions struct{ err error }
 
-func (e errVersions) GetUserTokenVersion(_ context.Context, _ int64) (int32, error) {
+func (e errVersions) ResolveSessionVersion(_ context.Context, _ db.ResolveSessionVersionParams) (int32, error) {
 	return 0, e.err
 }
 

@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
+  import { messages } from './FacetSection.messages';
+  import type { Snippet } from 'svelte';
   import { X } from '@lucide/svelte';
-  import { dynamicLabel, dynamicOptions, reportedCount, type FacetDef, type FacetOption, type FacetStore } from '$lib/facets';
-  import type { FacetCounts } from '$lib/types';
+  import { dynamicLabel, type FacetDef, type FacetOption, type FacetStore } from '#lib/facets.js';
+  import { dynamicOptions, reportedCount } from '#lib/facetOptions.js';
+  import type { FacetCounts } from '#lib/types.js';
   import PillGroup from './PillGroup.svelte';
   import RemoteSearchSelect from './RemoteSearchSelect.svelte';
   import SearchSelect from './SearchSelect.svelte';
@@ -13,8 +18,23 @@
   // toggles a non-excludable one (off ↔ include). All state lives in the store, keyed
   // by the facet's param. `counts` carries the live facet distribution that drives
   // dynamic (open-vocabulary) selects.
-  let { def, store, counts, expand = false }: { def: FacetDef; store: FacetStore; counts?: FacetCounts | null; expand?: boolean } = $props();
+  // `empty`, when given, replaces a select's "Nothing found" (see SearchSelect).
+  let {
+    def,
+    store,
+    counts,
+    expand = false,
+    empty,
+  }: {
+    def: FacetDef;
+    store: FacetStore;
+    counts?: FacetCounts | null;
+    expand?: boolean;
+    empty?: Snippet<[string]>;
+  } = $props();
 
+  const prompts: Partial<Record<string, string>> = $derived(t(messages, locale()));
+  const placeholder = $derived(def.placeholder ? prompts[def.param] : undefined);
   const st = $derived(store.facet(def.param));
   const total = $derived(st.include.length + st.exclude.length);
   // Excludable facets cycle through the exclude state; the rest only toggle include.
@@ -26,7 +46,8 @@
   // values absent from the current distribution are still listed so they stay
   // removable.
   const selectOptions = $derived.by((): FacetOption[] => {
-    if (def.dynamic) return dynamicOptions(def.param, counts?.facets?.[def.param] ?? {}, [...st.include, ...st.exclude]);
+    if (def.dynamic)
+      return dynamicOptions(def.param, counts?.facets?.[def.param] ?? {}, [...st.include, ...st.exclude]);
     const dist = counts?.facets?.[def.param];
     const base = def.options ?? [];
     return dist ? base.map((o) => ({ ...o, count: reportedCount(dist[o.value] ?? 0) })) : base;
@@ -58,7 +79,7 @@
         onclick={() => store.clearFacet(def.param)}
         title="Clear {def.label}"
         aria-label="Clear {def.label}"
-        class="flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        class="relative flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-0.5 hover:bg-accent hover:text-foreground"
       >
         <X class="size-3.5" />
       </button>
@@ -79,20 +100,21 @@
       include={st.include}
       exclude={st.exclude}
       excludable={def.excludable}
-      placeholder={def.placeholder}
+      {placeholder}
       cap={def.cap}
       searchAliases={def.searchAliases}
       techIcons={def.techIcons}
       entityLogos={def.entityLogos}
       {onToggle}
       {expand}
+      {empty}
     />
   {:else if def.control === 'remote' && def.remote}
     <RemoteSearchSelect
       search={def.remote}
       include={st.include}
       exclude={st.exclude}
-      placeholder={def.placeholder}
+      {placeholder}
       {onToggle}
       fallbackLabel={(v) => dynamicLabel(def.param, v)}
       {expand}
@@ -102,7 +124,7 @@
       tokens={st.include}
       onAdd={(v) => store.add(def.param, v)}
       onRemove={(v) => store.remove(def.param, v)}
-      placeholder={def.placeholder}
+      {placeholder}
     />
   {/if}
 </div>

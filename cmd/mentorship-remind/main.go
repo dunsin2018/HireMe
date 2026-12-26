@@ -1,57 +1,53 @@
 // Command mentorship-remind sends the reminders a booked mentorship session is due.
 // Schedule it every few minutes.
 //
-// For each offset in mentorship.ReminderOffsets — 24 hours and 1 hour — it takes the
-// confirmed sessions starting within that window and not yet reminded at it, CLAIMS each
-// reminder, and sends only the ones it won. The order is the design: a worker that sends
-// first and records afterwards sends twice whenever the second step fails, and on a
-// several-minute schedule "whenever" is often.
+// For each offset in mentorship.ReminderOffsets it takes the confirmed sessions starting
+// within that window and not yet reminded at it, CLAIMS each reminder, and sends only the
+// ones it won. Claim before send: sending first sends twice whenever recording fails.
 //
-// A session that has already STARTED is never reminded about. "Your session starts in an
-// hour", delivered afterwards, is worse than silence, so a run that arrives late does
-// nothing rather than catching up. That predicate lives in the query, not here.
+// A session that has already started is never reminded about, so a late run does nothing
+// rather than catching up. That predicate lives in the query, not here.
 //
-// A per-session delivery failure is counted and stepped over — one unreachable mailbox
-// must not cost everybody else their reminder. The run exits non-zero only when it could
-// not read the work at all.
+// A per-session delivery failure is counted and stepped over. The run exits non-zero only
+// when it could not read the work at all.
 //
-// Needs DATABASE_URL and the mail configuration. Without a mail transport it is a no-op
-// that never opens the pool, which is both how this ships before SES is wired and what
-// rolling it back looks like — and it must not merely skip SENDING, because claiming a
-// reminder it cannot deliver would mark it sent forever.
+// Needs DATABASE_URL and the mail configuration. Without a mail transport it is a no-op that
+// never opens the pool: it must not merely skip sending, because claiming a reminder it
+// cannot deliver would mark it sent forever.
+//
+// A second pass handles buddy mock interviews (buddy.SendDueMockReminders) with the same
+// offsets, windows and claim order. A failure in one pass does not skip the other, and the
+// run exits non-zero if either could not read its work.
 package main
 
 import (
 	"context"
 	"log"
-	"os"
-	"strconv"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/mentorship"
-	"github.com/dunsin2018/HireMe/internal/platform/config"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/engage/bookinglink"
+	"github.com/strelov1/freehire/internal/engage/buddy"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/mentorship"
+	"github.com/strelov1/freehire/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
-// maxPerRunDefault bounds one run per offset, so a backlog cannot turn a Type=oneshot
-// unit into a run that outlives its own timer — systemd will not start a second instance
-// while the first is active, so an unbounded run silently skips firings.
-//
-// Nothing is lost to the bound: what it does not reach this run is still due next run,
-// and the offsets are hours wide.
+// maxPerRunDefault bounds one run per offset: systemd will not start a second instance while
+// the first is active, so an unbounded run silently skips firings. Nothing is lost to the
+// bound; what it does not reach is still due next run, and the offsets are hours wide.
 const maxPerRunDefault = 500
 
-func main() { worker.Main(run) }
+func main() { worker.Main(run, emailnotify.HoldKeys("mentorship-remind")...) }
 
 func run() int {
-	// Gate before Bootstrap, not after. With no mail transport there is nothing to send,
-	// and an unconfigured deployment must run without touching the database at all —
-	// which also means it cannot claim a reminder it could never deliver.
+	// Gate before Bootstrap: an unconfigured deployment must not touch the database, so it
+	// cannot claim a reminder it could never deliver.
 	cfg := config.Load()
 	if cfg.NotifyEmailFrom == "" || cfg.AWSRegion == "" {
 		log.Print("mentorship-remind: no mail transport configured, nothing to send")
-		return 0
+		return worker.Skip("AWS_REGION+NOTIFY_EMAIL_FROM")
 	}
 
 	ctx, _, pool, cleanup, err := worker.Bootstrap(context.Background())
@@ -66,40 +62,56 @@ func run() int {
 		log.Printf("mentorship-remind: mail transport: %v", err)
 		return 1
 	}
+	sender = sender.WithSendingBreaker()
 
+	q := db.New(pool)
 	svc := mentorship.New(
-		mentorship.NewQueriesRepository(db.New(pool), pool),
+		mentorship.NewQueriesRepository(q, pool),
 		mentorship.Config{
 			Notifier: mentorship.NewMailNotifier(sender, cfg.NotifyEmailFrom,
 				cfg.FrontendOrigin+"/my/sessions"),
 		},
 	)
+	// The buddy pass needs no messaging core: reminders never start a conversation.
+	buddyRepo := buddy.NewQueriesRepository(q, pool)
+	mocks := buddy.NewMockService(buddy.New(buddyRepo, nil), buddyRepo,
+		buddy.NewMockMailNotifier(q, sender, cfg.NotifyEmailFrom, cfg.FrontendOrigin))
 
-	stats, err := svc.SendDueReminders(ctx, maxPerRun())
+	exit := 0
+	stats, err := svc.SendDueReminders(ctx, worker.EnvInt32OrDefault("MENTORSHIP_REMIND_MAX_PER_RUN", maxPerRunDefault))
 	if err != nil {
 		log.Printf("mentorship-remind: %v", err)
-		return 1
+		exit = 1
+	} else {
+		log.Printf("mentorship-remind: sent=%d failed=%d", stats.Sent, stats.Failed)
 	}
-	log.Printf("mentorship-remind: sent=%d failed=%d", stats.Sent, stats.Failed)
-	return 0
-}
-
-// maxPerRun reads the per-run bound.
-//
-// A set-but-unreadable value falls back and says so rather than failing the run: this runs
-// unattended every few minutes, where failing hard would stop reminding everybody for as
-// long as nobody reads systemctl — a bad trade for a typo in a batch size. The one-off
-// backfill passes make the opposite choice, and for the opposite reason: they run once
-// under an operator's eye. cmd/discord-sync and cmd/billing-sync choose as this does.
-func maxPerRun() int32 {
-	raw := os.Getenv("MENTORSHIP_REMIND_MAX_PER_RUN")
-	if raw == "" {
-		return maxPerRunDefault
+	mockStats, err := mocks.SendDueMockReminders(ctx, worker.EnvInt32OrDefault("MENTORSHIP_REMIND_MAX_PER_RUN", maxPerRunDefault))
+	if err != nil {
+		log.Printf("mentorship-remind: buddy mocks: %v", err)
+		exit = 1
+	} else {
+		log.Printf("mentorship-remind: buddy mocks sent=%d failed=%d", mockStats.Sent, mockStats.Failed)
 	}
-	n, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || n <= 0 {
-		log.Printf("mentorship-remind: MENTORSHIP_REMIND_MAX_PER_RUN=%q is not a positive number that fits a batch size — keeping %d", raw, maxPerRunDefault)
-		return maxPerRunDefault
+	// Booking-link notices to recruiters: the confirmation of a booking, and the candidate's
+	// cancellation. They wait for this worker because it holds the mail transport; the
+	// calendar side of a cancellation is the interview-schedule worker's, which holds Google.
+	// The link's token is derived from the API's JWT_SECRET, and a notice re-derives it: with
+	// a different or missing secret it would rehash the link under a key of its own, and the
+	// URL the candidate shared would stop resolving. So this pass waits for the secret, and
+	// the reminder passes above are not held by it.
+	if len(cfg.JWTSecret) < 32 {
+		log.Print("mentorship-remind: JWT_SECRET is too short for booking links, their notices wait")
+		return exit
 	}
-	return int32(n)
+	bookings := bookinglink.New(
+		bookinglink.NewQueriesRepository(q, pool), plan.NewStore(q, pool, plan.ConfigFromEnv()), []byte(cfg.JWTSecret), nil)
+	if err := bookinglink.RunNotices(ctx, bookinglink.NewNoticeQueries(q), bookinglink.NewMailer(
+		sender, cfg.NotifyEmailFrom, cfg.FrontendOrigin,
+		func(linkID int64) (string, bool, error) { return bookings.TokenForLink(ctx, linkID) },
+		bookings.ManageToken,
+	), maxPerRunDefault); err != nil {
+		log.Printf("mentorship-remind: booking links: %v", err)
+		exit = 1
+	}
+	return exit
 }

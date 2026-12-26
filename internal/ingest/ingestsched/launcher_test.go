@@ -11,10 +11,10 @@ import (
 
 func newTestLauncher(rec *recordedExec) SystemdLauncher {
 	return SystemdLauncher{
-		IngestBinary: "/opt/hireme/src/hire-current/ingest",
-		WorkingDir:   "/opt/hireme/src/hire-current",
-		EnvFile:      "/opt/hireme/.env",
-		RunAs:        "hireme",
+		IngestBinary: "/opt/HireMe/src/hire-current/ingest",
+		WorkingDir:   "/opt/HireMe/src/hire-current",
+		EnvFile:      "/opt/HireMe/.env",
+		RunAs:        "HireMe",
 		exec:         rec.run,
 	}
 }
@@ -72,6 +72,12 @@ func TestLaunchCarriesTheRunsOwnTimeout(t *testing.T) {
 	if got, ok := argValue(rec.args, "--property=TimeoutStartSec"); !ok || got != "4500" {
 		t.Errorf("TimeoutStartSec = %q (found=%v), want 4500", got, ok)
 	}
+	// The run is told the same number, so cmd/ingest can stop its crawl a reserve short of
+	// the kill and still sweep; a missing or different value would plan around a deadline
+	// systemd does not enforce.
+	if !slices.Contains(rec.args, "--setenv=INGEST_RUN_TIMEOUT_SECONDS=4500") {
+		t.Errorf("args %v carry no --setenv=INGEST_RUN_TIMEOUT_SECONDS=4500", rec.args)
+	}
 }
 
 // --no-block is what lets a crawl outlive the tick that started it, which is the entire
@@ -120,7 +126,7 @@ func TestLaunchFreesAHeldUnitNameFirst(t *testing.T) {
 	if first.name != "systemctl" || !slices.Contains(first.args, "reset-failed") {
 		t.Errorf("first command = %s %v, want systemctl reset-failed", first.name, first.args)
 	}
-	if !slices.Contains(first.args, "hireme-ingest-run-geekjob.service") {
+	if !slices.Contains(first.args, "HireMe-ingest-run-geekjob.service") {
 		t.Errorf("reset-failed args %v do not name the unit about to be launched", first.args)
 	}
 	if rec.calls[1].name != "systemd-run" {
@@ -131,7 +137,7 @@ func TestLaunchFreesAHeldUnitNameFirst(t *testing.T) {
 // Tidying up must never stop a launch: a unit that does not exist is the NORMAL case, and
 // `systemctl reset-failed` answering non-zero for it says nothing about the crawl.
 func TestLaunchProceedsWhenTheNameWasNotHeld(t *testing.T) {
-	rec := &recordedExec{err: errors.New("Unit hireme-ingest-run-geekjob.service not loaded.")}
+	rec := &recordedExec{err: errors.New("Unit HireMe-ingest-run-geekjob.service not loaded.")}
 	l := newTestLauncher(rec)
 
 	err := l.Launch(context.Background(), Run{
@@ -227,10 +233,10 @@ func TestLaunchDropsToTheUnprivilegedServiceAccount(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 
-	if got, ok := argValue(rec.args, "--uid"); !ok || got != "hireme" {
-		t.Errorf("--uid = %q (found=%v), want hireme", got, ok)
+	if got, ok := argValue(rec.args, "--uid"); !ok || got != "HireMe" {
+		t.Errorf("--uid = %q (found=%v), want HireMeToday", got, ok)
 	}
-	if got, ok := argValue(rec.args, "--property=EnvironmentFile"); !ok || got != "/opt/hireme/.env" {
+	if got, ok := argValue(rec.args, "--property=EnvironmentFile"); !ok || got != "/opt/HireMe/.env" {
 		t.Errorf("EnvironmentFile = %q (found=%v)", got, ok)
 	}
 }
@@ -281,5 +287,79 @@ func TestLaunchRefusesAnUnsafeOrUnknownProviderKey(t *testing.T) {
 		if rec.name != "" {
 			t.Errorf("Launch(%q) executed %q %v; nothing must run", provider, rec.name, rec.args)
 		}
+	}
+}
+
+// A knob that must be enabled one provider at a time (BODY_REFRESH_DAYS costs a detail
+// request per re-read posting against a fleet that is already the host's bottleneck) has
+// nowhere to go in the shared file every run reads. Each run therefore also reads its
+// provider's own file — after the shared one, so a value there wins — and the leading "-"
+// is what keeps a provider WITHOUT such a file launching exactly as before.
+func TestLaunchReadsTheProvidersOwnEnvironmentFileAfterTheSharedOne(t *testing.T) {
+	rec := &recordedExec{}
+	l := newTestLauncher(rec)
+
+	if err := l.Launch(context.Background(), Run{
+		Provider: "successfactors", Shard: 1, Shards: 1, RunTimeout: DefaultRunTimeout,
+	}); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+
+	var files []string
+	for _, a := range rec.args {
+		if v, ok := strings.CutPrefix(a, "--property=EnvironmentFile="); ok {
+			files = append(files, v)
+		}
+	}
+	want := []string{"/opt/HireMe/.env", "-/opt/HireMe/ingest-env/successfactors.env"}
+	if !slices.Equal(files, want) {
+		t.Errorf("EnvironmentFile properties = %q, want %q", files, want)
+	}
+}
+
+// The shared file may itself be marked optional; that "-" belongs to systemd, not to the
+// directory the provider file is looked up in, and "--/opt/..." would fail every launch.
+func TestLaunchProviderEnvironmentFileIgnoresAnOptionalSharedFileMarker(t *testing.T) {
+	rec := &recordedExec{}
+	l := newTestLauncher(rec)
+	l.EnvFile = "-/opt/HireMe/.env"
+
+	if err := l.Launch(context.Background(), Run{
+		Provider: "successfactors", Shard: 1, Shards: 1, RunTimeout: DefaultRunTimeout,
+	}); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if !slices.Contains(rec.args, "--property=EnvironmentFile=-/opt/HireMe/ingest-env/successfactors.env") {
+		t.Errorf("provider environment file not derived from the unmarked path: %q", rec.args)
+	}
+}
+
+// Without a slice the run lands in system.slice, outside any quota set on the static crawl
+// units' slice; with one, systemd-run must be told so, before the command it runs.
+func TestLaunchPlacesRunInConfiguredSlice(t *testing.T) {
+	run := Run{Provider: "greenhouse", Shard: 1, Shards: 2, RunTimeout: 3000 * time.Second}
+
+	rec := &recordedExec{}
+	if err := newTestLauncher(rec).Launch(context.Background(), run); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if got, ok := argValue(rec.args, "--slice"); ok {
+		t.Errorf("unset Slice passed --slice=%q, want no flag", got)
+	}
+
+	rec = &recordedExec{}
+	l := newTestLauncher(rec)
+	l.Slice = "system-HireMe\\x2dingest.slice"
+	if err := l.Launch(context.Background(), run); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	got, ok := argValue(rec.args, "--slice")
+	if !ok || got != l.Slice {
+		t.Errorf("--slice = %q (found=%v), want %q", got, ok, l.Slice)
+	}
+	sliceAt := slices.Index(rec.args, "--slice="+l.Slice)
+	binaryAt := slices.Index(rec.args, l.IngestBinary)
+	if binaryAt < 0 || sliceAt > binaryAt {
+		t.Errorf("--slice at %d, binary at %d in %v: systemd-run options must precede the command", sliceAt, binaryAt, rec.args)
 	}
 }

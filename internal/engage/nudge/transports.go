@@ -2,81 +2,60 @@ package nudge
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"fmt"
 	"html"
 	"html/template"
-	"strconv"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
-	"github.com/dunsin2018/HireMe/internal/engage/notify"
-	"github.com/dunsin2018/HireMe/internal/engage/telegramnotify"
+	"github.com/strelov1/freehire/internal/engage/batchnotify"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/mailtpl"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/engage/telegramnotify"
 )
 
-// senderName is the display name on these mails: they are the product speaking,
-// not a person, so a message list should say so.
-const senderName = "hireme"
-
-// Compile-time proof the transports satisfy the engine's Notifier seam.
-var (
-	_ Notifier = (*TelegramNotifier)(nil)
-	_ Notifier = (*EmailNotifier)(nil)
-)
-
-// TelegramNotifier delivers a nudge as a Telegram HTML message, reusing the
-// telegramnotify Bot API client. Every link stays on-platform: the tracking board
-// for kinds about the application (follow-up, interview-prep), the job's own page
-// for job-closed — there is nothing left to track on the board for a listing that
-// just closed, but the posting itself (and whatever the candidate captured from it)
-// is still worth a look.
-type TelegramNotifier struct {
-	client *telegramnotify.Client
-	origin string
-}
+// TelegramNotifier delivers a nudge as a Telegram HTML message. Every link stays
+// on-platform: the tracking board for application kinds, the job's own page for
+// job-closed (nothing is left to track for a closed listing). The send itself is
+// the shared batchnotify.Telegram; this package owns only the copy.
+type TelegramNotifier = batchnotify.Telegram[Message]
 
 // NewTelegramNotifier builds a TelegramNotifier sending through client, with links
-// rooted at origin (the frontend origin).
+// rooted at origin (the frontend origin). A 403 is translated to ErrRecipientGone
+// (telegramnotify.SendToChat) so the runner unlinks the chat instead of retrying a
+// send that cannot land.
 func NewTelegramNotifier(client *telegramnotify.Client, origin string) *TelegramNotifier {
-	return &TelegramNotifier{client: client, origin: strings.TrimRight(origin, "/")}
+	return batchnotify.NewTelegram(client, newTelegramCopy(origin).render)
 }
 
-// Send renders the nudge and posts it to the chat encoded in dest. The channel
-// argument is ignored — this notifier only serves the telegram channel.
-// A 403 is translated to ErrRecipientGone, this engine's vocabulary for a chat
-// permanently closed to us, so the runner unlinks it instead of retrying a send
-// that cannot land. Same translation the digest and reminder notifiers do.
-func (n *TelegramNotifier) Send(ctx context.Context, _ string, dest, kind string, ms []Message) error {
-	if len(ms) == 0 {
-		return nil
-	}
-	chatID, err := strconv.ParseInt(dest, 10, 64)
-	if err != nil {
-		return fmt.Errorf("nudge: invalid telegram chat id %q: %w", dest, err)
-	}
-	err = n.client.SendMessage(ctx, chatID, n.render(kind, ms))
-	if errors.Is(err, telegramnotify.ErrChatUnreachable) {
-		return fmt.Errorf("%w: %w", ErrRecipientGone, err)
-	}
-	return err
+// telegramCopy is the nudge copy for the Telegram channel.
+type telegramCopy struct{ origin string }
+
+func newTelegramCopy(origin string) telegramCopy {
+	return telegramCopy{origin: strings.TrimRight(origin, "/")}
 }
 
-// render builds the HTML body: one nudge keeps the sentence it has always been,
-// several become a headline and a list bounded twice — by notify.ListLimit for
-// readability, and by Telegram's own MaxMessageLen, because an oversized body is
-// rejected deterministically and every retry re-fails.
-func (n *TelegramNotifier) render(kind string, ms []Message) string {
+// render builds the HTML body: one nudge is a sentence, several are a headline and
+// a list bounded by notify.ListLimit and by Telegram's MaxMessageLen (an oversized
+// body is rejected deterministically, so every retry would re-fail). Every message
+// of a batch carries the group's kind, so the first one names it.
+func (n telegramCopy) render(ms []Message) string {
 	if len(ms) == 1 {
 		return n.renderOne(ms[0])
 	}
+	kind := ms[0].Kind
 
 	var b strings.Builder
 	b.WriteString(n.batchHeadline(kind, len(ms)) + "\n\n")
 
-	tailReserve := telegramnotify.UTF16Len(n.moreLine(len(ms), kind))
+	// A reader who already applied needs a way to say so; the overflow tail is otherwise
+	// the batch's only board link.
+	applied := ""
+	if kind == KindApplyPending {
+		applied = fmt.Sprintf("\nAlready applied? <a href=%q>Mark it on your tracking board</a>", n.batchURL(kind))
+	}
+	tailReserve := telegramnotify.UTF16Len(n.moreLine(len(ms), kind)) + telegramnotify.UTF16Len(applied)
 	used := telegramnotify.UTF16Len(b.String())
 	fitted := 0
 	shown, _ := notify.Listed(ms)
@@ -93,12 +72,13 @@ func (n *TelegramNotifier) render(kind string, ms []Message) string {
 	if omitted := len(ms) - fitted; omitted > 0 {
 		b.WriteString(n.moreLine(omitted, kind))
 	}
+	b.WriteString(applied)
 	return b.String()
 }
 
-// batchHeadline is the one line that says what this batch is about. It is escaped
-// nowhere because it holds no source data — only a count.
-func (n *TelegramNotifier) batchHeadline(kind string, count int) string {
+// batchHeadline is the one line saying what this batch is about. It holds only a
+// count, so nothing is escaped.
+func (n telegramCopy) batchHeadline(kind Kind, count int) string {
 	switch kind {
 	case KindFollowUp:
 		return fmt.Sprintf("👋 <b>%d</b> of your applications have gone quiet. Worth a follow-up?", count)
@@ -112,15 +92,23 @@ func (n *TelegramNotifier) batchHeadline(kind string, count int) string {
 		return fmt.Sprintf("⚠️ Auto-apply couldn't finish <b>%d</b> applications — a required question needs your own answer.", count)
 	case KindAutoApplyFailed:
 		return fmt.Sprintf("Auto-apply couldn't submit <b>%d</b> applications, and won't try again.", count)
+	case KindAutoApplyReviewReady:
+		return fmt.Sprintf("📝 <b>%d</b> tailored applications are waiting for your OK before auto-apply sends them.", count)
+	case KindApplyPending:
+		return fmt.Sprintf("✉️ You started <b>%d</b> applications but haven't sent them yet. The jobs are still open.", count)
 	default:
 		return fmt.Sprintf("<b>%d</b> updates on jobs you are tracking.", count)
 	}
 }
 
-// jobLine renders one nudged job as a bullet linking to its hireme page.
-func (n *TelegramNotifier) jobLine(m Message) string {
+// jobLine renders one nudged job as a bullet linking to its HireMeToday page.
+func (n telegramCopy) jobLine(m Message) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "• <a href=%q>%s</a>", n.origin+"/jobs/"+m.Slug, html.EscapeString(m.JobTitle))
+	url := n.origin + "/jobs/" + m.Slug
+	if stoppedAttempt(m.Kind) {
+		url = n.origin + "/my/tracking/" + m.Slug + "?tab=auto_apply"
+	}
+	fmt.Fprintf(&b, "• <a href=%q>%s</a>", url, html.EscapeString(m.JobTitle))
 	if m.Company != "" {
 		fmt.Fprintf(&b, " — %s", html.EscapeString(m.Company))
 	}
@@ -130,7 +118,7 @@ func (n *TelegramNotifier) jobLine(m Message) string {
 
 // moreLine is the overflow tail, or "" when nothing is omitted. It leads where the
 // batch's own call to action leads.
-func (n *TelegramNotifier) moreLine(more int, kind string) string {
+func (n telegramCopy) moreLine(more int, kind Kind) string {
 	if more <= 0 {
 		return ""
 	}
@@ -138,27 +126,38 @@ func (n *TelegramNotifier) moreLine(more int, kind string) string {
 }
 
 // batchURL is where a batch sends the reader, per batchDestination.
-func (n *TelegramNotifier) batchURL(kind string) string {
+func (n telegramCopy) batchURL(kind Kind) string {
 	path, _ := batchDestination(kind)
 	return n.origin + path
 }
 
-// batchDestination is the one place that decides where a batch of `kind` leads and
-// what the action is called. Most kinds are about applications, so the tracking
-// board; job-closed has nothing left to track, so the saved list. Both channels read
-// it, so the mail's button and the bot's tail can never point different ways.
-func batchDestination(kind string) (path, label string) {
+// batchDestination decides where a batch of `kind` leads and what the action is
+// called: the tracking board, or the saved list for job-closed. Both channels read
+// it, so they never point different ways.
+func batchDestination(kind Kind) (path, label string) {
 	if kind == KindJobClosed {
 		return "/my/activity", "Open your saved jobs"
 	}
 	return "/my/tracking", "Open your tracking board"
 }
 
-// renderOne is the single-nudge body, kept as its own function per kind because a
-// batch of one must render identically to a real single-message send — never a
-// one-item batch headline — regardless of how each kind's own wording evolves.
-func (n *TelegramNotifier) renderOne(m Message) string {
-	title, company := html.EscapeString(m.JobTitle), html.EscapeString(m.Company)
+// maxNameRunes caps a job title or company name in a single Telegram message. The
+// batch path drops lines that do not fit MaxMessageLen; a single message has nothing
+// to drop, so an unbounded title would make Telegram reject it on every retry. Even
+// fully HTML-escaped, two capped names plus the copy and links stay well under 4096.
+const maxNameRunes = 200
+
+func clipName(s string) string {
+	if r := []rune(s); len(r) > maxNameRunes {
+		return string(r[:maxNameRunes-1]) + "…"
+	}
+	return s
+}
+
+// renderOne is the single-nudge body; a batch of one must render as a real single
+// message, never as a one-item batch headline.
+func (n telegramCopy) renderOne(m Message) string {
+	title, company := html.EscapeString(clipName(m.JobTitle)), html.EscapeString(clipName(m.Company))
 	trackingURL, jobURL := n.origin+"/my/tracking", n.origin+"/jobs/"+m.Slug
 	applicationURL := n.origin + "/my/tracking/" + m.Slug
 	switch m.Kind {
@@ -180,61 +179,56 @@ func (n *TelegramNotifier) renderOne(m Message) string {
 			title, company, applicationURL)
 	case KindAutoApplyBlocked:
 		return fmt.Sprintf(
-			"⚠️ Auto-apply couldn't finish <b>%s</b> at <b>%s</b> — a required question needs your own answer.\n<a href=\"%s\">Open your application →</a>",
-			title, company, applicationURL)
+			"⚠️ Auto-apply couldn't finish <b>%s</b> at <b>%s</b> — a required question needs your own answer.\n<a href=\"%s\">Answer it in the chat →</a>",
+			title, company, applicationURL+"?tab=auto_apply")
 	case KindAutoApplyFailed:
 		return fmt.Sprintf(
-			"Auto-apply couldn't submit <b>%s</b> at <b>%s</b>, and won't try again.\n<a href=\"%s\">Open your application →</a>",
+			"Auto-apply couldn't submit <b>%s</b> at <b>%s</b>, and won't try again.\n<a href=\"%s\">Open the chat →</a>",
+			title, company, applicationURL+"?tab=auto_apply")
+	case KindAutoApplyReviewReady:
+		return fmt.Sprintf(
+			"📝 Your application to <b>%s</b> at <b>%s</b> is tailored and waiting for your OK.\n<a href=\"%s\">Review and send →</a>",
 			title, company, applicationURL)
+	case KindApplyPending:
+		return fmt.Sprintf(
+			"✉️ You started an application for <b>%s</b> at <b>%s</b> but haven't sent it yet. It's still open.\n<a href=\"%s\">Apply now →</a>\nAlready applied? <a href=\"%s\">Mark it on your tracking board</a>",
+			title, company, jobURL, trackingURL)
 	default:
 		return fmt.Sprintf("<b>%s</b> at <b>%s</b>: <a href=\"%s\">Open your tracking board →</a>", title, company, trackingURL)
 	}
 }
 
-// EmailNotifier delivers a nudge as an email, reusing the emailnotify SES
-// transport. Like the Telegram notifier, its links stay on-platform.
-type EmailNotifier struct {
-	sender emailnotify.Sender
-	from   string
-	origin string
-	layout *mailtpl.Layout
-	links  *emailprefs.Links
-}
+// EmailNotifier delivers a nudge as an email. Like the Telegram notifier, its links
+// stay on-platform. The send itself is the shared batchnotify.Email; this package owns
+// only the copy.
+type EmailNotifier = batchnotify.Email[Message]
 
 // NewEmailNotifier builds an EmailNotifier sending from `from` through sender, with
 // links rooted at origin and unsubscribe links signed by links.
 func NewEmailNotifier(sender emailnotify.Sender, from, origin string, links *emailprefs.Links) *EmailNotifier {
-	base := strings.TrimRight(origin, "/")
-	return &EmailNotifier{
-		sender: sender,
-		from:   emailnotify.From(senderName, from),
-		origin: base,
-		layout: mailtpl.New(base),
-		links:  links,
-	}
+	return batchnotify.NewEmail(sender, from, links, "nudge", func(ms []Message) int64 { return ms[0].UserID },
+		newEmailCopy(origin).render)
 }
 
-// Send renders the batch as one mail and delivers it to the address in dest.
-func (n *EmailNotifier) Send(ctx context.Context, _ string, dest, kind string, ms []Message) error {
-	if len(ms) == 0 {
-		return nil
-	}
-	// A batch is one (account, kind), so the first message names the recipient.
-	unsubscribe, err := n.links.For(ms[0].UserID, emailprefs.GroupActivity)
-	if err != nil {
-		return fmt.Errorf("nudge: unsubscribe link for user %d: %w", ms[0].UserID, err)
-	}
-	var subject, htmlBody, textBody string
+// emailCopy is the nudge copy for the email channel.
+type emailCopy struct {
+	origin string
+	layout *mailtpl.Layout
+}
+
+func newEmailCopy(origin string) emailCopy {
+	base := strings.TrimRight(origin, "/")
+	return emailCopy{origin: base, layout: mailtpl.New(base)}
+}
+
+// render renders the batch as one mail: a single nudge keeps its own wording, a
+// batch shares one list template. Every message of a batch carries the group's
+// kind, so the first one names it. An error means there is no mail to send.
+func (n emailCopy) render(ms []Message, unsubscribe string) (subject, htmlBody, textBody string, err error) {
 	if len(ms) == 1 {
-		subject, htmlBody, textBody = n.render(ms[0], unsubscribe)
-	} else {
-		subject, htmlBody, textBody = n.renderBatch(kind, ms, unsubscribe)
+		return n.renderOne(ms[0], unsubscribe)
 	}
-	return n.sender.Send(ctx, emailnotify.Message{
-		From: n.from, To: dest, Subject: subject, HTML: htmlBody,
-		Text:  textBody + emailprefs.TextFooter(unsubscribe),
-		Group: emailprefs.GroupActivity, UnsubscribeURL: unsubscribe,
-	})
+	return n.renderBatch(ms[0].Kind, ms, unsubscribe)
 }
 
 // batchBody is what the batch template renders from. Jobs carries the source data,
@@ -247,10 +241,8 @@ type batchBody struct {
 	CTA  string
 }
 
-// batchTemplate is the list body every kind's batch shares: the jobs, the one
-// sentence saying what happened to them, and a single call to action. The kinds
-// differ in copy, not in layout, so one template serves all three — unlike the
-// single-nudge blocks above, whose lead sentences sit inside the markup.
+// batchTemplate is the list body every kind's batch shares: the jobs, one lead
+// sentence and a single call to action. The kinds differ in copy, not layout.
 var batchTemplate = template.Must(mailtpl.Partials().New("nudge-batch").Parse(`
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
   {{range $i, $job := .Jobs}}
@@ -263,7 +255,7 @@ var batchTemplate = template.Must(mailtpl.Partials().New("nudge-batch").Parse(`
 {{template "button" (mailLink .URL .CTA)}}`))
 
 // renderBatch builds the multi-nudge mail for one kind.
-func (n *EmailNotifier) renderBatch(kind string, ms []Message, unsubscribe string) (subject, htmlBody, textBody string) {
+func (n emailCopy) renderBatch(kind Kind, ms []Message, unsubscribe string) (subject, htmlBody, textBody string, err error) {
 	shown, more := notify.Listed(ms)
 	rows := make([]mailtpl.Job, 0, len(shown))
 	for _, m := range shown {
@@ -274,15 +266,15 @@ func (n *EmailNotifier) renderBatch(kind string, ms []Message, unsubscribe strin
 	url, cta := n.batchCTA(kind)
 
 	var content bytes.Buffer
-	// The template is a trusted constant and the data is escaped in context, so this
-	// fails only on a template bug — caught by the golden previews.
-	_ = batchTemplate.Execute(&content, batchBody{Jobs: rows, More: more, Lead: lead, URL: url, CTA: cta})
+	if err := batchTemplate.Execute(&content, batchBody{Jobs: rows, More: more, Lead: lead, URL: url, CTA: cta}); err != nil {
+		return "", "", "", fmt.Errorf("nudge: render %s batch for %d nudges: %w", kind, len(ms), err)
+	}
 
 	htmlBody = n.layout.Render(mailtpl.Body{
 		Preheader:      pre,
 		Heading:        head,
 		Content:        template.HTML(content.String()), //nolint:gosec // rendered by the trusted template above
-		Footer:         "You’re getting this because you are tracking these applications on hireme.",
+		Footer:         "You’re getting this because you are tracking these applications on HireMeToday.",
 		UnsubscribeURL: unsubscribe,
 	})
 
@@ -299,11 +291,11 @@ func (n *EmailNotifier) renderBatch(kind string, ms []Message, unsubscribe strin
 		fmt.Fprintf(&b, "\n+ %d more\n", more)
 	}
 	fmt.Fprintf(&b, "\n%s: %s\n", cta, url)
-	return subject, htmlBody, b.String()
+	return subject, htmlBody, b.String(), nil
 }
 
 // batchCopy is the per-kind wording for a batch of `count` nudges.
-func (n *EmailNotifier) batchCopy(kind string, count int) (subject, head, pre, lead string) {
+func (n emailCopy) batchCopy(kind Kind, count int) (subject, head, pre, lead string) {
 	switch kind {
 	case KindFollowUp:
 		return fmt.Sprintf("Time to follow up on %d applications", count),
@@ -335,6 +327,16 @@ func (n *EmailNotifier) batchCopy(kind string, count int) (subject, head, pre, l
 			fmt.Sprintf("%d applications couldn't be submitted", count),
 			fmt.Sprintf("Auto-apply couldn't submit %d applications", count),
 			"Auto-apply couldn't submit these applications, and won't try again."
+	case KindAutoApplyReviewReady:
+		return fmt.Sprintf("Ready to send: %d applications", count),
+			fmt.Sprintf("%d applications are waiting for your OK", count),
+			fmt.Sprintf("%d tailored applications are waiting for your OK", count),
+			"Auto-apply tailored your CV for these jobs. Nothing is sent until you approve each one."
+	case KindApplyPending:
+		return fmt.Sprintf("You haven't applied to %d jobs yet", count),
+			"Your applications are waiting to be sent",
+			fmt.Sprintf("You started %d applications for jobs that are still open", count),
+			"You started applications for these jobs, and they're still open. Already applied to some? Mark them on your tracking board so we stop asking."
 	default:
 		return fmt.Sprintf("%d updates on jobs you are tracking", count),
 			"An update on your applications",
@@ -344,23 +346,29 @@ func (n *EmailNotifier) batchCopy(kind string, count int) (subject, head, pre, l
 }
 
 // batchCTA is the mail's single action, per batchDestination, tagged with an email
-// UTM source so the channel's traffic is attributable.
-func (n *EmailNotifier) batchCTA(kind string) (url, label string) {
+// UTM source.
+func (n emailCopy) batchCTA(kind Kind) (url, label string) {
 	path, label := batchDestination(kind)
-	return n.origin + path + "?utm_source=email", label
+	return n.origin + path + "?utm_source=email&utm_medium=email", label
 }
 
-// jobURL is the on-platform hireme job page, tagged with an email UTM source.
-func (n *EmailNotifier) jobURL(m Message) string {
-	return n.origin + "/jobs/" + m.Slug + "?utm_source=email"
+// jobURL is the on-platform HireMeToday job page, tagged with an email UTM source.
+func (n emailCopy) jobURL(m Message) string {
+	if stoppedAttempt(m.Kind) {
+		return n.origin + "/my/tracking/" + m.Slug + "?utm_source=email&utm_medium=email&tab=auto_apply"
+	}
+	return n.origin + "/jobs/" + m.Slug + "?utm_source=email&utm_medium=email"
+}
+
+// stoppedAttempt is a kind whose job links open the application chat, where a stopped
+// auto-apply attempt is answered and retried, rather than the job page.
+func stoppedAttempt(kind Kind) bool {
+	return kind == KindAutoApplyBlocked || kind == KindAutoApplyFailed
 }
 
 // nudgeBody is what the body templates render from. Job carries the source data,
-// escaped in context by html/template.
-//
-// Job.URL is the job's own page — what the row links to — while URL is where the
-// call to action sends the reader, usually the tracking board. They differ because
-// the nudge is about the application, not the listing.
+// escaped in context by html/template. Job.URL is the job's own page, while URL is
+// where the call to action leads, usually the tracking board.
 type nudgeBody struct {
 	Job        mailtpl.Job
 	DaysSilent int
@@ -368,9 +376,8 @@ type nudgeBody struct {
 	CTA        string
 }
 
-// bodies holds one block per nudge kind, selected by name in render. Each renders
-// the lead sentence and the call to action; the heading and the chrome around them
-// belong to the shell.
+// bodies holds one block per nudge kind, selected by name in render; the heading
+// and chrome belong to the shell.
 var bodies = template.Must(mailtpl.Partials().New("nudge").Parse(`
 {{define "followup"}}{{template "job-row" .Job}}
 <div style="height:18px;"></div>
@@ -398,25 +405,33 @@ var bodies = template.Must(mailtpl.Partials().New("nudge").Parse(`
 
 {{define "auto_apply_blocked"}}{{template "job-row" .Job}}
 <div style="height:18px;"></div>
-{{template "p" "Auto-apply couldn't finish this application — a required question needs your own answer."}}
+{{template "p" "Auto-apply couldn't finish this application — a required question needs your own answer. Answer it in the chat and auto-apply picks the application back up."}}
 {{template "button" (mailLink .URL .CTA)}}{{end}}
 
 {{define "auto_apply_failed"}}{{template "job-row" .Job}}
 <div style="height:18px;"></div>
 {{template "p" "Auto-apply couldn't submit this application, and won't try again."}}
 {{template "button" (mailLink .URL .CTA)}}{{end}}
+
+{{define "auto_apply_review_ready"}}{{template "job-row" .Job}}
+<div style="height:18px;"></div>
+{{template "p" "Auto-apply tailored your CV for this job. Nothing is sent until you approve it."}}
+{{template "button" (mailLink .URL .CTA)}}{{end}}
+
+{{define "apply_pending"}}{{template "job-row" .Job}}
+<div style="height:18px;"></div>
+{{template "p" "You started an application for this job, and it's still open. Already applied? Mark it on your tracking board so we stop asking."}}
+{{template "button" (mailLink .URL .CTA)}}{{end}}
 `))
 
-func (n *EmailNotifier) render(m Message, unsubscribe string) (subject, htmlBody, textBody string) {
-	trackingURL := n.origin + "/my/tracking?utm_source=email"
-	jobURL := n.origin + "/jobs/" + m.Slug + "?utm_source=email"
-	applicationURL := n.origin + "/my/tracking/" + m.Slug + "?utm_source=email"
+func (n emailCopy) renderOne(m Message, unsubscribe string) (subject, htmlBody, textBody string, err error) {
+	trackingURL := n.origin + "/my/tracking?utm_source=email&utm_medium=email"
+	jobURL := n.origin + "/jobs/" + m.Slug + "?utm_source=email&utm_medium=email"
+	applicationURL := n.origin + "/my/tracking/" + m.Slug + "?utm_source=email&utm_medium=email"
 
-	// block names the body template; head and pre are the shell's heading and the
-	// inbox preview line.
+	// block names the body template; head and pre are the heading and inbox preview.
 	var block, head, pre string
-	// Most nudges are about the application, so the tracking board is the default
-	// destination; job-closed overrides it, having nothing left to track.
+	// The tracking board is the default destination; job-closed overrides it.
 	data := nudgeBody{
 		Job:        mailtpl.NewJob(m.JobTitle, m.Company, "", jobURL),
 		DaysSilent: m.DaysSilent,
@@ -449,15 +464,27 @@ func (n *EmailNotifier) render(m Message, unsubscribe string) (subject, htmlBody
 	case KindAutoApplyBlocked:
 		block, head, pre = "auto_apply_blocked", "Needs your attention", "Auto-apply couldn't finish this application"
 		subject = fmt.Sprintf("Needs your attention: %s at %s", m.JobTitle, m.Company)
-		data.URL, data.CTA = applicationURL, "Open your application"
-		textBody = fmt.Sprintf("Auto-apply couldn't finish %s at %s — a required question needs your own answer.\n\nOpen your application: %s\n",
+		data.URL, data.CTA = applicationURL+"&tab=auto_apply", "Answer it in the chat"
+		textBody = fmt.Sprintf("Auto-apply couldn't finish %s at %s — a required question needs your own answer.\n\nAnswer it in the chat: %s\n",
 			m.JobTitle, m.Company, data.URL)
 	case KindAutoApplyFailed:
 		block, head, pre = "auto_apply_failed", "Auto-apply couldn't submit this application", "Auto-apply couldn't submit this application"
 		subject = fmt.Sprintf("Couldn't submit: %s at %s", m.JobTitle, m.Company)
-		data.URL, data.CTA = applicationURL, "Open your application"
-		textBody = fmt.Sprintf("Auto-apply couldn't submit %s at %s, and won't try again.\n\nOpen your application: %s\n",
+		data.URL, data.CTA = applicationURL+"&tab=auto_apply", "Open the chat"
+		textBody = fmt.Sprintf("Auto-apply couldn't submit %s at %s, and won't try again.\n\nOpen the chat: %s\n",
 			m.JobTitle, m.Company, data.URL)
+	case KindAutoApplyReviewReady:
+		block, head, pre = "auto_apply_review_ready", "Ready to send", "Your application is waiting for your OK"
+		subject = fmt.Sprintf("Ready to send: %s at %s", m.JobTitle, m.Company)
+		data.URL, data.CTA = applicationURL, "Review and send"
+		textBody = fmt.Sprintf("Auto-apply tailored your CV for %s at %s. Nothing is sent until you approve it.\n\nReview and send: %s\n",
+			m.JobTitle, m.Company, data.URL)
+	case KindApplyPending:
+		block, head, pre = "apply_pending", "Your application is waiting to be sent", "This job is still open"
+		subject = fmt.Sprintf("You haven't applied yet: %s at %s", m.JobTitle, m.Company)
+		data.URL, data.CTA = jobURL, "Apply now"
+		textBody = fmt.Sprintf("You started an application for %s at %s, and it's still open.\n\nApply now: %s\n\nAlready applied? Mark it on your tracking board: %s\n",
+			m.JobTitle, m.Company, jobURL, trackingURL)
 	default:
 		block, head, pre = "plain", fmt.Sprintf("%s at %s", m.JobTitle, m.Company), "An update on a job you are tracking"
 		subject = fmt.Sprintf("%s at %s", m.JobTitle, m.Company)
@@ -465,16 +492,16 @@ func (n *EmailNotifier) render(m Message, unsubscribe string) (subject, htmlBody
 	}
 
 	var content bytes.Buffer
-	// The templates are trusted constants and the data is escaped in context, so
-	// this fails only on a template bug — caught by the golden previews.
-	_ = bodies.ExecuteTemplate(&content, block, data)
+	if err := bodies.ExecuteTemplate(&content, block, data); err != nil {
+		return "", "", "", fmt.Errorf("nudge: render %s nudge for job %s: %w", m.Kind, m.Slug, err)
+	}
 
 	htmlBody = n.layout.Render(mailtpl.Body{
 		Preheader:      pre,
 		Heading:        head,
 		UnsubscribeURL: unsubscribe,
 		Content:        template.HTML(content.String()), //nolint:gosec // rendered by the trusted templates above
-		Footer:         "You’re getting this because you are tracking this application on hireme.",
+		Footer:         "You’re getting this because you are tracking this application on HireMeToday.",
 	})
-	return subject, htmlBody, textBody
+	return subject, htmlBody, textBody, nil
 }

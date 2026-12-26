@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/gmailsync"
+	"github.com/strelov1/freehire/internal/application/gmailsync"
 )
 
 // The response shapes Google actually returns: a timed meeting, an all-day entry that

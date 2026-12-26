@@ -8,7 +8,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +16,11 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/answerbank"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/answerbank"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // newAnswerBankApp wires only the answer bank's own three routes over a real Postgres pool.
@@ -32,7 +32,7 @@ func newAnswerBankApp(pool *pgxpool.Pool, iss *auth.Issuer) (*fiber.App, *answer
 	mw := middleware{
 		key: auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}),
 	}
-	h.register(api, mw)
+	h.register(api, mw, newContract(contractHandlers{answerBankHandlers: h}))
 	return app, h
 }
 

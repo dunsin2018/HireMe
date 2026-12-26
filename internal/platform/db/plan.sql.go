@@ -71,9 +71,9 @@ const deleteUsageForUser = `-- name: DeleteUsageForUser :exec
 DELETE FROM usage_ledger WHERE user_id = $1
 `
 
-// Erase one user's consumption ledger. Account deletion calls this alongside the counter
-// delete; the foreign keys cascade, but deletion states what it erases explicitly rather
-// than relying on a constraint to mean it.
+// Erase one user's consumption ledger. Account deletion does NOT call this: usage_ledger
+// cascades on users (0121), so DeleteUser already erases it, and me_delete's integration
+// test asserts that. These two exist so the plan's own tests can prove the tables empty.
 func (q *Queries) DeleteUsageForUser(ctx context.Context, userID int64) error {
 	_, err := q.db.Exec(ctx, deleteUsageForUser, userID)
 	return err
@@ -615,14 +615,18 @@ func (q *Queries) SetRevenueCatEntitlement(ctx context.Context, arg SetRevenueCa
 const setStripeEntitlement = `-- name: SetStripeEntitlement :exec
 UPDATE users
 SET pro_until_stripe = $1,
-    ultra_until_stripe = $2
-WHERE id = $3
+    ultra_until_stripe = $2,
+    api_until_stripe = $3,
+    api_data_until_stripe = $4
+WHERE id = $5
 `
 
 type SetStripeEntitlementParams struct {
-	ProUntil   pgtype.Timestamptz `json:"pro_until"`
-	UltraUntil pgtype.Timestamptz `json:"ultra_until"`
-	ID         int64              `json:"id"`
+	ProUntil     pgtype.Timestamptz `json:"pro_until"`
+	UltraUntil   pgtype.Timestamptz `json:"ultra_until"`
+	ApiUntil     pgtype.Timestamptz `json:"api_until"`
+	ApiDataUntil pgtype.Timestamptz `json:"api_data_until"`
+	ID           int64              `json:"id"`
 }
 
 // How far the WEB subscription reaches, FOR EVERY TIER, from Stripe's current view of the
@@ -639,8 +643,17 @@ type SetStripeEntitlementParams struct {
 // migrations 0135 and 0141 — so clearing a column here says "Stripe confers nothing", never
 // "this account is not Pro". The account may hold a store subscription or a manual grant,
 // and before 0135 this write would have revoked either without a trace.
+//
+// The API product's two columns (migration 0184) ride the same statement: they come from the
+// same re-read of the same customer, and two writes would let a reader see one half of it.
 func (q *Queries) SetStripeEntitlement(ctx context.Context, arg SetStripeEntitlementParams) error {
-	_, err := q.db.Exec(ctx, setStripeEntitlement, arg.ProUntil, arg.UltraUntil, arg.ID)
+	_, err := q.db.Exec(ctx, setStripeEntitlement,
+		arg.ProUntil,
+		arg.UltraUntil,
+		arg.ApiUntil,
+		arg.ApiDataUntil,
+		arg.ID,
+	)
 	return err
 }
 
@@ -690,4 +703,25 @@ func (q *Queries) SetUsageDay(ctx context.Context, arg SetUsageDayParams) error 
 		arg.Day,
 	)
 	return err
+}
+
+const sumUsageDayForFeature = `-- name: SumUsageDayForFeature :one
+SELECT coalesce(sum(used), 0)::bigint
+FROM usage_daily
+WHERE feature = $1::text
+  AND day = $2
+`
+
+type SumUsageDayForFeatureParams struct {
+	Feature string      `json:"feature"`
+	Day     pgtype.Date `json:"day"`
+}
+
+// Everything every account used of one feature on one day, for a global ceiling on a feature
+// whose cost is not borne by a subscription.
+func (q *Queries) SumUsageDayForFeature(ctx context.Context, arg SumUsageDayForFeatureParams) (int64, error) {
+	row := q.db.QueryRow(ctx, sumUsageDayForFeature, arg.Feature, arg.Day)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

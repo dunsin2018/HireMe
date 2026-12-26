@@ -10,7 +10,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,10 +17,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/ingest/contribution"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ingest/contribution"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestMyContributionsList(t *testing.T) {
@@ -59,7 +59,7 @@ func TestMyContributionsList(t *testing.T) {
 	ch := &contributionHandlers{contribution: contribution.New(repo, nil)}
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/me/contributions", auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), ch.ListMyContributions)
+	app.Get("/api/v1/me/contributions", auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries}), newContract(contractHandlers{contributionHandlers: ch}))
 
 	r := httptest.NewRequest(fiber.MethodGet, "/api/v1/me/contributions", nil)
 	r.AddCookie(&http.Cookie{Name: auth.CookieName, Value: cookie})

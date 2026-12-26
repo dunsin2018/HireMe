@@ -1,7 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
-  import { Badge, Card, EmptyState } from '$lib/ui';
+  import { Badge, Card, EmptyState, onImageError } from '#lib/ui/index.js';
   import {
     companyLabel,
     emptyMentorFilters,
@@ -9,14 +9,11 @@
     seniorityLabel,
     type MentorFilterOptions,
     type MentorFilters,
-  } from '$lib/mentorship';
-  import type { Mentor } from '$lib/types';
+  } from '#lib/mentorship.js';
+  import type { Mentor } from '#lib/types.js';
 
-  let {
-    mentors,
-    options,
-    filters,
-  }: { mentors: Mentor[]; options: MentorFilterOptions; filters: MentorFilters } = $props();
+  let { mentors, options, filters }: { mentors: Mentor[]; options: MentorFilterOptions; filters: MentorFilters } =
+    $props();
 
   // The URL is the state. Each control writes the whole filter set back to the address bar
   // and lets the route's `load` fetch again — the directory is small and hand-onboarded, so
@@ -28,19 +25,13 @@
     const query = mentorFiltersToQuery(next);
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() applied to the /mentors path; the rule can't see through the appended query
     void goto(`${resolve('/mentors')}${query ? `?${query}` : ''}`, {
-      keepFocus: true,
-      noScroll: true,
+      reset: false,
     });
   }
 
   const active = $derived(
     Boolean(
-      filters.company ||
-        filters.topic ||
-        filters.language ||
-        filters.seniority ||
-        filters.q ||
-        filters.noReviews,
+      filters.company || filters.topic || filters.language || filters.seniority || filters.q || filters.noReviews,
     ),
   );
 
@@ -196,9 +187,7 @@
                       alt=""
                       loading="lazy"
                       class="border-border size-10 shrink-0 rounded-full border object-cover"
-                      onerror={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display = 'none';
-                      }}
+                      {@attach onImageError((img) => (img.style.display = 'none'))}
                     />
                   {/if}
                   <div>

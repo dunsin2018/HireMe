@@ -6,16 +6,18 @@ import type { NotificationItem } from './types';
 
 export type NotificationTarget =
   | { kind: 'job'; slug: string }
-  | { kind: 'tracking'; slug?: string }
+  | { kind: 'tracking'; slug?: string; chat?: boolean }
   | { kind: 'digest'; id: number }
   | { kind: 'tailor'; slug: string }
+  | { kind: 'mocks' }
+  | { kind: 'interviews' }
+  | { kind: 'buddies' }
+  | { kind: 'buddy_chats' }
   | { kind: 'none' };
 
 /** A card with no `public_slug` and no `jobs` snapshot has nothing to open.
- *  `nudge_follow_up`/`nudge_interview_prep` point at the bare tracking board on
- *  web — matching the existing Telegram/email link target for those two kinds —
- *  even though the row itself always carries a slug: neither kind has a specific
- *  drawer affordance worth deep-linking to today. The three auto-apply outcome
+ *  `nudge_follow_up` points at the tracking board. `nudge_interview_prep` opens
+ *  the application drawer, where the candidate can start a rehearsal. The three auto-apply outcome
  *  kinds (`nudge_auto_apply_submitted`/`blocked`/`failed`) used to follow that
  *  same rule, but now deep-link to the specific application instead, like
  *  `auto_apply_ready_for_review` below — internal/engage/nudge's
@@ -36,14 +38,14 @@ export function notificationTarget(
   item: Pick<NotificationItem, 'kind' | 'public_slug'> & Partial<Pick<NotificationItem, 'id' | 'jobs'>>,
 ): NotificationTarget {
   if (item.public_slug) {
-    if (item.kind === 'nudge_follow_up' || item.kind === 'nudge_interview_prep') {
+    if (item.kind === 'nudge_follow_up') {
       return { kind: 'tracking' };
     }
-    if (
-      item.kind === 'nudge_auto_apply_submitted' ||
-      item.kind === 'nudge_auto_apply_blocked' ||
-      item.kind === 'nudge_auto_apply_failed'
-    ) {
+    // A stopped attempt opens the drawer's chat, where its open questions are answered.
+    if (item.kind === 'nudge_auto_apply_blocked' || item.kind === 'nudge_auto_apply_failed') {
+      return { kind: 'tracking', slug: item.public_slug, chat: true };
+    }
+    if (item.kind === 'nudge_interview_prep' || item.kind === 'nudge_auto_apply_submitted') {
       return { kind: 'tracking', slug: item.public_slug };
     }
     if (item.kind === 'auto_apply_tailor_ready') {
@@ -54,6 +56,21 @@ export function notificationTarget(
     }
     return { kind: 'job', slug: item.public_slug };
   }
+  // A buddy mock notice carries no slug; it opens the member's own mock interviews, which
+  // is where its email links too.
+  if (
+    item.kind === 'buddy_mock_booked' ||
+    item.kind === 'buddy_mock_cancelled' ||
+    item.kind === 'buddy_mock_reminder'
+  ) {
+    return { kind: 'mocks' };
+  }
+  // A recruiter cancelling a booking-link meeting opens the candidate's interviews, where
+  // the meeting is listed as cancelled.
+  if (item.kind === 'booking_link_cancelled') return { kind: 'interviews' };
+  // A reaction opens the feed it was given in; a message or an invitation, the chats.
+  if (item.kind === 'buddy_reaction') return { kind: 'buddies' };
+  if (item.kind === 'buddy_message' || item.kind === 'buddy_invitation') return { kind: 'buddy_chats' };
   if (item.kind === 'subscription_digest' && item.jobs && item.jobs.length > 0 && item.id != null) {
     return { kind: 'digest', id: item.id };
   }

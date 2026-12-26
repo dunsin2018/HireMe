@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/classify"
-	"github.com/dunsin2018/HireMe/internal/dict/wordmatch"
+	"github.com/strelov1/freehire/internal/dict/classify"
+	"github.com/strelov1/freehire/internal/dict/wordmatch"
 )
 
 // The two checks Job Title Match is made of. They sum to WeightTitle, but a category's

@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/ingest/screeninganswers"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/ingest/screeninganswers"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeCV is a CVReader returning a canned base CV. ok=false models a user with no base CV
@@ -72,8 +72,8 @@ func assemblerWith(cvs fakeCV, st resumeextract.Structured, stOK bool, email str
 
 func TestAssemble_PrefersBaseCVOverStructuredResume(t *testing.T) {
 	a := assemblerWith(
-		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Jane Doe", Phone: "+1 555 0100"}}, ok: true},
-		resumeextract.Structured{FullName: "I. Doe", Phone: "+1 555 0199"}, true,
+		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Ilya Strelov", Phone: "+1 555 0100"}}, ok: true},
+		resumeextract.Structured{FullName: "I. Strelov", Phone: "+1 555 0199"}, true,
 		"account@example.com",
 	)
 
@@ -81,7 +81,7 @@ func TestAssemble_PrefersBaseCVOverStructuredResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
-	if got.FullName != "Jane Doe" || got.Phone != "+1 555 0100" {
+	if got.FullName != "Ilya Strelov" || got.Phone != "+1 555 0100" {
 		t.Errorf("got %q / %q, want the base CV's values", got.FullName, got.Phone)
 	}
 }
@@ -90,9 +90,9 @@ func TestAssemble_FallsBackToStructuredResume(t *testing.T) {
 	a := assemblerWith(
 		fakeCV{ok: false},
 		resumeextract.Structured{
-			FullName: "Jane Doe",
+			FullName: "Ilya Strelov",
 			Phone:    "+1 555 0100",
-			Links:    []string{"https://linkedin.com/in/janedoe"},
+			Links:    []string{"https://linkedin.com/in/ilya"},
 		}, true,
 		"account@example.com",
 	)
@@ -101,13 +101,13 @@ func TestAssemble_FallsBackToStructuredResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
-	if got.FullName != "Jane Doe" || got.FirstName != "Jane" || got.LastName != "Doe" {
+	if got.FullName != "Ilya Strelov" || got.FirstName != "Ilya" || got.LastName != "Strelov" {
 		t.Errorf("name = %q (%q / %q), want the structured résumé's", got.FullName, got.FirstName, got.LastName)
 	}
 	if got.Phone != "+1 555 0100" {
 		t.Errorf("phone = %q, want the structured résumé's", got.Phone)
 	}
-	if got.LinkedIn != "https://linkedin.com/in/janedoe" {
+	if got.LinkedIn != "https://linkedin.com/in/ilya" {
 		t.Errorf("linkedin = %q, want the structured résumé's link sorted by host", got.LinkedIn)
 	}
 }
@@ -115,7 +115,7 @@ func TestAssemble_FallsBackToStructuredResume(t *testing.T) {
 func TestAssemble_EmptyBaseCVFallsThroughToStructuredResume(t *testing.T) {
 	a := assemblerWith(
 		fakeCV{doc: cv.Document{Header: cv.Header{}}, ok: true},
-		resumeextract.Structured{FullName: "Jane Doe", Phone: "+1 555 0100"}, true,
+		resumeextract.Structured{FullName: "Ilya Strelov", Phone: "+1 555 0100"}, true,
 		"account@example.com",
 	)
 
@@ -123,7 +123,7 @@ func TestAssemble_EmptyBaseCVFallsThroughToStructuredResume(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Assemble: %v", err)
 	}
-	if got.FullName != "Jane Doe" || got.Phone != "+1 555 0100" {
+	if got.FullName != "Ilya Strelov" || got.Phone != "+1 555 0100" {
 		t.Errorf("got %q / %q, want the résumé's values through the empty CV", got.FullName, got.Phone)
 	}
 }
@@ -132,11 +132,11 @@ func TestAssemble_EmptyBaseCVFallsThroughToStructuredResume(t *testing.T) {
 // candidate left there — the résumé that seeded it must not fill the gap back in.
 func TestAssemble_DoesNotMergeTheResumeIntoTheBaseCV(t *testing.T) {
 	a := assemblerWith(
-		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Jane Doe"}}, ok: true},
+		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Ilya Strelov"}}, ok: true},
 		resumeextract.Structured{
-			FullName: "Jane Doe",
+			FullName: "Ilya Strelov",
 			Phone:    "+1 555 0199",
-			Links:    []string{"https://linkedin.com/in/janedoe"},
+			Links:    []string{"https://linkedin.com/in/ilya"},
 		}, true,
 		"account@example.com",
 	)
@@ -170,7 +170,7 @@ func TestAssemble_NoSourceYieldsAccountEmailOnly(t *testing.T) {
 
 func TestAssemble_SourceWithoutEmailGetsAccountAddress(t *testing.T) {
 	a := assemblerWith(
-		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Jane Doe", Phone: "+1 555 0100"}}, ok: true},
+		fakeCV{doc: cv.Document{Header: cv.Header{FullName: "Ilya Strelov", Phone: "+1 555 0100"}}, ok: true},
 		resumeextract.Structured{}, false,
 		"account@example.com",
 	)
@@ -182,7 +182,7 @@ func TestAssemble_SourceWithoutEmailGetsAccountAddress(t *testing.T) {
 	if got.Email != "account@example.com" {
 		t.Errorf("email = %q, want the account address completing a source that states none", got.Email)
 	}
-	if got.FullName != "Jane Doe" {
+	if got.FullName != "Ilya Strelov" {
 		t.Errorf("full name = %q, want the CV's", got.FullName)
 	}
 }
@@ -198,23 +198,23 @@ func TestAssemble_CVReadErrorIsReturned(t *testing.T) {
 }
 
 func TestFirstStatedHeader_EarlierSourceWins(t *testing.T) {
-	base := cv.Header{FullName: "Jane Doe", Phone: "+1 555 0100"}
-	fallback := cv.Header{FullName: "I. Doe", Phone: "+1 555 0199"}
+	base := cv.Header{FullName: "Ilya Strelov", Phone: "+1 555 0100"}
+	fallback := cv.Header{FullName: "I. Strelov", Phone: "+1 555 0199"}
 
 	got := firstStatedHeader(base, fallback)
 
-	if got.FullName != "Jane Doe" || got.Phone != "+1 555 0100" {
+	if got.FullName != "Ilya Strelov" || got.Phone != "+1 555 0100" {
 		t.Errorf("got %q / %q, want the first source that states a contact", got.FullName, got.Phone)
 	}
 }
 
 func TestFirstStatedHeader_SkipsASourceStatingNothing(t *testing.T) {
 	empty := cv.Header{}
-	stated := cv.Header{FullName: "Jane Doe"}
+	stated := cv.Header{FullName: "Ilya Strelov"}
 
 	got := firstStatedHeader(empty, stated)
 
-	if got.FullName != "Jane Doe" {
+	if got.FullName != "Ilya Strelov" {
 		t.Errorf("full name = %q, want the later source when the earlier states nothing", got.FullName)
 	}
 }
@@ -223,7 +223,7 @@ func TestFirstStatedHeader_SkipsASourceStatingNothing(t *testing.T) {
 // block: location is a contact value like any other.
 func TestFirstStatedHeader_LocationAloneCounts(t *testing.T) {
 	locationOnly := cv.Header{Location: "Lisbon, Portugal"}
-	stated := cv.Header{FullName: "Jane Doe", Phone: "+1 555 0100"}
+	stated := cv.Header{FullName: "Ilya Strelov", Phone: "+1 555 0100"}
 
 	got := firstStatedHeader(locationOnly, stated)
 
@@ -238,8 +238,8 @@ func TestFirstStatedHeader_LocationAloneCounts(t *testing.T) {
 // The chosen source answers for every field. Merging would restore a value the candidate
 // deliberately removed from their CV, since the résumé is what seeded that CV.
 func TestFirstStatedHeader_DoesNotMergeAcrossSources(t *testing.T) {
-	base := cv.Header{FullName: "Jane Doe"}
-	fallback := cv.Header{FullName: "Jane Doe", Phone: "+1 555 0199", Links: []string{"https://example.com"}}
+	base := cv.Header{FullName: "Ilya Strelov"}
+	fallback := cv.Header{FullName: "Ilya Strelov", Phone: "+1 555 0199", Links: []string{"https://ilya.dev"}}
 
 	got := firstStatedHeader(base, fallback)
 
@@ -261,22 +261,22 @@ func TestFirstStatedHeader_NoSourceStatesAnything(t *testing.T) {
 
 func TestContactHeaderFromStructured(t *testing.T) {
 	st := resumeextract.Structured{
-		FullName: "Jane Doe",
-		Email:    "jane@example.com",
+		FullName: "Ilya Strelov",
+		Email:    "ilya@example.com",
 		Phone:    "+1 555 0100",
 		Location: "Lisbon, Portugal",
-		Links:    []string{"https://linkedin.com/in/janedoe"},
+		Links:    []string{"https://linkedin.com/in/ilya"},
 		Summary:  "Backend engineer",
 	}
 
 	got := ContactHeaderFromStructured(st)
 
 	want := cv.Header{
-		FullName: "Jane Doe",
-		Email:    "jane@example.com",
+		FullName: "Ilya Strelov",
+		Email:    "ilya@example.com",
 		Phone:    "+1 555 0100",
 		Location: "Lisbon, Portugal",
-		Links:    []string{"https://linkedin.com/in/janedoe"},
+		Links:    []string{"https://linkedin.com/in/ilya"},
 	}
 	if got.FullName != want.FullName || got.Email != want.Email || got.Phone != want.Phone {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -399,3 +399,6 @@ func TestAssemble_PropagatesABankReadFailure(t *testing.T) {
 		t.Fatalf("Assemble error = %v, want the bank's own failure", err)
 	}
 }
+
+// resumeextractZero is an empty structured résumé, for a test with no résumé to seed from.
+func resumeextractZero() resumeextract.Structured { return resumeextract.Structured{} }

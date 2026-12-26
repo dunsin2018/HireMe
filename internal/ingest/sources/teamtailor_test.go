@@ -2,10 +2,13 @@ package sources
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,12 +127,6 @@ func TestTTJobPostingAbsent(t *testing.T) {
 	}
 }
 
-func TestTeamtailorProvider(t *testing.T) {
-	if got := NewTeamtailor(nil).Provider(); got != "teamtailor" {
-		t.Errorf("Provider() = %q, want %q", got, "teamtailor")
-	}
-}
-
 func TestTTJobID(t *testing.T) {
 	cases := map[string]string{
 		"https://jobs.tibber.com/jobs/7860742-cloud-platform-engineer": "7860742",
@@ -206,18 +203,7 @@ func TestTeamtailorPaginatesUntilEmpty(t *testing.T) {
 	}
 }
 
-// A page that repeats an earlier page's link is NOT a genuinely empty page, and must not
-// terminate the walk: the raw per-page link count, not the count of newly-added links, is
-// what proves the board's end (see the fullBoardListing interface, source.go). A board that
-// truly repeats its last link forever for any ?page=N has no other structural end to find and
-// must exhaust ttMaxPages and fail loudly, exactly like a board that never stops yielding
-// genuinely new links — the two are indistinguishable from the walk's point of view, and
-// that indistinguishability is the point: silently trusting "no new links" as proof was the
-// gap the mechanical batch fix (openspec/changes/fullboardlisting-hand-rolled-batch) found and
-// closed for its five adapters, and this is the same fix for teamtailor. Live-verified
-// 2026-09-08 against both currently-crawled boards (migen, tantor): neither actually repeats a
-// page — both answer a genuinely empty page past their real end — so this reflects real
-// platform behavior, not a hypothetical regression.
+// Repeated non-empty listing pages fail early; they never prove completeness.
 func TestTeamtailorFetchFailsWhenAPageRepeatsAnEarlierLink(t *testing.T) {
 	d := ttDetailHTML("Role", "&lt;p&gt;x&lt;/p&gt;", "2026-06-08T00:00:00+02:00", "Oslo", "NO", "")
 	fake := (&routedHTTP{}).
@@ -227,6 +213,9 @@ func TestTeamtailorFetchFailsWhenAPageRepeatsAnEarlierLink(t *testing.T) {
 	_, err := NewTeamtailor(fake).Fetch(context.Background(), CompanyEntry{Board: "b"})
 	if err == nil {
 		t.Fatal("Fetch succeeded despite every page repeating the same link — a repeated non-empty page must not be treated as the board's natural end")
+	}
+	if fake.calls != 4 {
+		t.Fatalf("requests = %d, want three listing pages and one look at jobs.rss", fake.calls)
 	}
 }
 
@@ -249,6 +238,28 @@ func TestTeamtailorFetchReachesAPostingPastADuplicateOnlyPage(t *testing.T) {
 	}
 	if len(jobs) != 2 {
 		t.Fatalf("got %d jobs, want 2 (the walk must not stop at the duplicate-only page 2)", len(jobs))
+	}
+}
+
+// A board whose page chrome links a posting on EVERY page (an FAQ answer pointing at the
+// open-application role) must still end where its job list does. Measured 2026-11-01: on
+// weroad, platsa and d-tec the past-the-end page carries no jobs_list_container, only that
+// chrome link, so the walk read every page as non-empty and failed at the ceiling on every
+// crawl — 74 boards on prod.
+func TestTeamtailorFetchEndsWhereTheJobListDoes(t *testing.T) {
+	d := ttDetailHTML("Role", "&lt;p&gt;x&lt;/p&gt;", "2026-06-08T00:00:00+02:00", "Milan", "IT", "")
+	chrome := `<div class="prose"><a href="https://b/jobs/9-open-application">Apply anyway</a></div>`
+	fake := (&routedHTTP{}).
+		route("page=1", `<html><body><ul id="jobs_list_container"><li><a href="https://b/jobs/1-a">A</a></li></ul>`+chrome+`</body></html>`).
+		route("/jobs?page", `<html><body>`+chrome+`</body></html>`).
+		route("/jobs/1", d).route("/jobs/9", d)
+
+	jobs, err := NewTeamtailor(fake).Fetch(context.Background(), CompanyEntry{Board: "b"})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].ExternalID != "1" {
+		t.Fatalf("got %+v, want only posting 1 from the job list", jobs)
 	}
 }
 
@@ -281,9 +292,14 @@ func (f *ttEndlessListingFake) GetHTML(_ context.Context, rawURL string) (*html.
 	return html.Parse(strings.NewReader(body))
 }
 
+// GetXML is never reached: the listing walk fails at the cap before any feed request.
+func (f *ttEndlessListingFake) GetXML(_ context.Context, u string, _ any) error {
+	return fmt.Errorf("unexpected feed request %s", u)
+}
+
 // A listing still yielding new links past ttMaxPages is a truncated walk, not a genuinely
 // exhausted one, and must fail rather than silently return the links gathered so far — the
-// same partial-success shape that forced hireme#2337's revert.
+// same partial-success shape that forced HireMe#2337's revert.
 func TestTeamtailorFetchFailsWhenListingExceedsThePageCap(t *testing.T) {
 	fake := &ttEndlessListingFake{}
 
@@ -293,12 +309,6 @@ func TestTeamtailorFetchFailsWhenListingExceedsThePageCap(t *testing.T) {
 	}
 	if fake.calls != ttMaxPages {
 		t.Errorf("calls = %d, want exactly %d (one per page up to the cap)", fake.calls, ttMaxPages)
-	}
-}
-
-func TestTeamtailorIsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["teamtailor"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include teamtailor")
 	}
 }
 
@@ -351,16 +361,6 @@ func TestTeamtailorFailedDetailDropsOnlyThatPosting(t *testing.T) {
 	}
 }
 
-func TestTeamtailorRegisteredInAll(t *testing.T) {
-	s, ok := All(nil)["teamtailor"]
-	if !ok {
-		t.Fatal("All() missing provider teamtailor")
-	}
-	if s.Provider() != "teamtailor" {
-		t.Errorf("All()[teamtailor].Provider() = %q", s.Provider())
-	}
-}
-
 // ttRootListingHTTP models a Teamtailor site that disables /jobs (404) and renders its
 // listing on the root instead: /jobs?page=N → 404, /?page=1 → one job, /?page=2 → empty.
 type ttRootListingHTTP struct {
@@ -380,6 +380,11 @@ func (h ttRootListingHTTP) GetHTML(_ context.Context, u string) (*html.Node, err
 	}
 }
 
+// GetXML answers jobs.rss with a 404, as jobs.proxify.io does live (2026-10-18).
+func (h ttRootListingHTTP) GetXML(_ context.Context, u string, _ any) error {
+	return &StatusError{Method: "GET", Code: 404, URL: u}
+}
+
 func TestTeamtailorFallsBackToRootListingWhenJobsPath404s(t *testing.T) {
 	jobURL := "https://jobs.proxify.io/jobs/8024669-enterprise-account-executive"
 	d := ttDetailHTML("Enterprise Account Executive", "&lt;p&gt;x&lt;/p&gt;",
@@ -397,6 +402,49 @@ func TestTeamtailorFallsBackToRootListingWhenJobsPath404s(t *testing.T) {
 	}
 }
 
+type ttGoneListingHTTP struct {
+	jobsCode int
+	rootCode int
+}
+
+func (h ttGoneListingHTTP) GetHTML(_ context.Context, u string) (*html.Node, error) {
+	code := h.rootCode
+	if strings.Contains(u, "/jobs?page=") {
+		code = h.jobsCode
+	}
+	return nil, &StatusError{Method: "GET", Code: code, URL: u}
+}
+
+func (ttGoneListingHTTP) GetXML(context.Context, string, any) error { return nil }
+
+func TestTeamtailorOnlyReportsBoardGoneWhenBothListingPaths404(t *testing.T) {
+	_, err := NewTeamtailor(ttGoneListingHTTP{jobsCode: 404, rootCode: 404}).(teamtailor).
+		jobURLs(context.Background(), CompanyEntry{Board: "jobs.example.com"})
+	if !errors.Is(err, ErrBoardGone) {
+		t.Fatalf("jobURLs error = %v, want ErrBoardGone", err)
+	}
+}
+
+func TestTeamtailorFallbackFailuresRemainOrdinaryErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		jobsCode int
+		rootCode int
+	}{
+		{name: "jobs forbidden", jobsCode: 403, rootCode: 404},
+		{name: "root rate limited", jobsCode: 404, rootCode: 429},
+		{name: "root server failure", jobsCode: 404, rootCode: 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewTeamtailor(ttGoneListingHTTP{jobsCode: tc.jobsCode, rootCode: tc.rootCode}).(teamtailor).
+				jobURLs(context.Background(), CompanyEntry{Board: "jobs.example.com"})
+			if err == nil || errors.Is(err, ErrBoardGone) {
+				t.Fatalf("jobURLs error = %v, want ordinary failure", err)
+			}
+		})
+	}
+}
+
 func TestTeamtailorEmptyListingYieldsNoJobsNoError(t *testing.T) {
 	fake := (&routedHTTP{}).route("page=1", ttListingHTML())
 	jobs, err := NewTeamtailor(fake).Fetch(context.Background(), CompanyEntry{Board: "b"})
@@ -405,5 +453,125 @@ func TestTeamtailorEmptyListingYieldsNoJobsNoError(t *testing.T) {
 	}
 	if len(jobs) != 0 {
 		t.Fatalf("got %d jobs, want 0", len(jobs))
+	}
+}
+
+// ttUnpaginatedHTTP is an employer's own page that serves the same listing for every ?page=N, with a
+// jobs.rss that does paginate, two postings at a time.
+type ttUnpaginatedHTTP struct {
+	listing string
+	feed    []string // the feed's <item> elements
+	feedErr error
+	// sameFeed makes the feed ignore offset, as a redirect that drops the query does.
+	sameFeed bool
+}
+
+func (h ttUnpaginatedHTTP) GetHTML(_ context.Context, u string) (*html.Node, error) {
+	if !strings.Contains(u, "?page=") {
+		return nil, fmt.Errorf("unexpected job page request %s", u)
+	}
+	return html.Parse(strings.NewReader(h.listing))
+}
+
+func (h ttUnpaginatedHTTP) GetXML(_ context.Context, u string, v any) error {
+	if h.feedErr != nil {
+		return h.feedErr
+	}
+	parsed, err := url.Parse(u)
+	if err != nil {
+		return err
+	}
+	offset, err := strconv.Atoi(parsed.Query().Get("offset"))
+	if err != nil {
+		return err
+	}
+	if h.sameFeed {
+		offset = 0
+	}
+	rest := h.feed[min(offset, len(h.feed)):]
+	items := strings.Join(rest[:min(2, len(rest))], "")
+	return xml.Unmarshal([]byte("<rss><channel>"+items+"</channel></rss>"), v)
+}
+
+func ttUnpaginatedSite(t *testing.T) ttUnpaginatedHTTP {
+	t.Helper()
+	listing, err := os.ReadFile("testdata/teamtailor/unpaginated_listing.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rss, err := os.ReadFile("testdata/teamtailor/jobs.rss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var feed struct {
+		Items []struct {
+			Inner string `xml:",innerxml"`
+		} `xml:"channel>item"`
+	}
+	if err := xml.Unmarshal(rss, &feed); err != nil {
+		t.Fatal(err)
+	}
+	site := ttUnpaginatedHTTP{listing: string(listing)}
+	for _, it := range feed.Items {
+		site.feed = append(site.feed, "<item>"+it.Inner+"</item>")
+	}
+	return site
+}
+
+func TestTeamtailorReadsAnUnpaginatedSiteFromItsFeed(t *testing.T) {
+	src := NewTeamtailor(ttUnpaginatedSite(t)).(HydratingSource)
+	entry := CompanyEntry{Company: "Example", Board: "careers.example.com"}
+	fetched, err := src.Fetch(context.Background(), entry)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(fetched) != 3 {
+		t.Fatalf("got %d postings, want the 2 the page names and the one only the feed does", len(fetched))
+	}
+	posted := fetched[0].PostedAt
+	if posted == nil || !posted.Equal(time.Date(2026, 11, 17, 22, 2, 23, 0, time.UTC)) {
+		t.Errorf("PostedAt = %v, want 2026-11-17 17:02:23 -0500", posted)
+	}
+	want := Job{
+		ExternalID: "600058", URL: "https://careers.example.com/jobs/600058-appointment-setter",
+		Title: "Appointment Setter", Company: "Example", Location: "Montreal, Canada",
+		Description: "<p>Book <b>meetings</b> for the sales team.</p>", Remote: true, WorkMode: "remote", PostedAt: posted,
+	}
+	if !reflect.DeepEqual(fetched[0], want) {
+		t.Errorf("got %+v, want %+v", fetched[0], want)
+	}
+	if j := fetched[2]; j.ExternalID != "172901" || j.Location != "" || j.Remote || j.WorkMode != "onsite" {
+		t.Errorf("a posting without a location = %+v", j)
+	}
+
+	// A known posting is a refresh by identity, as on a board that paginates.
+	hydrated, err := src.FetchNew(context.Background(), entry, func(id string) bool { return id == want.ExternalID })
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	fetched[0] = Job{ExternalID: want.ExternalID, URL: want.URL, Company: "Example", SeenRefresh: true}
+	if !reflect.DeepEqual(hydrated, fetched) {
+		t.Errorf("FetchNew = %+v, want %+v", hydrated, fetched)
+	}
+}
+
+func TestTeamtailorUnpaginatedSiteFailsWhenItsFeedIsNotTheBoard(t *testing.T) {
+	for name, change := range map[string]func(*ttUnpaginatedHTTP){
+		"the page names a posting the feed does not": func(h *ttUnpaginatedHTTP) { h.feed = h.feed[:1] },
+		"the feed ignores offset":                    func(h *ttUnpaginatedHTTP) { h.sameFeed = true },
+		"the feed has a posting without a title": func(h *ttUnpaginatedHTTP) {
+			h.feed = append(h.feed, "<item><link>https://careers.example.com/jobs/999-more</link></item>")
+		},
+		"the feed is empty": func(h *ttUnpaginatedHTTP) { h.feed = nil },
+		"no feed":           func(h *ttUnpaginatedHTTP) { h.feedErr = &StatusError{Method: "GET", Code: 404} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			site := ttUnpaginatedSite(t)
+			change(&site)
+			jobs, err := NewTeamtailor(site).Fetch(context.Background(), CompanyEntry{Board: "careers.example.com"})
+			if !errors.Is(err, errTTRepeatedPage) || jobs != nil {
+				t.Fatalf("jobs=%d err=%v, want the unproven listing to fail", len(jobs), err)
+			}
+		})
 	}
 }

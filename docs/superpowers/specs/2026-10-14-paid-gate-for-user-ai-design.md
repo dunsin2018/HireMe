@@ -6,7 +6,7 @@ Implemented. Design approved by the product owner on 2026-10-14.
 
 ## Goal
 
-Every model call made for a user's action in hireme requires an active Pro or Ultra entitlement. Free accounts receive no AI usage, including no free daily allowance and no environment-variable override that can restore one.
+Every model call made for a user's action in HireMe requires an active Pro or Ultra entitlement. Free accounts receive no AI usage, including no free daily allowance and no environment-variable override that can restore one.
 
 The gate is server-side and covers calls regardless of which signed-in product surface initiated them. A refusal must happen before the model call, including before any streaming response starts.
 

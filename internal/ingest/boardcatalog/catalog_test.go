@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 func TestValidateRejectsUnknownProvider(t *testing.T) {
@@ -21,6 +21,14 @@ func TestValidateRejectsEmptyBoardForBoardBasedProvider(t *testing.T) {
 	err := Validate(InsertInput{Provider: "greenhouse", Company: "Cohere"}, sources.Taxonomy())
 	if err == nil {
 		t.Fatal("expected error for empty board on a board-based provider, got nil")
+	}
+}
+
+func TestValidateAcceptsTheLinkedInFirehoseSentinel(t *testing.T) {
+	in := InsertInput{Provider: "linkedin", Board: sources.LinkedInAnyKeyword, Region: "Germany", Company: "LinkedIn Germany all jobs",
+		Tenants: map[string]string{"pages": "10", "jobage": "7", "jobage_hours": "6"}}
+	if err := Validate(in, sources.Taxonomy()); err != nil {
+		t.Fatalf("Validate rejected the keyword-less linkedin search: %v", err)
 	}
 }
 

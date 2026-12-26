@@ -2,41 +2,33 @@ package search
 
 import (
 	"bytes"
-	"encoding/json"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skillvec"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/dict/skillvec"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestFromJobCarriesTheSkillVector(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go", "erlang"}})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go", "erlang"}}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
-	v, ok := doc.Vectors[SkillEmbedder]
-	if !ok {
-		t.Fatalf("FromJob set no %q vector; document vectors = %v", SkillEmbedder, doc.Vectors)
-	}
+	v := doc.Vectors.Skills
 	if len(v) != skillvec.Dimensions {
 		t.Errorf("vector width = %d, want %d", len(v), skillvec.Dimensions)
 	}
 }
 
 // A job that LOSES its skills must clear the vector it used to carry. The indexers
-// push with PUT (Meilisearch's add-or-update), which MERGES fields, so simply omitting
-// `_vectors` leaves the old one in place and the posting keeps ranking by skills it no
-// longer has — verified against a live engine. An explicit null is what clears it.
+// supply an explicit null for an empty userProvided vector: omitting the embedder key
+// rejects the whole document instead of clearing its old vector.
 func TestFromJobWithNoRecognisedSkillsClearsTheVector(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"definitely-not-a-skill"}})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"definitely-not-a-skill"}}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
-	v, ok := doc.Vectors[SkillEmbedder]
-	if !ok {
-		t.Fatalf("no %q key: an omitted key MERGES, leaving a stale vector behind", SkillEmbedder)
-	}
-	if v != nil {
+	if v := doc.Vectors.Skills; v != nil {
 		t.Errorf("vector = %v, want an explicit nil so the engine clears it", v)
 	}
 	b, err := json.Marshal(doc)
@@ -49,12 +41,11 @@ func TestFromJobWithNoRecognisedSkillsClearsTheVector(t *testing.T) {
 }
 
 func TestFromJobWithNoSkillsClearsTheVector(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer"})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
-	v, ok := doc.Vectors[SkillEmbedder]
-	if !ok || v != nil {
+	if v := doc.Vectors.Skills; v != nil {
 		t.Errorf("Vectors = %v, want an explicit nil clear for a job with no skills", doc.Vectors)
 	}
 }
@@ -62,7 +53,7 @@ func TestFromJobWithNoSkillsClearsTheVector(t *testing.T) {
 // TestFromJobVectorSerialisesUnderTheReservedKey pins the wire contract: Meilisearch
 // reads document vectors from the reserved `_vectors` object, keyed by embedder name.
 func TestFromJobVectorSerialisesUnderTheReservedKey(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go"}})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go"}}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -86,11 +77,11 @@ func TestFromJobVectorSerialisesUnderTheReservedKey(t *testing.T) {
 // defect the ballast exists to fix, reintroduced silently. Assert the stored vector
 // carries it.
 func TestFromJobUsesTheJobSideConstructor(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go", "docker"}})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Engineer", Skills: []string{"go", "docker"}}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
-	stored := doc.Vectors[SkillEmbedder]
+	stored := doc.Vectors.Skills
 	want := skillvec.JobVector([]string{"go", "docker"})
 	if len(stored) != len(want) {
 		t.Fatalf("vector width = %d, want %d", len(stored), len(want))
@@ -98,6 +89,34 @@ func TestFromJobUsesTheJobSideConstructor(t *testing.T) {
 	for i := range want {
 		if stored[i] != want[i] {
 			t.Fatalf("document vector differs from JobVector at position %d — is it built with ProfileVector?", i)
+		}
+	}
+}
+
+// The JSON names of DocumentVectors ARE the embedder names Meilisearch matches on. A
+// rename of one constant without the tag would send vectors to an embedder that does not
+// exist — or leave a declared embedder without its key, which rejects the document.
+func TestDocumentVectorsKeysMatchEmbedders(t *testing.T) {
+	b, err := json.Marshal(DocumentVectors{})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var keys map[string]any
+	if err := json.Unmarshal(b, &keys); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	declared := facetSettings().Embedders
+	if len(keys) != len(declared) {
+		t.Fatalf("_vectors keys = %v, declared embedders = %d", keys, len(declared))
+	}
+	for name := range declared {
+		if _, ok := keys[name]; !ok {
+			t.Errorf("declared embedder %q has no key in DocumentVectors (%s)", name, b)
+		}
+	}
+	for _, name := range []string{SkillEmbedder} {
+		if _, ok := keys[name]; !ok {
+			t.Errorf("embedder constant %q is not a DocumentVectors key (%s)", name, b)
 		}
 	}
 }

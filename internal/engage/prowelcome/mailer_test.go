@@ -6,10 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/application/mailtpl"
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
 )
 
 // fakeSender captures what the mailer hands to the transport, mirroring
@@ -35,8 +34,8 @@ func testLinks() *emailprefs.Links {
 	return emailprefs.NewLinks("prowelcome-test-secret-padded-to-32b", "https://hiremetoday.ca")
 }
 
-func newMailer(sender Sender) *Mailer {
-	return NewMailer(sender, "billing@hiremetoday.ca", "ilya@hiremetoday.ca", "https://hiremetoday.ca", testLinks())
+func newMailer(sender emailnotify.Sender) *Mailer {
+	return NewMailer(sender, "team@hiremetoday.ca", "team@hiremetoday.ca", "https://hiremetoday.ca", testLinks())
 }
 
 func TestMailer_RenderMentionsTier(t *testing.T) {
@@ -74,30 +73,18 @@ func TestMailer_RenderRefusesFree(t *testing.T) {
 	}
 }
 
-func TestMailer_RenderLinksDiscordAndLinkedIn(t *testing.T) {
+func TestMailer_RenderCarriesNoFounderOrCommunityLinks(t *testing.T) {
 	mail, err := newMailer(&fakeSender{}).render(plan.TierPro, time.Now().Add(30*24*time.Hour), "tok")
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
-	if !strings.Contains(mail.html, mailtpl.DiscordURL) {
-		t.Error("html does not link the Discord community")
+	for _, gone := range []string{"Ilya", "Discord", "linkedin.com/in/", "/ilya.jpg", "email-icon-discord"} {
+		if strings.Contains(mail.html, gone) || strings.Contains(mail.text, gone) {
+			t.Errorf("mail still references %q", gone)
+		}
 	}
-	if !strings.Contains(mail.html, mailtpl.LinkedInURL) {
-		t.Error("html does not link the founder's LinkedIn profile")
-	}
-}
-
-func TestMailer_RenderExplainsHowToJoinTheProChat(t *testing.T) {
-	mail, err := newMailer(&fakeSender{}).render(plan.TierPro, time.Now().Add(30*24*time.Hour), "tok")
-	if err != nil {
-		t.Fatalf("render: %v", err)
-	}
-	const wantURL = "https://hiremetoday.ca/my/integrations?utm_source=email"
-	if !strings.Contains(mail.html, wantURL) {
-		t.Errorf("html does not link the integrations page (%s) for connecting Discord", wantURL)
-	}
-	if !strings.Contains(mail.text, wantURL) {
-		t.Errorf("text does not link the integrations page (%s) for connecting Discord", wantURL)
+	if !strings.Contains(mail.html, "The HireMeToday team") || !strings.Contains(mail.text, "— The HireMeToday team") {
+		t.Error("mail does not carry the team signature")
 	}
 }
 
@@ -114,7 +101,7 @@ func TestMailer_SendUsesHumanReplyTo(t *testing.T) {
 	if sender.to != "new-subscriber@example.test" {
 		t.Errorf("to = %q, want the subscriber's address", sender.to)
 	}
-	if sender.replyTo != "ilya@hiremetoday.ca" {
+	if sender.replyTo != "team@hiremetoday.ca" {
 		t.Errorf("reply-to = %q, want the configured human inbox, not the sending address", sender.replyTo)
 	}
 	if sender.group != emailprefs.GroupNews {

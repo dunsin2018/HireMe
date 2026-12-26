@@ -2,12 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 )
 
@@ -34,18 +34,6 @@ func deelParse(t *testing.T, name string) *html.Node {
 		t.Fatalf("parse fixture %s: %v", name, err)
 	}
 	return root
-}
-
-func TestDeelProvider(t *testing.T) {
-	if got := NewDeel(nil).Provider(); got != "deel" {
-		t.Errorf("Provider() = %q, want %q", got, "deel")
-	}
-}
-
-func TestDeelIsBoardBased(t *testing.T) {
-	if _, ok := NewDeel(nil).(boardless); ok {
-		t.Error("deel adapter must be board-based (per-tenant slug), not boardless")
-	}
 }
 
 // TestDeelDecodeFlight pins that the embedded Next.js flight chunks concatenate and

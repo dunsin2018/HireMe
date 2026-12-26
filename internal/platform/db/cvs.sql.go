@@ -35,7 +35,7 @@ type CreateCVRow struct {
 
 // Insert a new CV for a user. data is the sanitized structured document (JSON). This is the
 // user's own CV, not a copy made for a vacancy, so is_tailored is stated false rather than left to
-// be inferred from a NULL job_id — an absence cmd/prune also produces. Users may own several of
+// be inferred from a NULL job_id — an absence deleting the vacancy also produces. Users may own several of
 // these. Returns the metadata the list and detail responses need.
 func (q *Queries) CreateCV(ctx context.Context, arg CreateCVParams) (CreateCVRow, error) {
 	row := q.db.QueryRow(ctx, createCV,
@@ -56,8 +56,8 @@ func (q *Queries) CreateCV(ctx context.Context, arg CreateCVParams) (CreateCVRow
 }
 
 const createTailoredCV = `-- name: CreateTailoredCV :one
-INSERT INTO cvs (user_id, title, template_id, data, job_id, is_tailored)
-VALUES ($1, $2, $3, $4, $5, true)
+INSERT INTO cvs (user_id, title, template_id, data, job_id, is_tailored, base_cv_id)
+VALUES ($1, $2, $3, $4, $5, true, $6)
 RETURNING id, title, template_id, created_at, updated_at
 `
 
@@ -67,6 +67,7 @@ type CreateTailoredCVParams struct {
 	TemplateID string      `json:"template_id"`
 	Data       []byte      `json:"data"`
 	JobID      pgtype.Int8 `json:"job_id"`
+	BaseCvID   pgtype.UUID `json:"base_cv_id"`
 }
 
 type CreateTailoredCVRow struct {
@@ -79,7 +80,7 @@ type CreateTailoredCVRow struct {
 
 // Insert a CV bound to a vacancy (job_id set) — the per-vacancy tailored copy. data is the
 // sanitized document copied from the base CV. is_tailored is stated, not inferred: if this vacancy
-// is ever pruned the row loses its job_id, and the flag is what keeps it a tailored copy instead of
+// is ever deleted the row loses its job_id, and the flag is what keeps it a tailored copy instead of
 // joining the pool the base is chosen from. Returns the metadata the detail response needs.
 func (q *Queries) CreateTailoredCV(ctx context.Context, arg CreateTailoredCVParams) (CreateTailoredCVRow, error) {
 	row := q.db.QueryRow(ctx, createTailoredCV,
@@ -88,6 +89,7 @@ func (q *Queries) CreateTailoredCV(ctx context.Context, arg CreateTailoredCVPara
 		arg.TemplateID,
 		arg.Data,
 		arg.JobID,
+		arg.BaseCvID,
 	)
 	var i CreateTailoredCVRow
 	err := row.Scan(
@@ -120,11 +122,56 @@ func (q *Queries) DeleteCV(ctx context.Context, arg DeleteCVParams) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const duplicateBaseCV = `-- name: DuplicateBaseCV :one
+INSERT INTO cvs (user_id, title, template_id, data, is_tailored, hand_edited)
+SELECT src.user_id, $3, src.template_id, src.data, false, src.hand_edited
+FROM cvs src
+WHERE src.id = $1 AND src.user_id = $2 AND NOT src.is_tailored
+RETURNING id, title, template_id, created_at, updated_at
+`
+
+type DuplicateBaseCVParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+	Title  string    `json:"title"`
+}
+
+type DuplicateBaseCVRow struct {
+	ID         uuid.UUID          `json:"id"`
+	Title      string             `json:"title"`
+	TemplateID string             `json:"template_id"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+}
+
+// Copy an owned BASE CV: same stored document, template and hand_edited flag, a new title.
+// Copies the stored (already sanitized) document server-side so it never round-trips through a
+// client. Owner-scoped and base-only: a foreign, missing or tailored id returns no row (the
+// caller tells those apart with a prior read).
+func (q *Queries) DuplicateBaseCV(ctx context.Context, arg DuplicateBaseCVParams) (DuplicateBaseCVRow, error) {
+	row := q.db.QueryRow(ctx, duplicateBaseCV, arg.ID, arg.UserID, arg.Title)
+	var i DuplicateBaseCVRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.TemplateID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getBaseCVByUser = `-- name: GetBaseCVByUser :one
-SELECT id, title, template_id, data, created_at, updated_at
-FROM cvs
-WHERE user_id = $1 AND NOT is_tailored
-ORDER BY updated_at DESC, id DESC
+SELECT b.id, b.title, b.template_id, b.data, b.hand_edited, b.created_at, b.updated_at
+FROM cvs b
+WHERE b.user_id = $1 AND NOT b.is_tailored
+ORDER BY (b.id = (
+            SELECT t.base_cv_id FROM cvs t
+            WHERE t.user_id = $1 AND t.is_tailored
+            ORDER BY t.created_at DESC, t.id DESC
+            LIMIT 1
+          )) DESC NULLS LAST,
+         b.created_at ASC, b.id ASC
 LIMIT 1
 `
 
@@ -133,19 +180,26 @@ type GetBaseCVByUserRow struct {
 	Title      string             `json:"title"`
 	TemplateID string             `json:"template_id"`
 	Data       []byte             `json:"data"`
+	HandEdited bool               `json:"hand_edited"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
-// The user's base CV — their non-tailored résumé. Used as the seed source when tailoring;
-// returns no row when the user has only tailored CVs or none at all (the caller then seeds a base
-// from the extracted résumé), INCLUDING when their only vacancy-less CV is a tailored copy whose
-// vacancy was pruned. Excluding on is_tailored rather than requiring `job_id IS NULL` is the whole
-// point: the absence of a vacancy link is something cmd/prune creates, so it cannot mean "not
-// tailored".
+// The user's DEFAULT base CV — the one used wherever a single base is needed without asking
+// (a tailor request that names none, auto-apply, reseed, the profile and header readers). Used
+// as the seed source when tailoring; returns no row when the user has only tailored CVs or none
+// at all (the caller then seeds a base from the extracted résumé), INCLUDING when their only
+// vacancy-less CV is a tailored copy whose vacancy was deleted. Excluding on is_tailored rather
+// than requiring `job_id IS NULL` is the whole point: the absence of a vacancy link is something
+// deleting a vacancy creates, so it cannot mean "not tailored".
 //
-// "The base" stays a derived notion — the most recently edited non-tailored CV. Users may own
-// several (cv-builder), so there is no uniqueness constraint and the ORDER BY does the choosing.
+// The rule: (1) the base the user's most recently created tailored CV was made from, while that
+// base still exists; else (2) the OLDEST created base. The newest copy counts even when its
+// base_cv_id has gone NULL (its base was deleted): that is "no live base", which falls to (2), not
+// a reason to look at an older copy. Not "most recently edited": bases are
+// edited by hand now, and a default that flipped with every typo fix would make "which base does
+// tailoring use" unanswerable. ListBaseCVsByUser computes the same expression for its is_default
+// flag — change both together.
 func (q *Queries) GetBaseCVByUser(ctx context.Context, userID int64) (GetBaseCVByUserRow, error) {
 	row := q.db.QueryRow(ctx, getBaseCVByUser, userID)
 	var i GetBaseCVByUserRow
@@ -154,6 +208,7 @@ func (q *Queries) GetBaseCVByUser(ctx context.Context, userID int64) (GetBaseCVB
 		&i.Title,
 		&i.TemplateID,
 		&i.Data,
+		&i.HandEdited,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -162,10 +217,10 @@ func (q *Queries) GetBaseCVByUser(ctx context.Context, userID int64) (GetBaseCVB
 
 const getCVByID = `-- name: GetCVByID :one
 SELECT c.id, c.title, c.template_id, c.data, c.job_id, c.is_tailored, c.agent_session_id,
-       c.autopilot_report, c.tracer_links_enabled,
+       c.autopilot_report, c.tracer_links_enabled, c.base_cv_id, c.hand_edited,
        -- The company this copy was tailored for, which is what a tracer token is prefixed with:
        -- the recruiter reads it on hover, and their own company's name alarms less than an
-       -- opaque string. Empty for a base CV, and for a tailored copy whose vacancy was pruned.
+       -- opaque string. Empty for a base CV, and for a tailored copy whose vacancy was deleted.
        coalesce(j.company_slug, '') AS company_slug,
        c.created_at, c.updated_at
 FROM cvs c
@@ -188,6 +243,8 @@ type GetCVByIDRow struct {
 	AgentSessionID     pgtype.Text        `json:"agent_session_id"`
 	AutopilotReport    []byte             `json:"autopilot_report"`
 	TracerLinksEnabled bool               `json:"tracer_links_enabled"`
+	BaseCvID           pgtype.UUID        `json:"base_cv_id"`
+	HandEdited         bool               `json:"hand_edited"`
 	CompanySlug        string             `json:"company_slug"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
@@ -211,6 +268,8 @@ func (q *Queries) GetCVByID(ctx context.Context, arg GetCVByIDParams) (GetCVByID
 		&i.AgentSessionID,
 		&i.AutopilotReport,
 		&i.TracerLinksEnabled,
+		&i.BaseCvID,
+		&i.HandEdited,
 		&i.CompanySlug,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -260,37 +319,55 @@ func (q *Queries) GetTailoredCVForJob(ctx context.Context, arg GetTailoredCVForJ
 	return i, err
 }
 
-const listCVsByUser = `-- name: ListCVsByUser :many
-SELECT id, title, template_id, created_at, updated_at
-FROM cvs
-WHERE user_id = $1
-ORDER BY updated_at DESC
+const listBaseCVsByUser = `-- name: ListBaseCVsByUser :many
+SELECT b.id, b.title, b.template_id, b.hand_edited, b.created_at, b.updated_at,
+       (b.id = (
+          SELECT d.id FROM cvs d
+          WHERE d.user_id = $1 AND NOT d.is_tailored
+          ORDER BY (d.id = (
+                      SELECT t.base_cv_id FROM cvs t
+                      WHERE t.user_id = $1 AND t.is_tailored
+                      ORDER BY t.created_at DESC, t.id DESC
+                      LIMIT 1
+                    )) DESC NULLS LAST,
+                   d.created_at ASC, d.id ASC
+          LIMIT 1
+        ))::boolean AS is_default
+FROM cvs b
+WHERE b.user_id = $1 AND NOT b.is_tailored
+ORDER BY b.created_at ASC, b.id ASC
 `
 
-type ListCVsByUserRow struct {
+type ListBaseCVsByUserRow struct {
 	ID         uuid.UUID          `json:"id"`
 	Title      string             `json:"title"`
 	TemplateID string             `json:"template_id"`
+	HandEdited bool               `json:"hand_edited"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
+	IsDefault  bool               `json:"is_default"`
 }
 
-// A user's CVs as metadata (no data blob), newest edit first.
-func (q *Queries) ListCVsByUser(ctx context.Context, userID int64) ([]ListCVsByUserRow, error) {
-	rows, err := q.db.Query(ctx, listCVsByUser, userID)
+// Every base (non-tailored) CV of a user as metadata, with is_default marking the one
+// GetBaseCVByUser would return. Oldest created first, so the list does not reorder when a base
+// is edited.
+func (q *Queries) ListBaseCVsByUser(ctx context.Context, userID int64) ([]ListBaseCVsByUserRow, error) {
+	rows, err := q.db.Query(ctx, listBaseCVsByUser, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListCVsByUserRow{}
+	items := []ListBaseCVsByUserRow{}
 	for rows.Next() {
-		var i ListCVsByUserRow
+		var i ListBaseCVsByUserRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Title,
 			&i.TemplateID,
+			&i.HandEdited,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.IsDefault,
 		); err != nil {
 			return nil, err
 		}
@@ -354,6 +431,38 @@ func (q *Queries) ListTailoredCVsByUser(ctx context.Context, userID int64) ([]Li
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockUserBaseCVSeed = `-- name: LockUserBaseCVSeed :exec
+SELECT pg_advisory_xact_lock(hashtextextended('cv_base_seed:' || $1::bigint::text, 0))
+`
+
+// Serializes one user's base-CV seeding for the transaction, so "has no base" and the
+// insert of one are a single step: two first tailors cannot each seed a base. Never held
+// across model calls; only the seed check and insert.
+func (q *Queries) LockUserBaseCVSeed(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, lockUserBaseCVSeed, userID)
+	return err
+}
+
+const markCVHandEdited = `-- name: MarkCVHandEdited :execrows
+UPDATE cvs
+SET hand_edited = true
+WHERE id = $1 AND user_id = $2 AND NOT hand_edited
+`
+
+type MarkCVHandEditedParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID int64     `json:"user_id"`
+}
+
+// Record that the candidate changed this CV through the editor. Only ever sets the flag.
+func (q *Queries) MarkCVHandEdited(ctx context.Context, arg MarkCVHandEditedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markCVHandEdited, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const mergeCVAutopilotEntry = `-- name: MergeCVAutopilotEntry :execrows

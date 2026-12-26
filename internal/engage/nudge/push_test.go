@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakePushTokenLister is a DB-free PushTokenLister.
@@ -44,7 +44,7 @@ func TestPushNotifier_FollowUp_RendersTitleBodyAndSlug(t *testing.T) {
 	n := NewPushNotifier(lister, transport)
 
 	msg := Message{Kind: KindFollowUp, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme", DaysSilent: 12}
-	if err := n.Send(context.Background(), "push", "42", msg.Kind, []Message{msg}); err != nil {
+	if err := n.Send(context.Background(), "push", "42", []Message{msg}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +75,7 @@ func TestPushNotifier_InterviewPrep_RendersTitleBodyAndSlug(t *testing.T) {
 	n := NewPushNotifier(lister, transport)
 
 	msg := Message{Kind: KindInterviewPrep, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme"}
-	if err := n.Send(context.Background(), "push", "42", msg.Kind, []Message{msg}); err != nil {
+	if err := n.Send(context.Background(), "push", "42", []Message{msg}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,7 +103,7 @@ func TestPushNotifier_JobClosed_RendersTitleBodyAndSlug(t *testing.T) {
 	n := NewPushNotifier(lister, transport)
 
 	msg := Message{Kind: KindJobClosed, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme"}
-	if err := n.Send(context.Background(), "push", "42", msg.Kind, []Message{msg}); err != nil {
+	if err := n.Send(context.Background(), "push", "42", []Message{msg}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,21 +125,22 @@ func TestPushNotifier_JobClosed_RendersTitleBodyAndSlug(t *testing.T) {
 
 func TestPushNotifier_AutoApplyOutcomeKinds_SingleAndBatch(t *testing.T) {
 	cases := []struct {
-		kind      string
+		kind      Kind
 		wantTitle string
 	}{
 		{KindAutoApplySubmitted, "🎉 Application submitted"},
 		{KindAutoApplyBlocked, "⚠️ Needs your attention"},
 		{KindAutoApplyFailed, "Auto-apply couldn't submit"},
+		{KindAutoApplyReviewReady, "📝 Ready to send"},
 	}
 	for _, c := range cases {
-		t.Run(c.kind+"/single", func(t *testing.T) {
+		t.Run(string(c.kind)+"/single", func(t *testing.T) {
 			lister := &fakePushTokenLister{tokens: map[int64][]db.UserPushToken{42: {{Token: "tok-1"}}}}
 			transport := &fakePushTransport{}
 			n := NewPushNotifier(lister, transport)
 
 			msg := Message{Kind: c.kind, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme"}
-			if err := n.Send(context.Background(), "push", "42", msg.Kind, []Message{msg}); err != nil {
+			if err := n.Send(context.Background(), "push", "42", []Message{msg}); err != nil {
 				t.Fatal(err)
 			}
 			if len(transport.sent) != 1 {
@@ -156,7 +157,7 @@ func TestPushNotifier_AutoApplyOutcomeKinds_SingleAndBatch(t *testing.T) {
 				t.Errorf("data[slug] = %q, want %q", got.data["slug"], "go-dev-acme")
 			}
 		})
-		t.Run(c.kind+"/batch", func(t *testing.T) {
+		t.Run(string(c.kind)+"/batch", func(t *testing.T) {
 			lister := &fakePushTokenLister{tokens: map[int64][]db.UserPushToken{42: {{Token: "tok-1"}}}}
 			transport := &fakePushTransport{}
 			n := NewPushNotifier(lister, transport)
@@ -165,7 +166,7 @@ func TestPushNotifier_AutoApplyOutcomeKinds_SingleAndBatch(t *testing.T) {
 				{Kind: c.kind, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme"},
 				{Kind: c.kind, JobTitle: "Rust Dev", Company: "Beta", Slug: "rust-dev-beta"},
 			}
-			if err := n.Send(context.Background(), "push", "42", c.kind, ms); err != nil {
+			if err := n.Send(context.Background(), "push", "42", ms); err != nil {
 				t.Fatal(err)
 			}
 			if len(transport.sent) != 1 {
@@ -190,7 +191,7 @@ func TestPushNotifier_FansOutToEveryDevice(t *testing.T) {
 	n := NewPushNotifier(lister, transport)
 
 	msg := Message{Kind: KindJobClosed, JobTitle: "Go Dev", Company: "Acme", Slug: "go-dev-acme"}
-	if err := n.Send(context.Background(), "push", "42", msg.Kind, []Message{msg}); err != nil {
+	if err := n.Send(context.Background(), "push", "42", []Message{msg}); err != nil {
 		t.Fatal(err)
 	}
 	if len(transport.sent) != 2 {
@@ -203,7 +204,7 @@ func TestPushNotifier_InvalidDestReturnsError(t *testing.T) {
 	transport := &fakePushTransport{}
 	n := NewPushNotifier(lister, transport)
 
-	err := n.Send(context.Background(), "push", "not-a-user-id", KindJobClosed, []Message{{Kind: KindJobClosed}})
+	err := n.Send(context.Background(), "push", "not-a-user-id", []Message{{Kind: KindJobClosed}})
 	if err == nil {
 		t.Fatal("want error for a non-numeric dest")
 	}
@@ -214,7 +215,7 @@ func TestPushNotifier_NoDeviceReturnsError(t *testing.T) {
 	transport := &fakePushTransport{}
 	n := NewPushNotifier(lister, transport)
 
-	err := n.Send(context.Background(), "push", "42", KindJobClosed, []Message{{Kind: KindJobClosed}})
+	err := n.Send(context.Background(), "push", "42", []Message{{Kind: KindJobClosed}})
 	if err == nil {
 		t.Fatal("want error when the user has no registered device")
 	}

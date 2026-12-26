@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // Client is the transport a Source needs: a server-rendered detail page (optionally
@@ -49,7 +49,11 @@ type PerLinkSource interface {
 
 // All assembles the registered link-source adapters, sharing one HTTP client. Adding a
 // destination is a new adapter plus one line here.
-func All(c Client) []Source {
+func All(c Client) []Source { return AllWithCatalog(c, nil) }
+
+// AllWithCatalog is All for a caller that RESOLVES links rather than only matching them: the
+// catalogue lets the adapters that namespace an id by board read the board's stored spelling.
+func AllWithCatalog(c Client, catalog BoardCatalog) []Source {
 	return []Source{
 		NewHabrCareer(c),
 		NewRemoteYeah(c),
@@ -58,6 +62,7 @@ func All(c Client) []Source {
 		NewAshby(c),
 		NewLever(c),
 		NewWorkable(c),
+		NewDover(c, catalog),
 		NewBairesDev(c),
 	}
 }
@@ -71,13 +76,14 @@ func All(c Client) []Source {
 //  3. the generic JobPosting resolver — a last resort that matches ANY page, so nothing may
 //     follow it (Find picks one adapter and never tries the next).
 //
-// ingest is the provider-keyed ingest registry; a nil one simply disables step 2. Generic is
+// ingest is the provider-keyed ingest registry; a nil one simply disables step 2. catalog is
+// the board catalogue step 2 reads each board's crawl entry from (see BoardCatalog). Generic is
 // absent from All on purpose — its always-true Match must not leak into the Telegram crawl,
 // where every outbound link would then look like a vacancy. Here the URL is a deliberate
 // input, which is what makes a last-resort resolver safe.
-func ImportRegistry(c Client, ingest map[string]sources.Source) []Source {
-	reg := All(c)
-	reg = append(reg, NewBoardCoverage(ingest))
+func ImportRegistry(c Client, ingest map[string]sources.Source, catalog BoardCatalog) []Source {
+	reg := AllWithCatalog(c, catalog)
+	reg = append(reg, NewBoardCoverage(ingest, catalog))
 	return append(reg, NewGeneric(c))
 }
 

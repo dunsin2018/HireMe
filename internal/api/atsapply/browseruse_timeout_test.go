@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/config"
 )
 
 // Nine live cloud runs, measured 2026-09-15: 41, 73, 83, 91, 129, 158, 229, 282 and 347
@@ -32,9 +32,10 @@ func TestOuterAttemptDeadlineOutlastsTheCloudRunBudget(t *testing.T) {
 
 	outer := config.LoadAutoApply().CallTimeout
 
-	if outer <= browserUseWaitTimeout {
-		t.Errorf("AUTO_APPLY_CALL_TIMEOUT_SECONDS default = %s, want it to outlast the cloud run budget %s; "+
+	if outer <= browserUseAttemptBudget {
+		t.Errorf("AUTO_APPLY_CALL_TIMEOUT_SECONDS default = %s, want it to outlast the cloud attempt budget %s "+
+			"(a run, the emailed-code wait and its follow-up run); "+
 			"whichever fires first decides, and only the inner one can read the agent's report",
-			outer, browserUseWaitTimeout)
+			outer, browserUseAttemptBudget)
 	}
 }

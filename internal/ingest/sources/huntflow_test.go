@@ -2,17 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
-)
 
-func TestHuntflowProvider(t *testing.T) {
-	if got := NewHuntflow(nil).Provider(); got != "huntflow" {
-		t.Errorf("Provider() = %q, want %q", got, "huntflow")
-	}
-}
+	"github.com/strelov1/freehire/internal/platform/json"
+)
 
 // rawSlice parses a devalue payload string into the []json.RawMessage the decoder takes.
 func rawSlice(t *testing.T, s string) []json.RawMessage {

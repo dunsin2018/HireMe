@@ -9,19 +9,29 @@
  * which a position in the list does.
  */
 
-import type { FieldTag, FormField, LabelFill, FillOutcome, FillStatus, RevealRequest, Upload } from './protocol';
-import { countryLabel } from './labels';
+import { collapse, comboOptions, displayedValues, isComboWidget } from './comboWidget';
+import type { FieldTag, FormField, LabelFill, FillOutcome, FillStatus, Upload } from './protocol';
+import type { AutofillProfile } from './HireMe';
+import { easyApplyDialog, easyApplyFieldError, isStoredResumeChoice } from './easyApply';
+import { extractLabel, textFromIds } from './formLabel';
+import { formatAuthorizedCountries, matchFieldKey, normalizeLabel } from './fieldKeys';
 
-type Fillable = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+export type Fillable = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 // Input types that are not free-fill targets.
 const SKIP_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'file']);
 
-/** The ordered list of fillable controls on the page. */
+/**
+ * The ordered list of fillable controls on the page. An open Easy Apply dialog is
+ * the whole application, so only its controls count: LinkedIn's search box and
+ * message composer sit on the same page.
+ */
 function collectFillable(doc: Document): Fillable[] {
-  const all = Array.from(doc.querySelectorAll<Fillable>('input, select, textarea'));
+  const easyApply = easyApplyDialog(doc);
+  const all = Array.from((easyApply ?? doc).querySelectorAll<Fillable>('input, select, textarea'));
   return all.filter((el) => {
     if (el.disabled) return false;
+    if (easyApply && isStoredResumeChoice(el)) return false;
     if (el instanceof HTMLInputElement && SKIP_TYPES.has(el.type)) return false;
     if (isHidden(el)) return false;
     return true;
@@ -105,8 +115,25 @@ function groupOf(el: Fillable): { container: Element; question: string; key: str
   // nothing distinguishes one question in a container from two. A long report is
   // the safer failure, so such controls stay ungrouped.
   if (!el.name) return null;
-  const labelled = labelledContainer(el);
+  const labelled = labelledContainer(el) ?? namedByControls(el);
   return labelled ? { ...labelled, key: `${el.type} ${el.name}` } : null;
+}
+
+/**
+ * A radio group whose own container states no question, but whose radios are each named after
+ * it (LinkedIn Easy Apply's Yes/No: the aria-label is the question, the option text sits beside).
+ */
+function namedByControls(el: HTMLInputElement): { container: Element; question: string } | null {
+  const container = el.closest('fieldset, [role="radiogroup"]');
+  const question = collapse(el.getAttribute('aria-label'));
+  if (!container || el.type !== 'radio' || !question) return null;
+  // Radios labelled "Yes" and "No" name their options, not a shared question.
+  const group = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    (radio) => radio.name === el.name,
+  );
+  return group.every((radio) => collapse(radio.getAttribute('aria-label')) === question)
+    ? { container, question }
+    : null;
 }
 
 /** The nearest container that states the question its controls answer. */
@@ -202,10 +229,14 @@ function describeQuestion({ label, controls }: Question, index: number, forms: H
     name: el.getAttribute('name') ?? '',
     // A React-rendered ATS form typically validates in JS and marks the
     // requirement with ARIA rather than the native attribute.
-    required: controls.some((c) => c.required || c.getAttribute('aria-required') === 'true'),
+    // Plenty of forms (LinkedIn Easy Apply's radio groups) mark it only as a trailing
+    // asterisk in the question's text.
+    required: controls.some((c) => c.required || c.getAttribute('aria-required') === 'true') || /\*\s*$/.test(label),
     value: el.value ?? '',
     combo: isComboWidget(el),
   };
+  const invalid = fieldError(el);
+  if (invalid) field.invalid = invalid;
 
   if (controls.length > 1) {
     // A group: the options are the controls' own labels, and its value is
@@ -215,392 +246,24 @@ function describeQuestion({ label, controls }: Question, index: number, forms: H
       .filter((c) => c instanceof HTMLInputElement && c.checked)
       .map(extractLabel)
       .join(', ');
+  } else if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) {
+    // A lone box's value attribute is "on" whether or not it is ticked; the answer is
+    // its state, read back the way `fillField` writes it.
+    field.value = el.checked ? 'Yes' : '';
   } else if (el instanceof HTMLSelectElement) {
     field.options = Array.from(el.options).map((o) => (o.textContent ?? '').trim());
+    // The answer is the chosen option's text; its value attribute is the ATS's own
+    // code ("4417"), which means nothing to the person or to anyone reading it back.
+    // An empty value stays empty: that is the "Select..." placeholder, not an answer.
+    if (field.value) field.value = (el.selectedOptions[0]?.textContent ?? '').trim();
   } else if (field.combo) {
     const offered = comboOptions(el);
     if (offered.length) field.options = offered;
+    // The widget's input is empty even after a commit; the answer is what it displays.
+    if (!field.value) field.value = displayedValues(el).join(', ');
   }
   return field;
 }
-
-/**
- * The options a custom-widget combobox is offering right now, read from the
- * listbox the widget itself points at. Addressing it by `aria-controls`/
- * `aria-owns` rather than sweeping the page for `[role=option]` is what keeps a
- * form of 27 widgets honest: a closed widget owns no listbox, so it reports
- * nothing instead of inheriting an open neighbour's countries.
- *
- * A react-select renders its listbox only once opened, so this is empty for one
- * that is closed — the agent reaches for `combobox.open` in that case.
- */
-function comboOptions(el: Element): string[] {
-  return comboOptionNodes(el).map(collapseText).filter(Boolean);
-}
-
-/**
- * The option elements a widget is offering, for a caller that must click one.
- * Options the user cannot see are left out, on the same grounds as hidden
- * controls: a widget keeping a stale list behind `display:none` is not offering
- * it, and neither reading nor clicking it would be honest.
- */
-export function comboOptionNodes(el: Element): Element[] {
-  const listbox = comboListbox(el);
-  if (!listbox) return [];
-  return Array.from(listbox.querySelectorAll('[role="option"]')).filter(isOnScreen);
-}
-
-/**
- * The listbox a widget declares as its own, or null when it names none.
- *
- * `aria-controls` is an id *list*, and a widget may well point at a live-region
- * status node alongside its listbox — so the ids are resolved individually and
- * the one that actually looks like a listbox wins. Resolving the whole attribute
- * as a single id finds nothing, which would report an open widget as offering
- * no options.
- */
-export function comboListbox(el: Element): Element | null {
-  const ids = (el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '').split(/\s+/).filter(Boolean);
-  const named = ids.map((id) => el.ownerDocument.getElementById(id)).filter((node): node is HTMLElement => !!node);
-  const listbox = named.find((n) => n.getAttribute('role') === 'listbox' || n.querySelector('[role="option"]'));
-  return listbox ?? named[0] ?? null;
-}
-
-function collapseText(el: Element): string {
-  return collapse(el.textContent);
-}
-
-/**
- * True when the element is on screen for the user; see `isHidden`. A widget's
- * menu is routinely hidden with `visibility` or `opacity` rather than `display`,
- * which `checkVisibility` ignores unless asked, so those are checked explicitly.
- */
-export function isOnScreen(el: Element): boolean {
-  if (el.closest('[hidden]')) return false;
-  if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
-
-  const view = el.ownerDocument.defaultView;
-  if (!view) return true;
-  for (let node: Element | null = el; node; node = node.parentElement) {
-    const style = view.getComputedStyle(node);
-    if (style.visibility === 'hidden' || style.visibility === 'collapse') return false;
-    if (style.opacity === '0') return false;
-  }
-  return true;
-}
-
-/**
- * True when the control is the text input of a custom dropdown widget
- * (react-select and friends) rather than a plain field. Such a widget ignores a
- * written value and commits whatever its own listbox highlights — the spike's
- * "Norfolk Island instead of No" failure — so the simple filler must skip it.
- * Detected by the ARIA the widgets expose; a native <select> is never one.
- */
-export function isComboWidget(el: Fillable): boolean {
-  if (el instanceof HTMLSelectElement) return false;
-  return el.matches(COMBO_WIDGET);
-}
-
-/**
- * The ways a widget declares itself a combobox. Exported because anything that
- * reads *around* a widget must recognise the same set: a guard counting only
- * `[role=combobox]` would walk straight past a neighbour that says
- * `aria-haspopup="listbox"` instead, and report that neighbour's value.
- */
-export const COMBO_WIDGET = '[role="combobox"], [aria-autocomplete], [aria-haspopup="listbox"]';
-
-/** Best-effort human label for a control, in decreasing reliability. */
-function extractLabel(el: Fillable): string {
-  const fromLabels = Array.from(el.labels ?? [])
-    .map((l) => l.textContent?.trim() ?? '')
-    .filter(Boolean)
-    .join(' ');
-  if (fromLabels) return fromLabels;
-
-  return (
-    textFromIds(el.ownerDocument, el.getAttribute('aria-labelledby')) ||
-    collapse(el.getAttribute('aria-label')) ||
-    collapse(el.getAttribute('placeholder')) ||
-    collapse(el.getAttribute('name'))
-  );
-}
-
-/** The joined text of the elements an `aria-labelledby`-style id list names. */
-function textFromIds(doc: Document, ids: string | null): string {
-  if (!ids) return '';
-  return ids
-    .split(/\s+/)
-    .map((id) => collapse(doc.getElementById(id)?.textContent))
-    .filter(Boolean)
-    .join(' ');
-}
-
-function collapse(text: string | null | undefined): string {
-  return (text ?? '').replace(/\s+/g, ' ').trim();
-}
-
-/** Canonical profile keys and the label synonyms that map to them. */
-const FIELD_SYNONYMS: Record<string, string[]> = {
-  fullName: ['full name', 'your name', 'candidate name', 'applicant name'],
-  firstName: ['first name', 'given name', 'legal first name', 'preferred first name'],
-  lastName: ['last name', 'family name', 'surname', 'legal last name'],
-  email: ['email', 'e-mail', 'e-mail address', 'email address'],
-  phone: ['phone', 'mobile', 'telephone', 'contact number', 'cell'],
-  city: ['city', 'town', 'current location', 'location (city)'],
-  state: ['state', 'province', 'region'],
-  country: ['country'],
-  postalCode: ['postal code', 'zip', 'zip code', 'pincode', 'pin code'],
-  linkedin: ['linkedin'],
-  github: ['github'],
-  portfolio: ['portfolio', 'website', 'personal site'],
-  // The candidate's own screening answers (internal/screeninganswers), not a
-  // boolean "are you authorized to work" question — that asks something the
-  // profile does not carry an answer to, so it stays unmatched rather than
-  // being fed a country list where a Yes/No answer belongs.
-  authorizedCountries: [
-    'which countries are you authorized to work in',
-    'in which countries are you authorized to work',
-    'in which countries are you legally authorized to work',
-    'countries you are authorized to work in',
-    'list the countries you are authorized to work in',
-  ],
-  visaSponsorshipNeeded: [
-    'will you now or in the future require sponsorship',
-    'do you now or will you in the future require sponsorship',
-    'will you require sponsorship',
-    'do you require visa sponsorship',
-    'do you need visa sponsorship',
-    'will you need visa sponsorship',
-  ],
-  desiredSalary: [
-    'desired salary',
-    'desired compensation',
-    'expected salary',
-    'salary expectation',
-    'salary expectations',
-    'what are your salary expectations',
-    'compensation expectations',
-  ],
-  noticePeriod: [
-    'notice period',
-    'current notice period',
-    'what is your notice period',
-    'how much notice',
-  ],
-  willingToRelocate: [
-    'are you willing to relocate',
-    'would you be willing to relocate',
-    'willing to relocate',
-    'are you open to relocating',
-    'open to relocation',
-  ],
-  age18OrOlder: [
-    'are you at least 18 years',
-    'are you 18 years of age or older',
-    'are you over the age of 18',
-    'are you 18 or older',
-    'will you be 18 years of age',
-  ],
-};
-
-/**
- * The profile's authorized-countries field arrives as comma-joined ISO codes ("US, DE" —
- * screeninganswers.AutofillFields' wire format), but the question it answers is almost
- * always a checkbox group whose options are full country names ("United States"), matched
- * option-by-option against this value by `chosenOptions` below. Left as codes, the value
- * would never match any option and the group would silently stay unchecked.
- */
-export function formatAuthorizedCountries(codes: string): string {
-  if (!codes) return '';
-  return codes
-    .split(',')
-    .map((c) => c.trim())
-    .filter(Boolean)
-    .map(countryLabel)
-    .join(', ');
-}
-
-/**
- * Comparison form of a label: case-, whitespace- and required-marker-insensitive,
- * so "First Name *" and "first name" address the same control.
- */
-export function normalizeLabel(label: string): string {
-  return label.toLowerCase().replace(/\*/g, '').replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Maps a control's label to a canonical profile key, or null when unknown.
- *
- * The synonym has to *open* the label, not merely appear in it. A real form asks
- * "Are you authorized to lawfully work for Roku in the country to which you are
- * applying?" — a substring match hands that Yes/No question the `country` key,
- * and the profile's country goes into a radio group. Anchoring at the front
- * still reads every label the live ATS forms produce, decorations and all
- * ("First Name (required) e85441b6"), because those trail the question rather
- * than lead it.
- */
-export function matchFieldKey(label: string): string | null {
-  const normalized = normalizeLabel(label);
-  if (!normalized) return null;
-  for (const [key, synonyms] of Object.entries(FIELD_SYNONYMS)) {
-    if (synonyms.some((s) => opensWith(normalized, s))) return key;
-  }
-  return null;
-}
-
-/** True when the label opens with this synonym and ends it at a word boundary. */
-function opensWith(label: string, synonym: string): boolean {
-  if (!label.startsWith(synonym)) return false;
-  // "Citywide preference" is not a `city` question.
-  return !/[a-z0-9]/.test(label.charAt(synonym.length));
-}
-
-/**
- * Whether the page is showing an application form at all.
- *
- * A careers page routinely keeps the application behind an "Apply" button and
- * shows a job-alert signup meanwhile — on Roku that signup asks for a first
- * name, a last name and an email, all required, which no count of fields can
- * distinguish from a short application. The resume upload can: see
- * `extractUploads`.
- */
-export function looksLikeApplication(uploads: { form: number }[]): boolean {
-  return uploads.length > 0;
-}
-
-/**
- * Narrows an observation to the one form the application is asking, identified
- * by the upload sitting in it. Without this a page carrying both an application
- * and a job-alert signup gets both written, since each has its own "Email".
- *
- * Both the frame and the form identify the group: an ATS iframe numbers its own
- * forms from zero, so the frame alone would merge two unrelated first forms.
- * When the upload names a group holding no questions — a page rendering them
- * outside its form element — every field is kept, because filling nothing at all
- * is the worse answer.
- */
-export function scopeToApplication<T extends { frame: number; form: number }>(
-  fields: T[],
-  uploads: { frame: number; form: number }[],
-): T[] {
-  const [target] = uploads;
-  if (!target) return fields;
-  const scoped = fields.filter((f) => f.frame === target.frame && f.form === target.form);
-  return scoped.length > 0 ? scoped : fields;
-}
-
-/**
- * The fills a profile justifies against the questions a page asks: each
- * recognised label paired with the value it maps to. A label the profile knows
- * nothing about, or knows only as a blank, is left for the user rather than
- * written over with an empty string.
- *
- * A repeated label is asked for once, and the one fill kept carries the frame and
- * form of the FIRST field that offered it — which is the application's, because
- * `scopeToApplication` has already narrowed the input to it. Keeping the repeats
- * would send a second fill addressed at whatever else carries the label. Pure over
- * its input; the page is not touched here.
- */
-export function planLabelFills(
-  fields: { label: string; frame?: number; form?: number }[],
-  values: Record<string, string>,
-): LabelFill[] {
-  const asked = new Set<string>();
-  const fills: LabelFill[] = [];
-  for (const { label, frame, form } of fields) {
-    const key = matchFieldKey(label);
-    const value = key ? (values[key] ?? '') : '';
-    if (!value || asked.has(normalizeLabel(label))) continue;
-    asked.add(normalizeLabel(label));
-    fills.push({ label, value, frame, form });
-  }
-  return fills;
-}
-
-/**
- * The fills a given frame should act on: those addressed to it by
- * `deterministicAutofill`, plus any fill naming no frame at all — a
- * `fill_simple` tool call, which is still offered to every frame as before
- * frame scoping existed. Used by the background relay to stop broadcasting a
- * frame-addressed fill to frames that do not hold the target control, which is
- * what let a same-labeled field in another frame's form get filled instead.
- */
-export function fillsForFrame(fills: LabelFill[], frame: number): LabelFill[] {
-  return fills.filter((f) => f.frame === undefined || f.frame === frame);
-}
-
-/**
- * Writes values into the questions carrying the given labels, in one pass:
- * the page is read and written inside a single synchronous walk, so a re-render
- * between an agent's observation and its fills cannot drift the target the way a
- * positional index does. Every requested fill gets an outcome; custom-widget
- * comboboxes are reported as deferred rather than written into.
- *
- * A fill naming a `form` only matches a question inside that form — the frame's
- * own signup form sharing a label ("Email") with the application form must not
- * absorb a fill meant for the other. A fill naming NONE matches only where the
- * label is carried once; where it is carried by several questions the fill is
- * refused as `ambiguous` and nothing is written, because from here the application
- * and the signup are indistinguishable and the wrong write is silent.
- */
-/** How long the borrowed outline stays on a revealed control. Long enough to
- *  follow by eye, short enough that a walk's next step does not overlap it. */
-const REVEAL_OUTLINE_MS = 600;
-
-/**
- * Brings one question into view: scrolls its first control to the middle of the
- * viewport, outlines it briefly, and focuses it when asked. Reports whether the
- * question was there at all — the panel says so rather than doing nothing.
- *
- * The outline is written as inline style and the previous inline style is put
- * back: this runs on a page hireme does not own, where an injected class could
- * collide with the ATS's own and a stylesheet would outlive our interest in the
- * element.
- */
-export function revealField(
-  doc: Document,
-  { label, form, focus = false, outlineMs = REVEAL_OUTLINE_MS }: RevealRequest,
-): boolean {
-  // Reveal reports one boolean — the panel either scrolled to the question or says
-  // it was not there — so every miss reads the same here, ambiguity included. That
-  // is right for a reveal: with nothing written, there is nothing to be wrong about,
-  // and highlighting one of two same-labeled questions would assert a choice this
-  // has no basis for.
-  const resolved = findQuestion(
-    unfillableLabels(doc),
-    collectQuestions(doc),
-    Array.from(doc.querySelectorAll('form')),
-    label,
-    form,
-  );
-  if ('miss' in resolved) return false;
-
-  const el = resolved.found.controls[0];
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-
-  // Revealing the same control twice inside the outline's lifetime must not make
-  // the outline the style we give back: the first reveal's record wins, and its
-  // timer is replaced rather than left to fire against a control the second
-  // reveal is still outlining.
-  const open = outlined.get(el);
-  if (open) clearTimeout(open.timer);
-  const borrowed = open ? open.borrowed : el.getAttribute('style');
-  el.style.outline = '2px solid #4f46e5';
-  el.style.outlineOffset = '2px';
-  const timer = setTimeout(() => {
-    outlined.delete(el);
-    if (borrowed === null) el.removeAttribute('style');
-    else el.setAttribute('style', borrowed);
-  }, outlineMs);
-  outlined.set(el, { borrowed, timer });
-
-  if (focus) el.focus({ preventScroll: true });
-  return true;
-}
-
-/** Controls currently wearing a borrowed outline, and the style each one had
- *  before it. Weak so a control the page discards is not held alive by it. */
-const outlined = new WeakMap<Element, { borrowed: string | null; timer: ReturnType<typeof setTimeout> }>();
 
 export function fillByLabel(doc: Document, fills: LabelFill[]): FillOutcome[] {
   const questions = collectQuestions(doc);
@@ -613,8 +276,46 @@ export function fillByLabel(doc: Document, fills: LabelFill[]): FillOutcome[] {
     if (question.controls.length === 1 && isComboWidget(question.controls[0])) {
       return { label, status: 'deferred_combobox' as const };
     }
-    return { label, status: answerQuestion(question, value) ? ('filled' as const) : ('no_option' as const) };
+    const answer = needsNumber(question, label) ? (numericAnswer(value) ?? value) : value;
+    return { label, status: answerQuestion(question, answer) ? ('filled' as const) : ('no_option' as const) };
   });
+}
+
+/** The page's own verdict that a control's answer is wrong, as its message; '' when none. */
+function fieldError(el: Fillable): string {
+  return easyApplyFieldError(el) || (el.getAttribute('aria-invalid') === 'true' ? 'Invalid' : '');
+}
+
+/**
+ * Whether a single text control takes a bare number. The markup says so for a
+ * number input or a numeric keyboard; Easy Apply's salary question says nothing yet
+ * rejects anything but digits ("5000 USD/month" is "Invalid input").
+ */
+function needsNumber({ controls }: Question, label: string): boolean {
+  if (controls.length !== 1) return false;
+  const [el] = controls;
+  if (!(el instanceof HTMLInputElement)) return false;
+  if (el.type === 'number' || /^(numeric|decimal)$/.test(el.inputMode)) return true;
+  return matchFieldKey(label) === 'desiredSalary' && easyApplyDialog(el.ownerDocument)?.contains(el) === true;
+}
+
+/**
+ * The first amount in a free-text answer as plain digits: "5000 USD/month" → "5000",
+ * "€60,000" → "60000", "60k" → "60000". Null when the answer holds no number, so the
+ * caller keeps the text rather than writing nothing.
+ */
+export function numericAnswer(value: string): string | null {
+  const m = /(\d[\d.,\s]*\d|\d)\s*(k\b)?/i.exec(value);
+  if (!m?.[1]) return null;
+  // A separator followed by exactly three digits groups thousands; any other is a decimal point.
+  const n = Number(
+    m[1]
+      .replace(/[.,\s](?=\d{3}(?!\d))/g, '')
+      .replace(',', '.')
+      .replace(/\s/g, ''),
+  );
+  if (!Number.isFinite(n)) return null;
+  return String(Math.round(m[2] ? n * 1000 : n));
 }
 
 /**
@@ -639,7 +340,7 @@ type Resolution =
  * are indistinguishable from here, and writing into the wrong one is worse than
  * writing into neither.
  */
-function findQuestion(
+export function findQuestion(
   unfillable: () => Set<string>,
   questions: Question[],
   forms: HTMLFormElement[],
@@ -682,7 +383,7 @@ function findQuestion(
  * full passes synchronously in the content script — and a call whose fills all land
  * should not pay for it at all.
  */
-function unfillableLabels(doc: Document): () => Set<string> {
+export function unfillableLabels(doc: Document): () => Set<string> {
   let read: Set<string> | undefined;
   return () => (read ??= readUnfillableLabels(doc));
 }
@@ -746,7 +447,7 @@ function answerQuestion({ controls }: Question, value: string): boolean {
  * unambiguously.
  */
 function chosenOptions(controls: Fillable[], value: string): Fillable[] | null {
-  const byLongestLabel = [...controls].sort((a, b) => extractLabel(b).length - extractLabel(a).length);
+  const byLongestLabel = controls.toSorted((a, b) => extractLabel(b).length - extractLabel(a).length);
   const chosen: Fillable[] = [];
   let rest = value.trim();
 
@@ -754,7 +455,10 @@ function chosenOptions(controls: Fillable[], value: string): Fillable[] | null {
     const next = byLongestLabel.find((c) => startsWithOption(rest, extractLabel(c)));
     if (!next) return null;
     chosen.push(next);
-    rest = rest.slice(extractLabel(next).trim().length).replace(/^\s*,\s*/, '').trim();
+    rest = rest
+      .slice(extractLabel(next).trim().length)
+      .replace(/^\s*,\s*/, '')
+      .trim();
   }
   return chosen.length ? chosen : null;
 }
@@ -806,4 +510,25 @@ function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: strin
 function dispatchNative(el: Fillable): void {
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/** The autofill profile as the label-keyed values `planLabelFills` fills from. */
+export function profileToValues(p: AutofillProfile): Record<string, string> {
+  return {
+    fullName: p.full_name,
+    firstName: p.first_name,
+    lastName: p.last_name,
+    email: p.email,
+    phone: p.phone,
+    city: p.location,
+    linkedin: p.linkedin,
+    github: p.github,
+    portfolio: p.portfolio,
+    authorizedCountries: formatAuthorizedCountries(p.authorized_countries),
+    visaSponsorshipNeeded: p.visa_sponsorship_needed,
+    desiredSalary: p.desired_salary,
+    noticePeriod: p.notice_period,
+    willingToRelocate: p.willing_to_relocate,
+    age18OrOlder: p.age_18_or_older,
+  };
 }

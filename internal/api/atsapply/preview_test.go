@@ -2,10 +2,11 @@ package atsapply
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/autoapply"
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/application/autoapply"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 func TestPreviewAnswers_ResolvedFieldsAreLabelledForTheCandidate(t *testing.T) {
@@ -179,5 +180,20 @@ func TestPreviewClient_FallsBackToALiveFetchWhenNoFormIsStored(t *testing.T) {
 	}
 	if len(result.Preview.Fields) != 1 || result.Preview.Fields[0].Value != "Ada" {
 		t.Fatalf("preview = %+v, want the fetched form's field resolved", result.Preview)
+	}
+}
+
+func TestPreviewClient_ParksAPostingTheSchemaFetchFoundGone(t *testing.T) {
+	for _, provider := range []string{"greenhouse", "ashby"} {
+		gone := &fakeFetcher{err: fmt.Errorf("%s: %w", provider, applyform.ErrPostingGone)}
+		p := &PreviewClient{fetchers: map[string]applyform.Fetcher{provider: gone}}
+
+		result, err := p.Preview(context.Background(), autoapply.Claimed{Provider: provider}, nil)
+		if err != nil {
+			t.Fatalf("%s: Preview: %v", provider, err)
+		}
+		if !result.Parked || result.Reason != autoapply.ReasonJobClosed {
+			t.Errorf("%s: result = %+v, want parked/%s", provider, result, reasonPostingClosed)
+		}
 	}
 }

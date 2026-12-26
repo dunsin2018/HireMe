@@ -9,7 +9,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,10 +16,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestDismissUndismissEndpoints(t *testing.T) {
@@ -59,8 +59,8 @@ func TestDismissUndismissEndpoints(t *testing.T) {
 	h := &trackingHandlers{tracking: jobtracking.New(jobtracking.NewQueriesRepository(queries, pool))}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
-	app.Post("/api/v1/jobs/:slug/dismiss", keyAuth, h.DismissJob)
-	app.Delete("/api/v1/jobs/:slug/dismiss", keyAuth, h.UndismissJob)
+	app.Post("/api/v1/jobs/:slug/dismiss", keyAuth, newContract(contractHandlers{trackingHandlers: h}))
+	app.Delete("/api/v1/jobs/:slug/dismiss", keyAuth, newContract(contractHandlers{trackingHandlers: h}))
 
 	type interaction struct {
 		JobID       int64   `json:"job_id"`

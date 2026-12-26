@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,12 +10,13 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // fakeBank records what the upload path handed the experience bank. The mapping itself is
@@ -93,7 +93,7 @@ func TestImportExperienceSkipsAnEmptyStructure(t *testing.T) {
 	bank := &fakeBank{}
 	h := &resumeHandlers{bank: bank}
 
-	h.importExperience(context.Background(), 7, resumeextract.Structured{FullName: "Jane Doe"}, "stamp")
+	h.importExperience(context.Background(), 7, resumeextract.Structured{FullName: "Ilya Strelov"}, "stamp")
 
 	if bank.calls != 0 {
 		t.Errorf("bank.calls = %d, want 0 — nothing was extracted to bank", bank.calls)
@@ -111,7 +111,7 @@ func resumeAppWithBank(t *testing.T, store *resume.Store, bank experienceBank) (
 	}
 	h := &resumeHandlers{resume: store, bank: bank}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/me/resume", auth.RequireAuth(iss, testVersions), h.GetResume)
+	app.Get("/api/v1/me/resume", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{resumeHandlers: h}))
 	return app, token
 }
 
@@ -125,7 +125,7 @@ func TestGetResumeServesBankedExperienceThroughAStaleWindow(t *testing.T) {
 	}}
 	app, token := resumeAppWithBank(t, store, bank)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestGetResumeProvisionalContactsThroughAStaleWindow(t *testing.T) {
 	bank := &fakeBank{history: []resumeextract.Experience{{Company: "RingCentral", Title: "SWE"}}}
 	app, token := resumeAppWithBank(t, store, bank)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestGetResumeProvisionalContactsThroughAStaleWindow(t *testing.T) {
 	defer resp.Body.Close()
 
 	var body struct {
-		Data resumeMetaResponse `json:"data"`
+		Data resume.MetaResponse `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -212,7 +212,7 @@ func TestGetResumeOwnedContactsOverlayCurrentExtract(t *testing.T) {
 	store := resume.New(newFakeResumeBlobs(), repo)
 	app, token := resumeAppWithBank(t, store, &fakeBank{})
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -221,7 +221,7 @@ func TestGetResumeOwnedContactsOverlayCurrentExtract(t *testing.T) {
 	defer resp.Body.Close()
 
 	var body struct {
-		Data resumeMetaResponse `json:"data"`
+		Data resume.MetaResponse `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -253,7 +253,7 @@ func TestGetResumeCurrentStructureKeepsSemanticSections(t *testing.T) {
 	store := resume.New(newFakeResumeBlobs(), repo)
 	app, token := resumeAppWithBank(t, store, &fakeBank{})
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -262,7 +262,7 @@ func TestGetResumeCurrentStructureKeepsSemanticSections(t *testing.T) {
 	defer resp.Body.Close()
 
 	var body struct {
-		Data resumeMetaResponse `json:"data"`
+		Data resume.MetaResponse `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -288,7 +288,7 @@ func TestGetResumeServesBankProjects(t *testing.T) {
 	}
 	app, token := resumeAppWithBank(t, store, bank)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -297,7 +297,7 @@ func TestGetResumeServesBankProjects(t *testing.T) {
 	defer resp.Body.Close()
 
 	var body struct {
-		Data resumeMetaResponse `json:"data"`
+		Data resume.MetaResponse `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -324,7 +324,7 @@ func TestGetResumeServesPlacelessHighlights(t *testing.T) {
 	}
 	app, token := resumeAppWithBank(t, store, bank)
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/resume", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/resume", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -333,7 +333,7 @@ func TestGetResumeServesPlacelessHighlights(t *testing.T) {
 	defer resp.Body.Close()
 
 	var body struct {
-		Data resumeMetaResponse `json:"data"`
+		Data resume.MetaResponse `json:"data"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatalf("decode: %v", err)

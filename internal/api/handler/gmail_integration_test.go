@@ -16,8 +16,8 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestGmailInboxEndToEnd(t *testing.T) {
@@ -45,7 +45,7 @@ func TestGmailInboxEndToEnd(t *testing.T) {
 		}
 		return id
 	}
-	m1 := insEmail(uid, "m1", "Thank you for applying to Acme", "Hi Jane")
+	m1 := insEmail(uid, "m1", "Thank you for applying to Acme", "Hi Ilya")
 	insEmail(uid, "m2", "Re: Thank you for applying to Acme", "Reply body")
 	insEmail(uid, "m3", "Interview invite", "Come chat")
 	foreign := insEmail(other, "m4", "Other mail", "secret")
@@ -56,10 +56,10 @@ func TestGmailInboxEndToEnd(t *testing.T) {
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	ra := auth.RequireAuth(iss, testVersions)
-	app.Get("/api/v1/me/gmail", ra, h.GmailStatus)
-	app.Delete("/api/v1/me/gmail", ra, h.GmailDisconnect)
-	app.Get("/api/v1/me/inbox", ra, h.GetInbox)
-	app.Get("/api/v1/me/emails/:id", ra, h.GetEmail)
+	app.Get("/api/v1/me/gmail", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Delete("/api/v1/me/gmail", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Get("/api/v1/me/inbox", ra, newContract(contractHandlers{inboxHandlers: h}))
+	app.Get("/api/v1/me/emails/:id", ra, newContract(contractHandlers{inboxHandlers: h}))
 
 	do := func(method, path string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, nil)
@@ -95,7 +95,7 @@ func TestGmailInboxEndToEnd(t *testing.T) {
 	// Message body, caller-scoped.
 	if code, body := do("GET", fmt.Sprintf("/api/v1/me/emails/%d", m1)); code != 200 {
 		t.Errorf("own email: %d", code)
-	} else if d, _ := body["data"].(map[string]any); d["body_text"] != "Hi Jane" {
+	} else if d, _ := body["data"].(map[string]any); d["body_text"] != "Hi Ilya" {
 		t.Errorf("body = %v", body["data"])
 	}
 	if code, _ := do("GET", fmt.Sprintf("/api/v1/me/emails/%d", foreign)); code != 404 {

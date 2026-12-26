@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // kasperskyPage wraps a listing payload in the RSC flight push a careers.kaspersky.ru page
@@ -27,19 +28,6 @@ func kasperskyVacancy(id, title string) string {
 }
 
 func kasperskyEntry() CompanyEntry { return CompanyEntry{Company: "Kaspersky", Provider: "kaspersky"} }
-
-func TestKasperskyProviderIsBoardless(t *testing.T) {
-	s := NewKaspersky(nil)
-	if got := s.Provider(); got != "kaspersky" {
-		t.Errorf("Provider() = %q, want kaspersky", got)
-	}
-	if _, ok := s.(interface{ boardless() }); !ok {
-		t.Error("kaspersky must be boardless: it is one employer's own careers site")
-	}
-	if _, ok := s.(HydratingSource); !ok {
-		t.Error("kaspersky must hydrate: the listing carries no description")
-	}
-}
 
 func TestKasperskyFetchNewMapsListingAndDetail(t *testing.T) {
 	fake := (&routedHTTP{}).

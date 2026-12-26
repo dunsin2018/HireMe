@@ -9,7 +9,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,10 +18,11 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/engage/community"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/community"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // feedRow is one row of the feed's wire shape.
@@ -142,7 +142,7 @@ func TestCommunityFeedResolvesSubjects(t *testing.T) {
 		}
 	})
 
-	// No FK binds a thread to its subject, and cmd/prune hard-deletes jobs. The thread
+	// No FK binds a thread to its subject, and jobs can be hard-deleted. The thread
 	// must survive in the feed with an unresolved name; an INNER JOIN would drop it.
 	t.Run("thread outlives a deleted subject", func(t *testing.T) {
 		if _, err := pool.Exec(ctx, `DELETE FROM jobs WHERE public_slug = 'senior-go-engineer-eng-1'`); err != nil {
@@ -191,7 +191,7 @@ func TestCommunityListingsCursorOnlyOnFullPage(t *testing.T) {
 	// A page size of 2 keeps the fixture small; the rule under test is
 	// "rows == page size", not the production number.
 	const pageSize = 2
-	app := newCommunityApp(queries, iss, community.Config{PageSize: pageSize, ThreadCap: 100, ReplyCap: 100})
+	app := newCommunityApp(queries, iss, community.Config{PageSize: pageSize})
 
 	subjectListURL := "/api/v1/threads?subject_type=" + community.SubjectCompany + "&subject_slug=acme"
 

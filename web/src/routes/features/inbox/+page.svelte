@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import InboxLandingView from '$lib/components/InboxLandingView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { INBOX_FAQ } from '$lib/inboxFaq';
-  import { faqPageJsonLd, jsonLdScript } from '$lib/seo';
+  import InboxLandingView from '#lib/components/InboxLandingView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { INBOX_FAQ } from '#lib/inboxFaq.js';
+  import { faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
 
   const canonical = $derived(`${page.url.origin}/features/inbox`);
   // The FAQ block and this payload render from the same INBOX_FAQ array, so the
@@ -12,8 +12,8 @@
 </script>
 
 <Seo
-  title="Inbox — recruiter replies, sorted onto your board | hireme"
-  description="hireme reads your job mail and tags what it says — received, rejected, interview, information requested — then attaches each reply to the application it belongs to and moves the card forward. Connect Gmail read-only, or claim a hireme address and apply with it."
+  title="Inbox — recruiter replies, sorted onto your board | HireMeToday"
+  description="HireMeToday reads your job mail and tags what it says — received, rejected, interview, information requested — then attaches each reply to the application it belongs to and moves the card forward. Connect Gmail read-only, or claim a HireMeToday address and apply with it."
   {canonical}
 />
 

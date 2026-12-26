@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/platform/cache"
 )
 
 // countingCache is an in-memory cache that records how it was used, and can be made to

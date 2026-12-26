@@ -10,12 +10,12 @@
 //
 //	harvest-ats extract <company-slugs.txt>       # collection datasets → unmatched {name,website} JSON (stdout)
 //	harvest-ats universities <company-slugs.txt>  # world-universities directory → unmatched {name,website} JSON (stdout)
+//	harvest-ats eustartups <company-slugs.txt> <state.jsonl>  # eu-startups.com directory → unmatched {name,website} JSON (stdout), resumable
 //	harvest-ats resolve <unmatched.json>          # → <provider>.seed.json per provider
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -26,8 +26,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/collections"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/collections"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // resolveWorkers bounds the concurrent careers-page fetch fan-out. The shared
@@ -42,7 +43,7 @@ func main() { os.Exit(run()) }
 
 func run() int {
 	if len(os.Args) < 3 {
-		log.Printf("usage: harvest-ats extract <company-slugs.txt> | universities <company-slugs.txt> | resolve <unmatched.json>")
+		log.Printf("usage: harvest-ats extract <company-slugs.txt> | universities <company-slugs.txt> | eustartups <company-slugs.txt> <state.jsonl> | resolve <unmatched.json>")
 		return 2
 	}
 	switch os.Args[1] {
@@ -52,6 +53,12 @@ func run() int {
 		return runResolve(os.Args[2])
 	case "universities":
 		return runUniversities(os.Args[2])
+	case "eustartups":
+		if len(os.Args) < 4 {
+			log.Printf("usage: harvest-ats eustartups <company-slugs.txt> <state.jsonl>")
+			return 2
+		}
+		return runEUStartups(os.Args[2], os.Args[3])
 	default:
 		log.Printf("harvest-ats: unknown subcommand %q", os.Args[1])
 		return 2
@@ -212,9 +219,8 @@ func runResolve(inputFile string) int {
 type seedEntry struct {
 	Board   string `json:"board"`
 	Company string `json:"company,omitempty"`
-	// ExpectID names a posting the board must carry for harvest-boards to keep it. It is set
-	// only on the offline-derived candidates, whose slug is a guess: the id is what turns that
-	// guess into something the platform's own API can confirm or refute.
+	// ExpectID names a posting the board must carry for harvest-boards to keep it. Set only on
+	// offline-derived candidates, whose slug is a guess the platform's API can confirm or refute.
 	ExpectID string `json:"expect_id,omitempty"`
 }
 

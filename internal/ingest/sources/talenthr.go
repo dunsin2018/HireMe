@@ -2,9 +2,10 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // talenthr adapts TalentHR (talenthr.io), a multi-tenant ATS. Each tenant's public careers
@@ -141,7 +142,7 @@ func talenthrLocation(j *talenthrJob) string {
 	return firstNonEmpty(strings.TrimSpace(j.LocationAddress), strings.TrimSpace(j.LocationName))
 }
 
-// talenthrWorkMode maps TalentHR's employment_type work-arrangement enum onto hireme's
+// talenthrWorkMode maps TalentHR's employment_type work-arrangement enum onto HireMeToday's
 // work-mode vocabulary, falling back to the is_remote flag; "" when neither is decisive so the
 // pipeline's location heuristic decides.
 func talenthrWorkMode(employmentType string, isRemote bool) string {
@@ -156,7 +157,7 @@ func talenthrWorkMode(employmentType string, isRemote bool) string {
 	return workModeFromRemote(isRemote)
 }
 
-// talenthrEmploymentType maps TalentHR's employment_status_name enum onto the hireme
+// talenthrEmploymentType maps TalentHR's employment_status_name enum onto the HireMeToday
 // vocabulary, returning "" for an unknown/absent value so the description parser decides.
 func talenthrEmploymentType(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {

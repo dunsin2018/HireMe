@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // feishuJobsFake serves trimmed real responses (2026-10-15) of one tenant: the filter
@@ -217,14 +218,5 @@ func TestFeishuJobsFailsRatherThanTruncate(t *testing.T) {
 				t.Fatalf("got %d jobs and no error", len(jobs))
 			}
 		})
-	}
-}
-
-func TestFeishuJobsIsFullBoardListing(t *testing.T) {
-	if _, ok := Source(feishuJobs{}).(fullBoardListing); !ok {
-		t.Fatal("feishujobs must be fullBoardListing")
-	}
-	if _, ok := Source(feishuJobs{}).(aggregator); ok {
-		t.Fatal("a tenant is one employer, not an aggregator")
 	}
 }

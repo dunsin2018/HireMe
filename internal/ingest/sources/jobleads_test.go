@@ -2,13 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // jobleadsFake is a test jobleadsHTTP: it answers each search page with the next canned
@@ -39,7 +38,7 @@ func (f *jobleadsFake) PostJSON(_ context.Context, _ string, body, v any) error 
 	return json.Unmarshal([]byte(f.pages[req.Page-1]), v)
 }
 
-func (f *jobleadsFake) GetJSON(_ context.Context, url string, v any) error {
+func (f *jobleadsFake) FetchJSON(_ context.Context, url string, v any) error {
 	f.detailCalls++
 	for id, body := range f.details {
 		if strings.Contains(url, id) {
@@ -62,41 +61,6 @@ const (
 	jobleadsP2 = `{"id":"external-1d395e48ce14e05faf2a654272b97a96","companyName":"HNRG","jobTitle":"React Developer","jobLink":"/it/job/react-developer--limena--e6a7e4e033a20bc1da22e2a6bc665ee03","cityName":["Limena"],"regionName":["Veneto"],"alpha2Country":"IT","validFrom":1786425092,"jobLocationType":["in_person"],"contractType":["full_time"],"jobDescription":null}`
 	jobleadsP3 = `{"id":"external-bad","companyName":"","jobTitle":"no company drops the posting","jobLink":"/it/job/x"}`
 )
-
-func TestJobleadsProvider(t *testing.T) {
-	if got := NewJobleads(nil).Provider(); got != "jobleads" {
-		t.Errorf("Provider() = %q, want jobleads", got)
-	}
-}
-
-func TestJobleadsMarkers(t *testing.T) {
-	s := NewJobleads(nil)
-	if _, ok := s.(aggregator); !ok {
-		t.Error("jobleads should implement the aggregator marker")
-	}
-	if _, ok := s.(boardless); ok {
-		t.Error("jobleads must NOT be boardless: the board is the search keyword")
-	}
-	g, ok := s.(sweepGrace)
-	if !ok {
-		t.Fatal("jobleads should implement the sweepGrace marker")
-	}
-	if want := 14 * 24 * time.Hour; g.sweepGrace() != want {
-		t.Errorf("sweepGrace() = %v, want %v (volatile vdb window)", g.sweepGrace(), want)
-	}
-}
-
-func TestJobleadsRegisteredAndFilterable(t *testing.T) {
-	if _, ok := All(nil)["jobleads"]; !ok {
-		t.Error("All() should register provider jobleads")
-	}
-	if !slices.Contains(FilterableProviders(), "jobleads") {
-		t.Error("FilterableProviders() should include jobleads")
-	}
-	if !slices.Contains(AggregatorProviders(All(nil)), "jobleads") {
-		t.Error("AggregatorProviders() should include jobleads — its copies must be suppressed in the cross-source dedup")
-	}
-}
 
 func TestJobleadsFetchMapsAndWalks(t *testing.T) {
 	fake := &jobleadsFake{
@@ -152,7 +116,7 @@ func TestJobleadsFetchRequestShape(t *testing.T) {
 	if len(req.Keywords) != 1 || req.Keywords[0] != "Frontend Developer" {
 		t.Errorf("Keywords = %v, want the board as the keyword", req.Keywords)
 	}
-	if req.Limit != 100 || req.Page != 1 || req.EngineOptions.EngineType != "vdbSearch" {
+	if req.Limit != jobleadsPageSize || req.Page != 1 || req.EngineOptions.EngineType != "vdbSearch" {
 		t.Errorf("Limit/Page/Engine = %d/%d/%q", req.Limit, req.Page, req.EngineOptions.EngineType)
 	}
 	if len(req.Filters) != 1 {
@@ -321,4 +285,63 @@ func toJSON(t *testing.T, v any) string {
 		t.Fatalf("marshal: %v", err)
 	}
 	return string(b)
+}
+
+// A board that has gone unread for days meets more new postings than one run can hydrate at
+// the shared one-request-a-second pace, and a board writes nothing until its crawl returns —
+// so every run hit its timeout with nothing stored (2026-10-09 to 10-21). A board now
+// hydrates at most maxNewPerBoard new postings and defers the rest, unstored and so still
+// unseen, to a later run; a seen posting costs no budget.
+func TestJobleadsFetchNewDefersNewPostingsPastTheBudget(t *testing.T) {
+	fake := &jobleadsFake{
+		pages:   []string{jobleadsSearchPage(jobleadsP1, jobleadsP2)},
+		details: map[string]string{"ecde1148d365affee309f0df8bb2812a8": `{"status":"OK","payload":{"content":{"jobSummary":"<p>x</p>"}}}`},
+	}
+	jobs, err := jobleads{http: fake, maxNewPerBoard: 1}.FetchNew(context.Background(), CompanyEntry{Board: "React Developer"},
+		func(string) bool { return false })
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	if len(jobs) != 1 || jobs[0].ExternalID != jobleadsP1ID || fake.detailCalls != 1 {
+		t.Fatalf("jobs = %+v, detail calls %d; want only the first new posting, hydrated", jobs, fake.detailCalls)
+	}
+}
+
+// TestJobleadsFetchNewFetchesADetailOncePerRun pins the cross-board detail cache: keyword
+// windows overlap and the pipeline stores a row per board, so every board listing a new posting
+// yields it with the body, while only the first pays the detail request.
+func TestJobleadsFetchNewFetchesADetailOncePerRun(t *testing.T) {
+	fake := &jobleadsFake{
+		pages:   []string{jobleadsSearchPage(jobleadsP2)},
+		details: map[string]string{"e6a7e4e033a20bc1da22e2a6bc665ee03": `{"payload":{"content":{"jobSummary":"<p>x</p>"}}}`},
+	}
+	s := NewJobleads(fake).(HydratingSource)
+	for _, board := range []string{"React Developer", "Frontend Developer"} {
+		jobs, err := s.FetchNew(context.Background(), CompanyEntry{Board: board, Region: "IT"},
+			func(string) bool { return false })
+		if err != nil {
+			t.Fatalf("FetchNew %s: %v", board, err)
+		}
+		if len(jobs) != 1 || jobs[0].Description != "<p>x</p>" {
+			t.Errorf("%s: got %+v, want the posting with its body", board, jobs)
+		}
+	}
+	if fake.detailCalls != 1 {
+		t.Errorf("detail calls = %d, want 1", fake.detailCalls)
+	}
+}
+
+// TestFpFetchHeadersAreAFetchCall pins the detail request's shape: jobleads' edge answers a
+// navigation-shaped GET with a Cloudflare challenge about half the time and serves the fetch shape.
+func TestFpFetchHeadersAreAFetchCall(t *testing.T) {
+	h := fpFetchHeaders()
+	if _, ok := h["content-type"]; ok {
+		t.Error("a body-less GET must not carry content-type")
+	}
+	if got := h["sec-fetch-mode"]; len(got) != 1 || got[0] != "cors" {
+		t.Errorf("sec-fetch-mode = %v, want cors", got)
+	}
+	if got := h["accept"]; len(got) != 1 || !strings.HasPrefix(got[0], "application/json") {
+		t.Errorf("accept = %v, want JSON first", got)
+	}
 }

@@ -5,19 +5,17 @@ import (
 	"log"
 	"reflect"
 
-	"github.com/dunsin2018/HireMe/internal/api/candidateprofile"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/api/candidateprofile"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
 )
 
 // resumeContactHeader returns contact fields preferring candidate-owned contacts, then
 // a current structured résumé, then provisional contacts while extract is pending.
 //
-// That precedence is StructureForSeed's own (see internal/candidate/resume/AGENTS.md), so
-// it is read once rather than composed a second time here — three reads of the same row,
-// each re-deciding the same stamp, is three chances for heal and seed to disagree about who
-// the candidate is. Its ok answers "is there anything worth seeding", body included; the
-// header only ever asks whether identity survived, which is contactHeaderEmpty's question.
+// That precedence is StructureForSeed's own (see internal/candidate/resume/AGENTS.md), read once so heal
+// and seed cannot disagree about who the candidate is. Its ok answers "is there anything worth seeding",
+// body included; the header only asks whether identity survived (contactHeaderEmpty).
 func (h *cvHandlers) resumeContactHeader(ctx context.Context, userID int64) (cv.Header, bool, error) {
 	if h.resume == nil {
 		return cv.Header{}, false, nil

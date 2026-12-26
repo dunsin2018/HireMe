@@ -1,17 +1,18 @@
 <script lang="ts">
-  import { ApiError, api } from '$lib/api';
-  import { AsyncData } from '$lib/asyncData.svelte';
-  import { currentUser } from '$lib/auth.svelte';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { ApiError, api } from '#lib/api.js';
+  import { AsyncData } from '#lib/asyncData.svelte.js';
+  import { currentUser } from '#lib/auth.svelte.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
   import {
     beginProviderReauthentication,
     forgetRecentAuthExpiry,
     recentAuthExpiry,
+    rememberRecentAuthExpiry,
     type ReauthDraft,
     type ReauthReturnPath,
-  } from '$lib/recentAuth';
-  import { Button, Input } from '$lib/ui';
+  } from '#lib/recentAuth.js';
+  import { Button, Input } from '#lib/ui/index.js';
   import { messages } from './ConfirmIdentity.messages';
 
   // The single confirmation surface for every action gated on recent credential control.
@@ -75,9 +76,7 @@
   const identitiesData = new AsyncData<string[]>([]);
   function loadProviders(): void {
     void identitiesData.run(async () =>
-      (await api.connectedIdentities()).identities
-        .filter((i) => i.status === 'active')
-        .map((i) => i.provider),
+      (await api.connectedIdentities()).identities.filter((i) => i.status === 'active').map((i) => i.provider),
     );
   }
   $effect(() => {
@@ -123,7 +122,12 @@
    *  A password the server refuses still throws; `handleRefusal` words that. */
   export async function prove(): Promise<boolean> {
     if (confirmed) return true;
-    if (hasPassword && !password) {
+    if (!hasPassword) {
+      // Confirming by provider or by mailed code happens before the action, not inside it.
+      inlineError = s.confirmFirst;
+      return false;
+    }
+    if (!password) {
       inlineError = s.passwordRequired;
       return false;
     }
@@ -170,75 +174,140 @@
   });
 
   const providers = $derived(identitiesData.value);
-  // The one state this component must never reach in silence: claiming confirmation is
-  // required while offering nothing to press.
-  const noMethodAvailable = $derived(
-    !hasPassword && identitiesData.status === 'ready' && providers.length === 0,
-  );
+
+  // A passwordless account confirms with a code mailed to its own address — the only method
+  // an account the email code created has, and one every passwordless account can use, so
+  // this surface never claims confirmation is required while offering nothing to press.
+  let codeSent = $state(false);
+  let code = $state('');
+  let codeBusy = $state(false);
+
+  async function sendCode() {
+    inlineError = null;
+    codeBusy = true;
+    try {
+      await api.requestReauthCode();
+      codeSent = true;
+    } catch (e) {
+      // 429 sent nothing now, but a recent code may still work: offer its entry, promise nothing.
+      if (e instanceof ApiError && e.status === 429) {
+        codeSent = true;
+        inlineError = e.body?.code === 'too_many_codes' ? s.tooManyCodes : s.codeRecent;
+      } else inlineError = s.codeSendFailed;
+    } finally {
+      codeBusy = false;
+    }
+  }
+
+  async function confirmCode() {
+    const typed = code.trim();
+    if (!/^\d{6}$/.test(typed)) {
+      inlineError = s.codeRequired;
+      return;
+    }
+    inlineError = null;
+    codeBusy = true;
+    try {
+      expiresAt = rememberRecentAuthExpiry(await api.reauthenticateCode(typed));
+      code = '';
+      codeSent = false;
+    } catch (e) {
+      inlineError = e instanceof ApiError && e.status === 400 ? s.wrongCode : s.codeSendFailed;
+    } finally {
+      codeBusy = false;
+    }
+  }
 </script>
 
 {#if active}
   <!-- `aria-live` because this block SWAPS IN PLACE: `refused()` turns a standing "identity
      confirmed" back into a password field after the server 428s, and a screen-reader user
      would otherwise be given no sign that what they are looking at changed. -->
-{#if confirmed}
-  <p
-    aria-live="polite"
-    class="flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm"
-  >
-    <span aria-hidden="true">✓</span>
-    <span>{s.confirmed}</span>
-    <span class="text-muted-foreground">· {remaining}</span>
-  </p>
-{:else}
-  <div aria-live="polite" class="flex flex-col gap-2 border-t border-border pt-4">
-    <!-- The heading and the prompt are the DEMAND, so they wait until there is something
+  {#if confirmed}
+    <p
+      aria-live="polite"
+      class="flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm"
+    >
+      <span aria-hidden="true">✓</span>
+      <span>{s.confirmed}</span>
+      <span class="text-muted-foreground">· {remaining}</span>
+    </p>
+  {:else}
+    <div aria-live="polite" class="flex flex-col gap-2 border-t border-border pt-4">
+      <!-- The heading and the prompt are the DEMAND, so they wait until there is something
          to demand with. While the providers are still loading the block says only what it
          is doing: a "confirm it is you" above an empty box is the shape the spec forbids,
          and it is on screen for as long as that request takes. -->
-    {#if !hasPassword && identitiesData.status === 'loading'}
-      <p class="text-sm text-muted-foreground">{s.providersLoading}</p>
-    {:else}
-      <p class="text-sm font-medium">{s.heading}</p>
-      <p class="text-sm text-muted-foreground">{prompt}</p>
-
-      {#if hasPassword}
-        <label class="mt-1 flex flex-col gap-1">
-          <span class="text-sm font-medium">{s.passwordLabel}</span>
-          <Input type="password" autocomplete="current-password" bind:value={password} {disabled} />
-        </label>
-        {#if inlineError}
-          <p class="text-sm text-destructive">{inlineError}</p>
-        {/if}
-      {:else if identitiesData.status === 'error' || noMethodAvailable}
-      <!-- Both of these states used to be terminal: a sentence, and nothing to press. The
-           effect has no reason to re-run, so a member whose network blipped was stuck
-           until they reloaded the page — the same dead end this component exists to
-           abolish, just one layer down. The retry also covers the no-method case, where
-           an empty list may simply be a read that went wrong. -->
-        <p class="text-sm text-destructive">
-          {identitiesData.status === 'error' ? s.providersError : s.noMethod}
-        </p>
-        <div class="mt-1">
-          <Button variant="outline" size="sm" {disabled} onclick={loadProviders}>{s.retry}</Button>
-        </div>
+      {#if !hasPassword && identitiesData.status === 'loading'}
+        <p class="text-sm text-muted-foreground">{s.providersLoading}</p>
       {:else}
-        <p class="text-sm text-muted-foreground">{s.returnNote}</p>
-        <div class="mt-1 flex flex-wrap gap-2">
-          {#each providers as provider (provider)}
-            <Button
-              variant="outline"
-              size="sm"
-              {disabled}
-              onclick={() => beginProviderReauthentication(provider, returnTo, draft?.())}
-            >
-              {s.confirmWithPrefix}
-              {provider}
-            </Button>
-          {/each}
-        </div>
+        <p class="text-sm font-medium">{s.heading}</p>
+        <p class="text-sm text-muted-foreground">{prompt}</p>
+
+        {#if hasPassword}
+          <label class="mt-1 flex flex-col gap-1">
+            <span class="text-sm font-medium">{s.passwordLabel}</span>
+            <Input type="password" autocomplete="current-password" bind:value={password} {disabled} />
+          </label>
+          {#if inlineError}
+            <p class="text-sm text-destructive">{inlineError}</p>
+          {/if}
+        {:else}
+          {#if codeSent}
+            <p class="text-sm text-muted-foreground">{s.codeSent}</p>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+              <Input
+                bind:value={code}
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength={6}
+                aria-label={s.codeLabel}
+                placeholder={s.codeLabel}
+                class="w-40 tracking-widest"
+                disabled={disabled || codeBusy}
+              />
+              <Button variant="outline" size="sm" disabled={disabled || codeBusy} onclick={() => void confirmCode()}>
+                {s.confirmCode}
+              </Button>
+              <Button variant="ghost" size="sm" disabled={disabled || codeBusy} onclick={() => void sendCode()}>
+                {s.sendAnotherCode}
+              </Button>
+            </div>
+          {:else}
+            <div class="mt-1">
+              <Button variant="outline" size="sm" disabled={disabled || codeBusy} onclick={() => void sendCode()}>
+                {s.emailCode}
+              </Button>
+            </div>
+          {/if}
+          {#if inlineError}
+            <p class="text-sm text-destructive">{inlineError}</p>
+          {/if}
+          {#if identitiesData.status === 'error'}
+            <!-- Used to be terminal: the effect has no reason to re-run, so a member whose
+             network blipped could not reach a provider until they reloaded the page. -->
+            <p class="text-sm text-destructive">{s.providersError}</p>
+            <div class="mt-1">
+              <Button variant="outline" size="sm" {disabled} onclick={loadProviders}>{s.retry}</Button>
+            </div>
+          {:else if providers.length > 0}
+            <p class="text-sm text-muted-foreground">{s.returnNote}</p>
+            <div class="mt-1 flex flex-wrap gap-2">
+              {#each providers as provider (provider)}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  {disabled}
+                  onclick={() => beginProviderReauthentication(provider, returnTo, draft?.())}
+                >
+                  {s.confirmWithPrefix}
+                  {provider}
+                </Button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
       {/if}
-    {/if}
-  </div>
-{/if}
+    </div>
+  {/if}
 {/if}

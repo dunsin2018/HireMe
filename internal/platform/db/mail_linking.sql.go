@@ -58,15 +58,8 @@ func (q *Queries) GetEmailIDByExternalID(ctx context.Context, arg GetEmailIDByEx
 }
 
 const getUserApplication = `-- name: GetUserApplication :one
-SELECT uj.viewed_at, uj.saved_at, a.applied_at, a.stage, a.notes, a.followed_up_at,
-       (CASE WHEN a.applied_at IS NOT NULL THEN
-          GREATEST(a.applied_at,
-                   (SELECT max(e.received_at)
-                      FROM emails e
-                     WHERE e.user_id = uj.user_id
-                       AND e.job_id = uj.job_id
-                       AND e.deleted_at IS NULL))
-        END)::timestamptz AS last_activity_at,
+SELECT uj.viewed_at, uj.saved_at, a.applied_at, a.stage, a.notes, a.followed_up_at, a.id AS application_id,
+       application_last_activity(a)::timestamptz AS last_activity_at,
        (a.applied_at IS NOT NULL AND EXISTS (
           SELECT 1
             FROM emails e
@@ -76,7 +69,7 @@ SELECT uj.viewed_at, uj.saved_at, a.applied_at, a.stage, a.notes, a.followed_up_
              -- what attaches the application — the same test the inbox's link
              -- filter makes, so the two cannot disagree about one message.
              AND e.application_id IS NULL
-             AND e.deleted_at IS NULL))::boolean AS has_pending_suggestion
+             AND e.deleted_at IS NULL AND e.direction = 'incoming'))::boolean AS has_pending_suggestion
 FROM user_jobs uj
 LEFT JOIN applications a ON a.user_id = uj.user_id AND a.job_id = uj.job_id
 WHERE uj.user_id = $1 AND uj.job_id = $2
@@ -94,12 +87,15 @@ type GetUserApplicationRow struct {
 	Stage                pgtype.Text        `json:"stage"`
 	Notes                pgtype.Text        `json:"notes"`
 	FollowedUpAt         pgtype.Timestamptz `json:"followed_up_at"`
+	ApplicationID        pgtype.Int8        `json:"application_id"`
 	LastActivityAt       pgtype.Timestamptz `json:"last_activity_at"`
 	HasPendingSuggestion bool               `json:"has_pending_suggestion"`
 }
 
 // The caller's interaction row for one job (the application-detail header).
-// last_activity_at and has_pending_suggestion mirror ListUserJobs deliberately: the follow-up gate
+// last_activity_at is application_last_activity (0324), the one rule the board,
+// the follow-up nudge, the weekly digest and the ghost signal read, and
+// has_pending_suggestion mirrors ListUserJobs deliberately: the follow-up gate
 // must reach the same silence verdict as the badge on the board, and two derivations of one rule
 // drift. See the column comment in 0059 for why followed_up_at is NOT part of the activity.
 func (q *Queries) GetUserApplication(ctx context.Context, arg GetUserApplicationParams) (GetUserApplicationRow, error) {
@@ -112,6 +108,7 @@ func (q *Queries) GetUserApplication(ctx context.Context, arg GetUserApplication
 		&i.Stage,
 		&i.Notes,
 		&i.FollowedUpAt,
+		&i.ApplicationID,
 		&i.LastActivityAt,
 		&i.HasPendingSuggestion,
 	)
@@ -148,7 +145,7 @@ const listEmailsForRecall = `-- name: ListEmailsForRecall :many
 SELECT id, from_addr, from_name, subject, body_text, body_html, received_at, ical_uid
 FROM emails
 WHERE user_id = $1
-  AND deleted_at IS NULL
+  AND deleted_at IS NULL AND direction = 'incoming'
   AND job_id IS NULL
   AND application_id IS NULL
   AND received_at >= $2
@@ -241,11 +238,24 @@ func (q *Queries) ListEmailsForRecall(ctx context.Context, arg ListEmailsForReca
 }
 
 const listJobEmails = `-- name: ListJobEmails :many
-SELECT id, source, from_addr, from_name, subject, status_signal, link_source,
-    received_at, (read_at IS NOT NULL)::boolean AS read
-FROM emails
-WHERE user_id = $1 AND job_id = $2
-ORDER BY received_at DESC, id DESC
+SELECT e.id, e.source, e.direction, e.to_addrs, e.cc_addrs, e.from_addr, e.from_name, e.subject, e.status_signal, e.link_source,
+    e.received_at, (e.read_at IS NOT NULL)::boolean AS read
+FROM emails e
+WHERE e.user_id = $1 AND e.deleted_at IS NULL AND (e.job_id = $2 OR (
+    -- Infer display membership after incoming mail is linked, even if its reply arrived first.
+    -- Explicit attachments win; conversations naming multiple jobs stay unassigned.
+    e.job_id IS NULL AND e.application_id IS NULL AND e.deleted_at IS NULL
+    AND e.direction = 'outgoing' AND e.source = 'gmail' AND e.thread_id <> ''
+    AND $2 = (
+        SELECT min(incoming.job_id) FROM emails incoming
+        WHERE incoming.user_id = e.user_id AND incoming.source = e.source
+          AND incoming.thread_id = e.thread_id AND incoming.direction = 'incoming'
+          AND incoming.deleted_at IS NULL
+        HAVING count(DISTINCT incoming.job_id) = 1
+          AND count(*) FILTER (WHERE incoming.job_id IS NULL AND incoming.application_id IS NOT NULL) = 0
+    )
+))
+ORDER BY e.received_at DESC, e.id DESC
 `
 
 type ListJobEmailsParams struct {
@@ -256,6 +266,9 @@ type ListJobEmailsParams struct {
 type ListJobEmailsRow struct {
 	ID           int64              `json:"id"`
 	Source       string             `json:"source"`
+	Direction    string             `json:"direction"`
+	ToAddrs      string             `json:"to_addrs"`
+	CcAddrs      string             `json:"cc_addrs"`
 	FromAddr     string             `json:"from_addr"`
 	FromName     string             `json:"from_name"`
 	Subject      string             `json:"subject"`
@@ -279,6 +292,9 @@ func (q *Queries) ListJobEmails(ctx context.Context, arg ListJobEmailsParams) ([
 		if err := rows.Scan(
 			&i.ID,
 			&i.Source,
+			&i.Direction,
+			&i.ToAddrs,
+			&i.CcAddrs,
 			&i.FromAddr,
 			&i.FromName,
 			&i.Subject,
@@ -322,7 +338,7 @@ UPDATE emails
 SET suggested_job_id = $1::bigint,
     match_confidence = $2::real
 WHERE id = $3 AND user_id = $4
-  AND job_id IS NULL AND application_id IS NULL AND deleted_at IS NULL
+  AND job_id IS NULL AND application_id IS NULL AND deleted_at IS NULL AND direction = 'incoming'
 `
 
 type SuggestJobForEmailParams struct {

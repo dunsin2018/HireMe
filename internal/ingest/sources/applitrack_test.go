@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -18,23 +19,9 @@ func applitrackWrite(markup string) string {
 // through, so every one of them arrives escaped.
 func applitrackEscape(markup string) string { return strings.ReplaceAll(markup, "'", `\'`) }
 
-// applitrackMenuBody is the unfiltered listing: the district's own category menu and no postings.
-// Its vocabulary is the shape the live fleet publishes — one plainly technical name, one plainly
-// not, and two of the look-alikes the allowlist exists to turn away (Maine's word for a
-// paraprofessional, and a teaching subject).
-var applitrackMenuBody = "var VacanciesAreOnThisPage = false\n" +
-	applitrackWrite(`<div id='AppliTrackSearchAdvancedContainer'>`+
-		`<select name='AppliTrackSearchCategory' id='AppliTrackSearchCategory'>`+
-		`<option style='color:#666;'>Select Category</option>`+
-		`<option value='{id:"Food Service",vals:[""]}'>Food Service</option>`+
-		`<option value='{id:"Ed Tech",vals:[""]}'>Ed Tech</option>`+
-		`<option value='{id:"Career and Technical Education",vals:[""]}'>Career and Technical Education</option>`+
-		`<option value='{id:"Technology",vals:["Network/Server Support"]}'>Technology</option>`+
-		`</select></div>`)
-
-// applitrackTechListingBody is the Technology category's slice. Posting 950 is listed twice, as a
+// applitrackListingBody is a board's "All Vacancies" listing. Posting 950 is listed twice, as a
 // consortium lists one requisition once per participating district; both rows carry the one id.
-var applitrackTechListingBody = "var VacanciesAreOnThisPage = true\n" +
+var applitrackListingBody = "var VacanciesAreOnThisPage = true\n" +
 	applitrackWrite(`<div id='AppliTrackListContent'><table class='AppliTrackPostingTable'>`+
 		`<thead><tr><th>Description</th><th>Posted On</th></tr></thead><tbody>`+
 		applitrackRow("739", "Network Engineer", "Central Office")+
@@ -107,25 +94,17 @@ var applitrackDetail950 = applitrackWrite(`<div id='AppliTrackListContent'></div
 
 func applitrackFake() *routedHTTP {
 	// Contains-matching, so the detail routes (whose URLs carry "AppliTrackJobId=") precede the
-	// listing ones, and the category slice precedes the unfiltered menu it is a longer form of.
-	// Nothing routes the categories the allowlist rejects: a request for one is a test failure.
+	// listing. Only the "All Vacancies" listing is routed: any other listing request fails.
 	return (&routedHTTP{}).
 		route("AppliTrackJobId=739", applitrackDetail739).
 		route("AppliTrackJobId=812", applitrackDetail812).
 		route("AppliTrackJobId=900", applitrackDetail900).
 		route("AppliTrackJobId=950", applitrackDetail950).
-		route("category=Technology", applitrackTechListingBody).
-		route("Output.asp?AppliTrackLayoutMode=condensed", applitrackMenuBody)
+		route("all=1", applitrackListingBody)
 }
 
 func applitrackEntry() CompanyEntry {
 	return CompanyEntry{Company: "Acme Schools", Provider: "applitrack", Board: "acme"}
-}
-
-func TestAppliTrackProvider(t *testing.T) {
-	if got := NewAppliTrack(nil).Provider(); got != "applitrack" {
-		t.Errorf("Provider() = %q, want %q", got, "applitrack")
-	}
 }
 
 func TestAppliTrackWritten(t *testing.T) {
@@ -141,7 +120,7 @@ func TestAppliTrackWritten(t *testing.T) {
 		{`no writes here`, "", true},
 		// A call that runs off the end of the body is a response that was cut short. What it
 		// carried parses, which is exactly why the caller must be told rather than left to walk
-		// half a category and take it for the whole.
+		// half a listing and take it for the whole.
 		{`document.write('<td>half a r`, "<td>half a r", false},
 	}
 	for _, c := range cases {
@@ -155,12 +134,10 @@ func TestAppliTrackWritten(t *testing.T) {
 
 func TestAppliTrackTruncatedResponseFailsBoard(t *testing.T) {
 	// The markup before the cut parses and the rows before it read fine, so a crawl that
-	// accepted it would take an incomplete category for a complete one — and on a
+	// accepted it would take an incomplete listing for a complete one — and on a
 	// company-swept provider that closes every posting past the cut.
-	cut := applitrackTechListingBody[:len(applitrackTechListingBody)/2]
-	fake := (&routedHTTP{}).
-		route("category=Technology", cut).
-		route("Output.asp?AppliTrackLayoutMode=condensed", applitrackMenuBody)
+	cut := applitrackListingBody[:len(applitrackListingBody)/2]
+	fake := (&routedHTTP{}).route("all=1", cut)
 	_, err := NewAppliTrack(fake).Fetch(context.Background(), applitrackEntry())
 	if err == nil {
 		t.Fatal("Fetch: got nil error, want the board to fail rather than under-list")
@@ -228,6 +205,9 @@ func TestAppliTrackFetchMapsPostings(t *testing.T) {
 	if a.Location != "Central Office" {
 		t.Errorf("job 739 location = %q, want %q", a.Location, "Central Office")
 	}
+	if a.Countries != nil {
+		t.Errorf("job 739 countries = %v, want none (the listing names no state)", a.Countries)
+	}
 	want := "https://www.applitrack.com/acme/onlineapp/jobpostings/view.asp?AppliTrackJobId=739"
 	if a.URL != want {
 		t.Errorf("job 739 URL = %q, want the human-facing permalink %q", a.URL, want)
@@ -274,10 +254,10 @@ func TestAppliTrackFetchNewSkipsSeenDetail(t *testing.T) {
 		t.Fatalf("got %d jobs, want 4 (every listed posting is reported; the seen ones need no "+
 			"page of their own, so nothing about them can be skipped)", len(jobs))
 	}
-	// The category menu, the one technology category's listing, and the single unseen posting's
-	// page — the three seen postings must cost no detail fetch.
-	if fake.calls != 3 {
-		t.Errorf("made %d requests, want 3 (menu, technology listing, one detail)", fake.calls)
+	// The board's listing and the single unseen posting's page — the three seen postings must
+	// cost no detail fetch.
+	if fake.calls != 2 {
+		t.Errorf("made %d requests, want 2 (listing, one detail)", fake.calls)
 	}
 	for _, j := range jobs {
 		if j.ExternalID == "739" {
@@ -295,30 +275,85 @@ func TestAppliTrackFetchNewSkipsSeenDetail(t *testing.T) {
 				j.ExternalID, j.Description)
 		}
 		if j.Title == "" {
-			t.Errorf("job %s: a refresh must carry the title, so the catalogue filter can be "+
-				"re-applied to it", j.ExternalID)
+			t.Errorf("job %s: a refresh must carry the title", j.ExternalID)
 		}
 	}
 }
 
-func TestAppliTrackCrawlsOnlyTheTechnologyCategories(t *testing.T) {
-	// The load-bearing decision: a district's board is almost all teaching and school-support
-	// work that hireme's non-technical gate does not turn away, so the crawl reads only the
-	// categories that district files IT work under. The menu here carries three it must not
-	// read, two of them K-12 look-alikes, and the fake routes none of them — a request for one
-	// errors, which fails the board rather than passing quietly.
-	menu := parseHTML(t, applitrackMarkup(t, applitrackMenuBody))
-	if got := applitrackTechnologyCategories(menu); len(got) != 1 || got[0] != "Technology" {
-		t.Fatalf("applitrackTechnologyCategories = %q, want [Technology] — \"Ed Tech\" is Maine's "+
-			"word for a paraprofessional and \"Career and Technical Education\" is a teaching subject",
-			got)
-	}
-	jobs, err := NewAppliTrack(applitrackFake()).Fetch(context.Background(), applitrackEntry())
+// applitrackFooter reads one of the page footers under testdata/applitrack, recorded from live
+// "All Vacancies" listings on 2026-10-30 and trimmed to the footer's own document.write call:
+// cch160 (Illinois), hallcounty (Georgia), saskatoon (Saskatchewan) and pbvusd, whose tenant
+// configured a state the platform renders as "Californicredential or".
+func applitrackFooter(t *testing.T, board string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/applitrack/footer_" + board + ".js")
 	if err != nil {
-		t.Fatalf("Fetch: %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
-	if len(jobs) != 2 {
-		t.Fatalf("got %d jobs, want the technology category's two hydratable postings", len(jobs))
+	return string(b)
+}
+
+func TestAppliTrackBoardState(t *testing.T) {
+	cases := []struct {
+		board, state, country string
+	}{
+		{"cch160", "Illinois", "us"},
+		// A picklist that names a state: here Georgia is the US state, not the country.
+		{"hallcounty", "Georgia", "us"},
+		{"saskatoon", "Saskatchewan", "ca"},
+		// A value no dictionary knows states nothing, rather than a guess.
+		{"pbvusd", "", ""},
+	}
+	for _, c := range cases {
+		root := parseHTML(t, applitrackMarkup(t, applitrackFooter(t, c.board)))
+		got := applitrackBoardState(root)
+		if got.name != c.state || got.country != c.country {
+			t.Errorf("%s: state = %+v, want (%q, %q)", c.board, got, c.state, c.country)
+		}
+	}
+	// A page with no footer link states nothing either.
+	if got := applitrackBoardState(parseHTML(t, applitrackMarkup(t, applitrackListingBody))); got != (applitrackState{}) {
+		t.Errorf("listing with no footer: state = %+v, want none", got)
+	}
+}
+
+func TestAppliTrackFetchPlacesPostingsInTheBoardState(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("AppliTrackJobId=739", applitrackDetail739).
+		route("AppliTrackJobId=812", applitrackDetail812).
+		route("AppliTrackJobId=900", applitrackDetail900).
+		route("AppliTrackJobId=950", applitrackDetail950).
+		route("all=1", applitrackListingBody+applitrackFooter(t, "cch160"))
+	src := NewAppliTrack(fake)
+	unseen := func(string) bool { return false }
+	// Both entry points hydrate an unseen posting, and each passes the board's state on.
+	fetchers := map[string]func() ([]Job, error){
+		"Fetch": func() ([]Job, error) { return src.Fetch(context.Background(), applitrackEntry()) },
+		"FetchNew": func() ([]Job, error) {
+			return src.(HydratingSource).FetchNew(context.Background(), applitrackEntry(), unseen)
+		},
+	}
+	want := map[string]string{
+		"739": "Central Office, Illinois",
+		// A posting with no site row is still placed in its district's state.
+		"812": "Illinois",
+	}
+	for name, fetch := range fetchers {
+		jobs, err := fetch()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(jobs) != len(want) {
+			t.Fatalf("%s: got %d jobs, want %d", name, len(jobs), len(want))
+		}
+		for _, j := range jobs {
+			if j.Location != want[j.ExternalID] {
+				t.Errorf("%s: job %s location = %q, want %q", name, j.ExternalID, j.Location, want[j.ExternalID])
+			}
+			if len(j.Countries) != 1 || j.Countries[0] != "us" {
+				t.Errorf("%s: job %s countries = %v, want [us]", name, j.ExternalID, j.Countries)
+			}
+		}
 	}
 }
 
@@ -326,28 +361,10 @@ func TestAppliTrackListingCollapsesRepeatedPostings(t *testing.T) {
 	// A statewide consortium lists one requisition once per participating district, and every
 	// one of those rows carries the same AppliTrackJobId with one posting page behind it. They
 	// are one posting, so the walk keeps the first row and drops the rest.
-	root := parseHTML(t, applitrackMarkup(t, applitrackTechListingBody))
+	root := parseHTML(t, applitrackMarkup(t, applitrackListingBody))
 	postings := applitrackListing(root)
 	if len(postings) != 4 {
 		t.Fatalf("got %d postings from 5 rows, want 4 (the repeated row is the same requisition)",
 			len(postings))
-	}
-}
-
-func TestAppliTrackBoardWithNoTechnologyCategoryYieldsNothing(t *testing.T) {
-	// The intended answer, not a failure: the district has no IT opening filed as such, and the
-	// crawl costs the one menu request that established it.
-	menu := applitrackWrite(`<select id='AppliTrackSearchCategory'>` +
-		`<option value='{id:"Food Service",vals:[""]}'>Food Service</option></select>`)
-	fake := (&routedHTTP{}).route("Output.asp?AppliTrackLayoutMode=condensed", menu)
-	jobs, err := NewAppliTrack(fake).Fetch(context.Background(), applitrackEntry())
-	if err != nil {
-		t.Fatalf("Fetch: %v", err)
-	}
-	if len(jobs) != 0 {
-		t.Errorf("got %d jobs, want none", len(jobs))
-	}
-	if fake.calls != 1 {
-		t.Errorf("made %d requests, want 1 (the menu alone settles it)", fake.calls)
 	}
 }

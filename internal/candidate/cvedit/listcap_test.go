@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cv"
 )
 
 func TestCommitRefusesInsertThatWouldDropExistingBullets(t *testing.T) {
@@ -62,7 +62,7 @@ func TestCommitRefusesOverCapInsertOnAProject(t *testing.T) {
 	for i := range bullets {
 		bullets[i] = fmt.Sprintf("Project bullet %d", i+1)
 	}
-	repo.state.Projects = []cv.Project{{Name: "hireme", Bullets: bullets}}
+	repo.state.Projects = []cv.Project{{Name: "HireMeToday", Bullets: bullets}}
 	e, _ := newEditor(repo, &bank{})
 
 	err := agentEdit(t, e, Op{
@@ -73,7 +73,7 @@ func TestCommitRefusesOverCapInsertOnAProject(t *testing.T) {
 	if !errors.Is(err, ErrListCap) {
 		t.Fatalf("Commit = %v, want ErrListCap", err)
 	}
-	if !strings.Contains(err.Error(), "project hireme") {
+	if !strings.Contains(err.Error(), "project HireMeToday") {
 		t.Fatalf("error %q should name the project", err)
 	}
 	if repo.saves != 0 || len(repo.revisions) != 0 {

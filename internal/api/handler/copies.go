@@ -1,12 +1,12 @@
 package handler
 
 import (
-	"time"
+	"context"
 
-	"github.com/gofiber/fiber/v2"
-
-	"github.com/dunsin2018/HireMe/internal/job/outboundurl"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/api/apigen"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/outboundurl"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // defaultCopiesLimit / maxCopiesLimit bound the "openings across cities" list a
@@ -16,14 +16,10 @@ const (
 	maxCopiesLimit     = 200
 )
 
-// jobCopy is one posting a collapsed job represents — a single city's opening. Each keeps
-// its own location and apply URL so a seeker picks their city.
-type jobCopy struct {
-	PublicSlug string     `json:"public_slug"`
-	Location   string     `json:"location"`
-	ApplyURL   string     `json:"apply_url"`
-	PostedAt   *time.Time `json:"posted_at"`
-}
+// maxCopiesMembers bounds how much of one duplicate group a request reads. A retail employer
+// folds thousands of per-store postings under one canon, and reading them all to serve a page
+// ran into the statement timeout. Past it the total is reported as a lower bound.
+const maxCopiesMembers = 1000
 
 // JobCopies lists the open postings represented by the job addressed by :slug — the per-city
 // openings folded under one canonical card by the content-dedup collapse. Public
@@ -32,46 +28,58 @@ type jobCopy struct {
 // Membership is the duplicate closure, the same one the search document's geography union is
 // built from, so a city a candidate can filter to is a city they can reach. The addressed job
 // may itself be a suppressed posting (those stay readable by slug); the query resolves it to
-// its owner and lists that owner's whole group rather than a fragment. Response:
-// {"data": [copy...]}.
-func (h *jobsHandlers) JobCopies(c *fiber.Ctx) error {
+// its owner and lists that owner's group rather than a fragment, read up to maxCopiesMembers.
+// Response: {"data": [copy...], "meta": {"total": n}}, plus meta.total_capped past that bound.
+func (h *jobsHandlers) JobCopies(ctx context.Context, params apigen.JobCopiesParams) (*apigen.JobCopiesPage, error) {
 	// Before the slug lookup: a refused page must cost no database work at all. See
 	// GetCompany, which orders its own two reads the same way.
-	limit, offset, err := pageParamsWindowed(c, defaultCopiesLimit, maxCopiesLimit)
+	limit, offset, err := contractPageWindowed(ctx, defaultCopiesLimit, maxCopiesLimit)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	id, err := h.queries.GetJobIDBySlug(c.Context(), c.Params("slug"))
+	anchor, err := h.queries.GetJobBySlug(ctx, params.Slug)
 	if err != nil {
-		// RenderError maps pgx.ErrNoRows to 404, anything else to 500.
-		return err
+		return nil, err
+	}
+	if err := jobVisibleToCaller(anchor, 0, false); err != nil {
+		return nil, err
 	}
 
-	rows, err := h.queries.ListJobCopies(c.Context(), db.ListJobCopiesParams{
-		JobID:     id,
+	rows, err := h.queries.ListJobCopies(ctx, db.ListJobCopiesParams{
+		JobID:     anchor.ID,
+		MemberCap: maxCopiesMembers,
 		RowLimit:  int32(limit),
 		RowOffset: int32(offset),
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	copies := make([]jobCopy, len(rows))
+	copies := make([]apigen.JobCopy, len(rows))
 	for i, r := range rows {
-		cp := jobCopy{PublicSlug: r.PublicSlug, Location: r.Location, ApplyURL: outboundurl.Tag(r.URL)}
+		// A vacancy taking applications on HireMeToday has no outbound link to count: the redirect
+		// would answer 410, so its own page (the stored url) stays the apply link.
+		applyURL := r.URL
+		if !job.IsDirectApply(r.Source, r.ExternalID) {
+			applyURL = outboundurl.ApplyURL(r.PublicSlug, outboundurl.SrcWeb)
+		}
+		cp := apigen.JobCopy{PublicSlug: r.PublicSlug, Location: r.Location, ApplyURL: applyURL, PostedAt: apigen.NilDateTime{Null: true}}
 		if r.PostedAt.Valid {
-			t := r.PostedAt.Time
-			cp.PostedAt = &t
+			cp.PostedAt = apigen.NewNilDateTime(r.PostedAt.Time)
 		}
 		copies[i] = cp
 	}
 
-	// total is the whole closure's open size (COUNT(*) OVER, pre-LIMIT), so the client's
-	// "N openings" header stays accurate even when the list is a capped page.
-	var total int64
+	// total is the open size of what was read (COUNT(*) OVER, pre-LIMIT), so the client's
+	// "N openings" header stays accurate even when the list is a capped page. total_capped is
+	// set only when the group went past the cap, so every other answer keeps its shape.
+	var meta apigen.JobCopiesMeta
 	if len(rows) > 0 {
-		total = rows[0].Total
+		meta.Total = rows[0].Total
+		if rows[0].Capped {
+			meta.TotalCapped = apigen.NewOptBool(true)
+		}
 	}
-	return c.JSON(fiber.Map{"data": copies, "meta": fiber.Map{"total": total}})
+	return &apigen.JobCopiesPage{Data: copies, Meta: meta}, nil
 }

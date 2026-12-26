@@ -9,14 +9,14 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/platform/cache"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/cache"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestListJobsReportsIgnoredParams(t *testing.T) {
@@ -33,7 +33,7 @@ func TestListJobsReportsIgnoredParams(t *testing.T) {
 	h := &jobsHandlers{queries: queries, cache: cache.NewMemory(), estimator: queries}
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/api/v1/jobs", h.ListJobs)
+	mountJobsContract(app, h, middleware{})
 
 	get := func(target string) (int, map[string]any) {
 		t.Helper()

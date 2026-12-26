@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/vocab"
+	"github.com/strelov1/freehire/internal/dict/vocab"
 )
 
 // TestDictionaryInvariants guards the two properties the engine relies on:
@@ -73,80 +73,6 @@ func assertSlug(t *testing.T, what, s string) {
 	}
 }
 
-// The dictionary deliberately covers the NON-engineering roles an IT company hires
-// for — recruiting, HR, finance, legal, operations, customer success, sales and support.
-// That is right for a skills facet, which describes any posting. It is wrong as
-// evidence that a board is a technical employer: cmd/prune's board report treated
-// "has any skill" as "has posted something technical", so a recruiting coordinator tagged
-// {stakeholder-management, candidate-experience} vouched for the whole board.
-//
-// HasEngineering is the narrower question that report should have been asking.
-// Tech-industry craft that is not software engineering — developer relations,
-// technical writing, business analysis, pre-sales — counts as engineering here on
-// purpose: it is posted by technical employers, and the conservative error is to keep
-// a board, never to retire a live one.
-func TestHasEngineering(t *testing.T) {
-	cases := []struct {
-		name   string
-		skills []string
-		want   bool
-	}{
-		{"nothing tagged", nil, false},
-		{"pure recruiting", []string{"talent-sourcing", "candidate-experience"}, false},
-		{"pure hr", []string{"employee-relations", "performance-management"}, false},
-		{"pure finance", []string{"accounts-payable", "financial-reporting"}, false},
-		{"pure legal", []string{"contract-negotiation", "regulatory-compliance"}, false},
-		{"pure operations", []string{"stakeholder-management", "process-improvement"}, false},
-		{"pure customer success", []string{"customer-onboarding", "churn-prevention"}, false},
-		{"pure sales", []string{"account-executive", "pipeline-management", "lead-generation"}, false},
-		{"pure support", []string{"help-desk", "ticket-resolution"}, false},
-		{"pure customer success renewal", []string{"renewal-management"}, false},
-		// The bare-word canonicals "seo" and "ecommerce" have no multi-word phrase alias,
-		// so they fall outside professionalPhraseAliases; they must still read as
-		// non-engineering, same as every other marketing/business discipline above.
-		{"pure marketing seo", []string{"seo", "ecommerce"}, false},
-		// The exact tag set Parse produces for "SEO Specialist using Ahrefs and SEMrush" —
-		// a purely non-technical marketing posting must not be read as having posted
-		// "something technical".
-		{"seo specialist with tools", []string{"ahrefs", "semrush", "seo"}, false},
-		// One engineering canonical is enough — the board has posted something technical.
-		{"recruiter who also names a stack", []string{"talent-sourcing", "python"}, true},
-		{"plain engineering", []string{"kubernetes"}, true},
-		// Tech-industry craft counts, deliberately.
-		{"developer relations", []string{"developer-advocacy"}, true},
-		{"technical writing", []string{"docs-as-code"}, true},
-		{"business analysis", []string{"user-stories"}, true},
-		{"pre-sales", []string{"solution-design"}, true},
-		// An unknown canonical is not evidence of absence: keep the board.
-		{"unknown canonical", []string{"something-new"}, true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := HasEngineering(c.skills); got != c.want {
-				t.Errorf("HasEngineering(%v) = %v, want %v", c.skills, got, c.want)
-			}
-		})
-	}
-}
-
-// Every non-engineering canonical must be one the dictionary actually emits — a
-// marker on a canonical no alias resolves to would be dead config, and would hide a
-// typo that silently reclassifies nothing.
-func TestNonEngineeringCanonicalsAreReal(t *testing.T) {
-	emitted := map[string]bool{}
-	for _, c := range wordAliases {
-		emitted[c] = true
-	}
-	for _, p := range phraseAliases {
-		emitted[p.canonical] = true
-	}
-	for c := range nonEngineeringCanonicals {
-		if !emitted[c] {
-			t.Errorf("nonEngineeringCanonicals[%q] is not a canonical any alias resolves to", c)
-		}
-	}
-}
-
 // nonCorroboratingPhrases names canonicals by hand, so it can drift away from the
 // phrase list it describes: a renamed canonical would silently start corroborating
 // again, and nothing else would fail. This pins the two together.
@@ -158,6 +84,78 @@ func TestNonCorroboratingPhrasesAllExist(t *testing.T) {
 	for c := range nonCorroboratingPhrases {
 		if !declared[c] {
 			t.Errorf("nonCorroboratingPhrases names %q, which no phrase alias emits", c)
+		}
+	}
+}
+
+// phraseGates names canonicals by hand for the same reason, and a gate on a canonical no
+// alias emits would be a typo that never fires. The same pin, one table over.
+func TestPhraseGatesAllExist(t *testing.T) {
+	declared := make(map[string]bool, len(phraseAliases))
+	for _, p := range phraseAliases {
+		declared[p.canonical] = true
+	}
+	for c, g := range phraseGates {
+		if !declared[c] {
+			t.Errorf("phraseGates names %q, which no phrase alias emits", c)
+		}
+		if g.excludes == nil && g.requiresContext == nil {
+			t.Errorf("phraseGates[%q] gates nothing: neither excludes nor requiresContext is set", c)
+		}
+	}
+}
+
+// A gate with a requiresContext and no allowedCategories is a pure text condition; one with
+// both is the industrial shape (category OR corroborating phrase). Both forms are read in
+// Parse, so each is exercised here on a canonical that declares it.
+func TestPhraseGatesReadByParse(t *testing.T) {
+	// Text-only gate: the bare phrase is refused, the phrase in its context is tagged.
+	if got := Parse("Practice emergency incident response for warehouse staff."); slices.Contains(got, "incident-response") {
+		t.Errorf("fire-drill incident response tagged: %v", got)
+	}
+	if got := Parse("Conduct incident response and threat hunting."); !slices.Contains(got, "incident-response") {
+		t.Errorf("security incident response not tagged: %v", got)
+	}
+	// Category OR corroborating phrase: a software SRE post is refused even in an industrial
+	// category (the site-reliability phrase is erased first), the plant phrase is let in.
+	if got := Parse("Site reliability engineering using Python.", WithAcronymCategory("manufacturing")); slices.Contains(got, "reliability-engineering") {
+		t.Errorf("SRE phrase tagged in an industrial category: %v", got)
+	}
+	if got := Parse("SRE team applies reliability engineering to Kubernetes.", WithAcronymCategory("manufacturing")); !slices.Contains(got, "reliability-engineering") {
+		t.Errorf("industrial reliability engineering not tagged: %v", got)
+	}
+	if got := Parse("Site reliability engineering and equipment reliability engineering."); !slices.Contains(got, "reliability-engineering") {
+		t.Errorf("equipment qualification did not open the gate: %v", got)
+	}
+}
+
+// A casedContextPhrase needs BOTH of its facts: the capital, and the neighbouring AI coding
+// tool. Either one alone is the ordinary word — "cursor" lowercase is the pointer, and a bare
+// "Cursor" in a job post is still most likely the pointer.
+func TestCasedContextPhrasesNeedCaseAndContext(t *testing.T) {
+	for _, s := range []string{
+		"Use AI coding assistants (e.g. Cursor, Claude Code, Copilot).",
+		"Develop with Claude Code, GitHub Copilot, Cursor, or similar.",
+		"Claude Code and Cursor",
+		"Cursor and Codex are both installed.",
+		"Cursor/ Claude Code",
+		"Cursor, GitHub\nCopilot",
+		"Cursor & Claude Code",
+	} {
+		if got := Parse(s); !slices.Contains(got, "cursor") {
+			t.Errorf("Parse(%q) = %v, missing cursor", s, got)
+		}
+	}
+	for _, s := range []string{
+		"Customize the mouse cursor with CSS.",
+		"Cursor behavior in CSS. Use Claude Code for test generation.",
+		"Cursor",
+		// The capital is the fact: lowercase or uppercased, it is still the pointer.
+		"use claude code and the cursor",
+		"CURSOR and Claude Code",
+	} {
+		if got := Parse(s); slices.Contains(got, "cursor") {
+			t.Errorf("Parse(%q) = %v, must not tag cursor", s, got)
 		}
 	}
 }

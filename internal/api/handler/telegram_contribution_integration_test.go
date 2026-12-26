@@ -9,7 +9,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,11 +17,12 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/engage/telegramnotify"
-	"github.com/dunsin2018/HireMe/internal/ingest/contribution"
-	"github.com/dunsin2018/HireMe/internal/ingest/linkimport"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/engage/telegramnotify"
+	"github.com/strelov1/freehire/internal/ingest/contribution"
+	"github.com/strelov1/freehire/internal/ingest/linkimport"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 func TestTelegramContribution(t *testing.T) {
@@ -75,7 +75,7 @@ func TestTelegramContribution(t *testing.T) {
 	contributionSvc := contribution.New(contribution.NewQueriesRepository(queries), nil)
 	h := &telegramHandlers{
 		queries:               queries,
-		frontendOrigin:        "https://hireme.test",
+		frontendOrigin:        "https://HireMe.test",
 		telegramLinks:         telegramnotify.NewLinkTokens("test-secret", 10*time.Minute),
 		telegramBot:           telegramnotify.NewClientWithBase("bottoken", stub.URL),
 		telegramWebhookSecret: "hook-secret",
@@ -176,7 +176,7 @@ func TestTelegramContribution(t *testing.T) {
 		// The catalog lookup matches this greenhouse posting by its identity in the URL, so the
 		// bot hands the user the job rather than talking about boards.
 		post(chatID, "https://job-boards.greenhouse.io/acmeco/jobs/1")
-		if reply := waitReply(t); !strings.Contains(reply, "https://hireme.test/jobs/go-dev-acmeco") {
+		if reply := waitReply(t); !strings.Contains(reply, "https://HireMe.test/jobs/go-dev-acmeco") {
 			t.Errorf("reply = %q, want a link to the posting we already carry", reply)
 		}
 	})

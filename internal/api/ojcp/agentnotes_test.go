@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/job/jobview"
 )
 
 func TestJobPostingFromStatesThePostingRealityVerdict(t *testing.T) {

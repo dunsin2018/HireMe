@@ -1,7 +1,7 @@
-import type { CatalogueMember } from '$lib/generated/contracts';
-import { cityLabel } from '$lib/facets';
-import { CATEGORY_LABELS, SENIORITY_LABELS, titleCase } from '$lib/labels';
-import { countryOfTimezone } from '$lib/timezoneCountry';
+import type { CatalogueMember } from '#lib/generated/contracts.js';
+import { cityLabel } from '#lib/facets.js';
+import { CATEGORY_LABELS, SENIORITY_LABELS, titleCase } from '#lib/labels.js';
+import { countryOfTimezone } from '#lib/timezoneCountry.js';
 
 // What a Talent Network card SAYS, derived once. The list card and the single-card page
 // render different layouts over the same three derivations, and three copies of a rule
@@ -18,11 +18,7 @@ import { countryOfTimezone } from '$lib/timezoneCountry';
  *  one entry (`c_level`), and everything else is meant to fall through to titleCase, the
  *  same fallback insights.ts and facets.ts use. Reading them as complete — `?? value` —
  *  is why headings first rendered as "senior backend". */
-export function talentHeading(
-  seniority: string | undefined,
-  category: string | undefined,
-  fallback: string,
-): string {
+export function talentHeading(seniority: string | undefined, category: string | undefined, fallback: string): string {
   const grade = seniority ? (SENIORITY_LABELS[seniority] ?? titleCase(seniority)) : '';
   const discipline = category ? (CATEGORY_LABELS[category] ?? titleCase(category)) : '';
   return [grade, discipline].filter(Boolean).join(' ') || fallback;

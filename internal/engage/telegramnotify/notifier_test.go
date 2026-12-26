@@ -2,7 +2,6 @@ package telegramnotify
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,7 +11,8 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/dunsin2018/HireMe/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestNotifier_Render(t *testing.T) {
@@ -26,7 +26,7 @@ func TestNotifier_Render(t *testing.T) {
 			{Title: "Rustacean", Company: "", Slug: "rustacean-foo"},
 		},
 	}
-	got := n.render(d)
+	got := n.render(msgOf(d))
 
 	// Heading reflects the true total and pluralizes; the name is HTML-escaped.
 	if !strings.Contains(got, "<b>3</b> new jobs for") {
@@ -35,13 +35,13 @@ func TestNotifier_Render(t *testing.T) {
 	if !strings.Contains(got, "Go &amp; &lt;remote&gt;") {
 		t.Errorf("saved-search name not HTML-escaped: %q", got)
 	}
-	// Line: a bullet whose escaped title links to the hireme job page (trailing
-	// slash trimmed) tagged with the telegram UTM, then " — Company · salary".
-	if want := `• <a href="https://hiremetoday.ca/jobs/go-dev-acme?utm_source=telegram-bot">Go Dev &lt;x&gt;</a> — Acme · $130K—$170K / year`; !strings.Contains(got, want) {
+	// Line: a bullet whose escaped title links to the click redirect (trailing
+	// slash trimmed) counted as a telegram click, then " — Company · salary".
+	if want := `• <a href="https://hiremetoday.ca/api/v1/go/go-dev-acme?src=telegram">Go Dev &lt;x&gt;</a> — Acme · $130K—$170K / year`; !strings.Contains(got, want) {
 		t.Errorf("line missing %q in: %q", want, got)
 	}
 	// A job with no company/salary omits those suffixes but still renders the link.
-	if want := `• <a href="https://hiremetoday.ca/jobs/rustacean-foo?utm_source=telegram-bot">Rustacean</a>` + "\n"; !strings.Contains(got, want) {
+	if want := `• <a href="https://hiremetoday.ca/api/v1/go/rustacean-foo?src=telegram">Rustacean</a>` + "\n"; !strings.Contains(got, want) {
 		t.Errorf("company/salary-less line wrong: %q", got)
 	}
 	if strings.Contains(got, " — ·") || strings.Count(got, "·") != 1 {
@@ -55,7 +55,7 @@ func TestNotifier_Render(t *testing.T) {
 
 func TestNotifier_RenderSingularNoOverflow(t *testing.T) {
 	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
-	got := n.render(notify.Digest{SavedSearchName: "x", Total: 1, Jobs: []notify.DigestJob{{Title: "A", Slug: "a"}}})
+	got := n.render(msgOf(notify.Digest{SavedSearchName: "x", Total: 1, Jobs: []notify.DigestJob{{Title: "A", Slug: "a"}}}))
 	if !strings.Contains(got, "<b>1</b> new job for") || strings.Contains(got, "more") {
 		t.Errorf("singular render wrong: %q", got)
 	}
@@ -79,7 +79,7 @@ func TestNotifier_RenderCapsAtTelegramLimit(t *testing.T) {
 			Slug:    strings.Repeat("some-long-job-slug-", 5),
 		}
 	}
-	got := n.render(notify.Digest{SavedSearchName: "big search", Total: total, Jobs: jobs})
+	got := n.render(msgOf(notify.Digest{SavedSearchName: "big search", Total: total, Jobs: jobs}))
 
 	if n16 := len(utf16.Encode([]rune(got))); n16 > 4096 {
 		t.Errorf("rendered %d UTF-16 units, want <= 4096 (Telegram sendMessage limit)", n16)
@@ -108,7 +108,7 @@ func TestNotifier_Send(t *testing.T) {
 	c.base = srv.URL
 	n := NewNotifier(c, "https://hiremetoday.ca")
 
-	err := n.Send(context.Background(), notify.ChannelTelegram, "12345", notify.Digest{SavedSearchName: "x", Total: 1, Jobs: []notify.DigestJob{{Title: "A", Slug: "a"}}})
+	err := n.Send(context.Background(), notify.ChannelTelegram, "12345", msgOf(notify.Digest{SavedSearchName: "x", Total: 1, Jobs: []notify.DigestJob{{Title: "A", Slug: "a"}}}))
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestNotifier_Send(t *testing.T) {
 
 func TestNotifier_SendBadChatID(t *testing.T) {
 	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
-	if err := n.Send(context.Background(), notify.ChannelTelegram, "not-a-number", notify.Digest{}); err == nil {
+	if err := n.Send(context.Background(), notify.ChannelTelegram, "not-a-number", msgOf(notify.Digest{})); err == nil {
 		t.Error("Send with non-numeric dest succeeded, want error")
 	}
 }
@@ -194,7 +194,7 @@ func tgDigest(n int, notificationID int64) notify.Digest {
 
 func TestNotifier_RenderListsAtMostTenJobs(t *testing.T) {
 	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
-	got := n.render(tgDigest(67, 42))
+	got := n.render(msgOf(tgDigest(67, 42)))
 
 	if shown := strings.Count(got, "• "); shown != notify.ListLimit {
 		t.Errorf("listed %d jobs, want %d", shown, notify.ListLimit)
@@ -209,13 +209,45 @@ func TestNotifier_RenderListsAtMostTenJobs(t *testing.T) {
 
 func TestNotifier_RenderTailFallsBackWithoutANotificationID(t *testing.T) {
 	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
-	got := n.render(tgDigest(67, 0))
+	got := n.render(msgOf(tgDigest(67, 0)))
 
 	if strings.Contains(got, "/my/notifications/0/jobs") {
 		t.Errorf("a zero notification id must not be rendered as a URL: %q", got)
 	}
 	if want := `<a href="https://hiremetoday.ca/my/notifications">+ 57 more</a>`; !strings.Contains(got, want) {
 		t.Errorf("tail missing fallback %q in: %q", want, got)
+	}
+}
+
+// A digest that counts more than it carries links its tail to the saved search's
+// live results, escaped: the query is the user's own string.
+func TestNotifier_OverflowedTailLinksToTheSavedSearch(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	d := tgDigest(67, 42)
+	d.Total = 600
+	d.SearchQuery = `seniority=senior&q="go"`
+	got := n.render(msgOf(d))
+
+	if want := `<a href="https://hiremetoday.ca/jobs?seniority=senior&amp;q=&#34;go&#34;&amp;utm_source=telegram-bot">+ 590 more</a>`; !strings.Contains(got, want) {
+		t.Errorf("tail missing %q in: %q", want, got)
+	}
+}
+
+// A saved-search query may run to thousands of characters, and the tail is reserved
+// out of Telegram's 4096 before any job is listed. A query too long to fit sensibly
+// falls back to the saved searches page, which opens the same results.
+func TestNotifier_OverflowedTailWithAHugeQueryFallsBack(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	d := tgDigest(67, 42)
+	d.Total = 600
+	d.SearchQuery = "skills=" + strings.Repeat("x", 3900)
+	got := n.render(msgOf(d))
+
+	if want := `<a href="https://hiremetoday.ca/my/notifications/searches">+ 590 more</a>`; !strings.Contains(got, want) {
+		t.Errorf("tail missing %q in: %q", want, got)
+	}
+	if shown := strings.Count(got, "• "); shown != notify.ListLimit {
+		t.Errorf("listed %d jobs, want %d", shown, notify.ListLimit)
 	}
 }
 
@@ -298,11 +330,85 @@ func TestNotifier_ForbiddenSurfacesAsRecipientGone(t *testing.T) {
 	c := NewClient("t")
 	c.base = srv.URL
 	n := NewNotifier(c, "https://hiremetoday.ca")
-	err := n.Send(context.Background(), notify.ChannelTelegram, "555", notify.Digest{SavedSearchName: "Go", Total: 1})
+	err := n.Send(context.Background(), notify.ChannelTelegram, "555", msgOf(notify.Digest{SavedSearchName: "Go", Total: 1}))
 	if !errors.Is(err, notify.ErrRecipientGone) {
 		t.Errorf("Send err = %v, want it to wrap notify.ErrRecipientGone", err)
 	}
 	if !errors.Is(err, ErrChatUnreachable) {
 		t.Errorf("Send err = %v, want the transport cause kept for the log", err)
+	}
+}
+
+// msgOf wraps one digest as the single-digest message every case here sends.
+func msgOf(d notify.Digest) notify.Message {
+	return notify.Message{Digests: []notify.Digest{d}}
+}
+
+func TestNotifier_RenderBundleHasASectionPerDigest(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	a, b := tgDigest(2, 1), tgDigest(1, 2)
+	b.SavedSearchName = "My profile"
+	got := n.render(notify.Message{Digests: []notify.Digest{a, b}})
+
+	for _, want := range []string{"<b>3</b> new jobs from 2 job alerts", "<b>Go</b> · 2 new jobs", "<b>My profile</b> · 1 new job"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("render missing %q:\n%s", want, got)
+		}
+	}
+	if shown := strings.Count(got, "• "); shown != 3 {
+		t.Errorf("listed %d jobs, want 3", shown)
+	}
+}
+
+// Seven busy alerts of long titles must still fit one Telegram message, and the last
+// alert must keep its heading and tail rather than being squeezed out by the first.
+func TestNotifier_RenderBundleStaysWithinTheMessageLimit(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	var m notify.Message
+	for i := range 7 {
+		d := notify.Digest{SavedSearchName: "alert " + strconv.Itoa(i), Total: 200, SearchQuery: strings.Repeat("q", 900)}
+		for j := range notify.ListLimit {
+			d.Jobs = append(d.Jobs, notify.DigestJob{Title: strings.Repeat("Very long job title ", 8), Company: "Company", Slug: "job-" + strconv.Itoa(j)})
+		}
+		m.Digests = append(m.Digests, d)
+	}
+	got := n.render(m)
+
+	if l := UTF16Len(got); l > MaxMessageLen {
+		t.Fatalf("message is %d UTF-16 units, limit %d", l, MaxMessageLen)
+	}
+	if !strings.Contains(got, "<b>alert 6</b>") || strings.Count(got, "more</a>") != 7 {
+		t.Errorf("every alert needs its heading and tail:\n%s", got)
+	}
+}
+
+// Fifty alerts' headings and tails alone exceed the limit; the sections that do not
+// fit fold into one closing line rather than making Telegram refuse the message.
+func TestNotifier_RenderFoldsAlertsThatDoNotFit(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	var m notify.Message
+	for i := range 50 {
+		m.Digests = append(m.Digests, notify.Digest{
+			SavedSearchName: strings.Repeat("long alert name ", 6) + strconv.Itoa(i),
+			Total:           200, SearchQuery: strings.Repeat("q", 900),
+			Jobs: []notify.DigestJob{{Title: "Job", Slug: "job"}},
+		})
+	}
+	got := n.render(m)
+
+	if l := UTF16Len(got); l > MaxMessageLen {
+		t.Fatalf("message is %d UTF-16 units, limit %d", l, MaxMessageLen)
+	}
+	if !strings.Contains(got, "more job alerts</a>") || !strings.Contains(got, "/my/notifications\">") {
+		t.Errorf("want a folded closing line for the alerts that did not fit:\n%s", got[len(got)-300:])
+	}
+}
+
+// A job with no employer destination (direct-apply or private) keeps the
+// HireMeToday page.
+func TestNotifier_PageOnlyJobKeepsItsPage(t *testing.T) {
+	n := NewNotifier(NewClient("t"), "https://hiremetoday.ca")
+	if got, want := n.applyURL(notify.DigestJob{Slug: "native-acme", StaysOnSite: true}), "https://hiremetoday.ca/jobs/native-acme?utm_source=telegram-bot"; got != want {
+		t.Errorf("applyURL = %q, want %q", got, want)
 	}
 }

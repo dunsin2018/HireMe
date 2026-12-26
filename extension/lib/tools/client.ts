@@ -14,7 +14,7 @@ import { executeTool, type PageBridge } from './executor';
 import { parseToolCall } from './wire';
 
 /** The subprotocol marker hire's relay accepts; the JWT rides beside it. */
-export const WS_SUBPROTOCOL_MARKER = 'hireme-jwt';
+export const WS_SUBPROTOCOL_MARKER = 'HireMe-jwt';
 
 /** The relay endpoint, joined as the extension end of this user's channel. */
 function toolsWsUrl(): string {
@@ -84,22 +84,21 @@ export class ToolChannel {
     const ws = new WebSocket(toolsWsUrl(), [WS_SUBPROTOCOL_MARKER, token]);
     this.ws = ws;
 
-    ws.onopen = () => {
+    ws.addEventListener('open', () => {
       this.attempt = 0;
       this.notifiedUnreachable = false;
       this.onStatus('open');
-    };
-    ws.onmessage = async (ev) => {
+    });
+    ws.addEventListener('message', async (ev) => {
       const reply = await respondTo(ev.data, this.page);
       if (reply && ws.readyState === WebSocket.OPEN) ws.send(reply);
-    };
-    ws.onclose = () => {
+    });
+    // A socket that errors also closes, so the retry is scheduled here alone and a
+    // failure is not scheduled twice.
+    ws.addEventListener('close', () => {
       this.onStatus('closed');
       this.retry(token);
-    };
-    // A socket that errors also closes; leave the retry to onclose so a failure
-    // is not scheduled twice.
-    ws.onerror = () => {};
+    });
   }
 
   private retry(token: string): void {

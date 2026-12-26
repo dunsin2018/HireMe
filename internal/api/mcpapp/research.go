@@ -11,19 +11,22 @@ func researchResults(r SearchJobsResult) ResearchResults {
 
 // researchDocument adapts a get_job answer to the deep-research fetch shape.
 func researchDocument(j JobResult) ResearchDocument {
+	text := j.Description
+	if j.SourceURL != "" {
+		text += "\n\nListed on Cerulean: " + j.SourceURL
+	}
 	return ResearchDocument{
 		ID:    j.Slug,
 		Title: researchTitle(j.JobSummary),
-		Text:  j.Description,
+		Text:  text,
 		URL:   researchURL(j.JobSummary),
 		Metadata: ResearchMetadata{
-			Company:        j.Company,
-			Location:       j.Location,
-			Source:         j.Source,
-			OfficialJobURL: j.OfficialJobURL,
-			PostedAt:       j.PostedAt,
-			Reality:        j.Reality,
-			GhostLevel:     j.GhostLevel,
+			Company:    j.Company,
+			Location:   j.Location,
+			Source:     j.Source,
+			PostedAt:   j.PostedAt,
+			Reality:    j.Reality,
+			GhostLevel: j.GhostLevel,
 		},
 	}
 }
@@ -31,17 +34,21 @@ func researchDocument(j JobResult) ResearchDocument {
 // researchTitle names the employer in the title: a research report lists sources by title,
 // and "Senior Go Engineer" alone says nothing about whose role it is.
 func researchTitle(j JobSummary) string {
-	if j.Company == "" {
-		return j.Title
+	title := j.Title
+	if j.Company != "" {
+		title += " — " + j.Company
 	}
-	return j.Title + " — " + j.Company
+	if j.SourceURL != "" {
+		title += " (via Cerulean)"
+	}
+	return title
 }
 
-// researchURL is the posting's hireme page, or the employer's own where this deployment has
+// researchURL is the posting's HireMeToday page, or the apply redirect where this deployment has
 // no origin configured — a citation needs SOME link a person can follow.
 func researchURL(j JobSummary) string {
 	if j.URL != "" {
 		return j.URL
 	}
-	return j.OfficialJobURL
+	return j.ApplyURL
 }

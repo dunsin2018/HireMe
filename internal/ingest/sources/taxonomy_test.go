@@ -6,11 +6,10 @@ import (
 )
 
 // keyedProviders are the adapters whose crawl needs an environment credential. They are the
-// ones the two registries disagree about, so both tests below iterate exactly this set.
-// keyedProviders lists reed, usajobs and every whatjobs market provider — built from
-// whatjobsMarkets so a new market added there is covered here automatically.
+// ones the two registries disagree about. The WhatJobs providers come from whatjobsMarkets
+// so a new market is covered automatically.
 var keyedProviders = func() []string {
-	out := []string{"reed", "usajobs"}
+	out := []string{"reed", "usajobs", "francetravail", "arc", "adzuna", "careerjet", "jooble", "wantapply"}
 	for _, m := range whatjobsMarkets {
 		out = append(out, m.provider)
 	}
@@ -23,7 +22,16 @@ func clearCrawlCredentials(t *testing.T) {
 	t.Helper()
 	t.Setenv("USAJOBS_API_KEY", "")
 	t.Setenv("REED_API_KEY", "")
+	t.Setenv("FRANCE_TRAVAIL_CLIENT_ID", "")
+	t.Setenv("FRANCE_TRAVAIL_CLIENT_SECRET", "")
+	t.Setenv("ADZUNA_APP_ID", "")
+	t.Setenv("ADZUNA_APP_KEY", "")
+	t.Setenv("CAREERJET_API_KEY", "")
+	t.Setenv("CAREERJET_USER_IP", "")
+	t.Setenv("JOOBLE_API_KEY", "")
+	t.Setenv("WANTAPPLY_API_KEY", "")
 	t.Setenv("WHATJOBS_PUBLISHER_IDS", "")
+	t.Setenv(arcSessionEnv, "")
 }
 
 // The taxonomy registry answers "what kind of source is this provider" — a compile-time fact
@@ -67,5 +75,56 @@ func TestCrawlRegistryOmitsUnconfiguredProviders(t *testing.T) {
 		if _, ok := registry[p]; ok {
 			t.Errorf("All(client) registered %q with no credential — ingest would crawl boards that cannot authenticate", p)
 		}
+	}
+}
+
+func TestTaxonomyCacheOwnership(t *testing.T) {
+	first := Taxonomy()
+	delete(first, "hh")
+	if _, ok := Taxonomy()["hh"]; !ok {
+		t.Fatal("caller changed cached taxonomy")
+	}
+	providers := TaxonomyAggregatorProviders()
+	want := AggregatorProviders(Taxonomy())
+	if !slices.Equal(providers, want) {
+		t.Fatal("cached aggregator classification differs")
+	}
+	providers[0] = "changed"
+	if !slices.Equal(TaxonomyAggregatorProviders(), want) {
+		t.Fatal("caller changed cached aggregators")
+	}
+}
+
+func TestTaxonomyReadAllocations(t *testing.T) {
+	Taxonomy()
+	TaxonomyAggregatorProviders()
+	if got := testing.AllocsPerRun(100, func() { Taxonomy() }); got > 10 {
+		t.Fatalf("taxonomy read allocated %g times; full registry must not be rebuilt", got)
+	}
+	if got := testing.AllocsPerRun(100, func() { TaxonomyAggregatorProviders() }); got > 1 {
+		t.Fatalf("aggregator read allocated %g times", got)
+	}
+}
+
+func BenchmarkTaxonomy(b *testing.B) {
+	Taxonomy()
+	b.ReportAllocs()
+	for b.Loop() {
+		Taxonomy()
+	}
+}
+
+func BenchmarkTaxonomyAggregatorProviders(b *testing.B) {
+	TaxonomyAggregatorProviders()
+	b.ReportAllocs()
+	for b.Loop() {
+		TaxonomyAggregatorProviders()
+	}
+}
+
+func BenchmarkTaxonomyUncached(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		All(nil)
 	}
 }

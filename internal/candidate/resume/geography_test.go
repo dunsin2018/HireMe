@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // stamped builds a store whose user 7 has a CV uploaded at t, so a SetStructured stamped

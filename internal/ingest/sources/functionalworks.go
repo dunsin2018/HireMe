@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // functionalWorks adapts functional.works-hub.com, a niche board for functional-programming and
@@ -20,7 +20,7 @@ type functionalWorks struct {
 const (
 	functionalWorksURL = "https://functional.works-hub.com/api/graphql"
 	// functionalWorksQuery pulls the whole board in one request: page_size is set well above the
-	// live catalogue (~900 postings) because the endpoint exposes no pagination argument.
+	// catalogue size because the endpoint exposes no pagination argument.
 	functionalWorksQuery = `{ jobs(page_size:2000, vertical:"functional", published:true) { ` +
 		`title slug remote firstPublished descriptionHtml company { name } ` +
 		`location { city country } tags { label } } }`
@@ -34,10 +34,10 @@ func NewFunctionalWorks(c JSONPoster) Source { return functionalWorks{http: c} }
 func (functionalWorks) Provider() string { return "functionalworks" }
 
 // functionalworks needs no board id (one GraphQL endpoint), so its config carries no board.
-func (functionalWorks) boardless() {}
+func (functionalWorks) Boardless() {}
 
 // functionalworks aggregates postings from many companies, so it stays in the source facet.
-func (functionalWorks) aggregator() {}
+func (functionalWorks) Aggregator() {}
 
 // functionalWorksPosting is one posting from the GraphQL feed, body inline (no detail call).
 type functionalWorksPosting struct {

@@ -1,17 +1,18 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
   import { page } from '$app/state';
-  import JobsView from '$lib/components/JobsView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
-  import { skillLabel } from '$lib/facets';
+  import JobsView from '#lib/components/JobsView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
+  import { skillLabel } from '#lib/facets.js';
   import {
     breadcrumbJsonLd,
     collectionHeading,
     collectionPageJsonLd,
+    collectionPageRobots,
     jobListItems,
     jsonLdScript,
-  } from '$lib/seo';
-  import { backerBadges } from '$lib/backers';
+  } from '#lib/seo.js';
+  import { backerBadges } from '#lib/backers.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -33,7 +34,7 @@
   // Page 2 onward says so in the title: without it every page of a collection
   // competes for the same SERP entry under one identical title.
   const pageTitle = $derived(
-    data.pageNumber > 1 ? `${heading} — page ${data.pageNumber} · hireme` : `${heading} · hireme`,
+    data.pageNumber > 1 ? `${heading} — page ${data.pageNumber} · HireMeToday` : `${heading} · HireMeToday`,
   );
   // Request hiding the facets the collection pins via `scope`. Note: this only
   // hides standalone facets; the collection facets that live in composite panes
@@ -44,26 +45,21 @@
   const excludeFacets = $derived(Object.keys(data.collection.params));
   // Structured data for this SEO landing page: a CollectionPage wrapping the
   // first page of jobs as an ItemList (so engines read the page as a curated
-  // collection), plus a breadcrumb trail (hireme → Collections → this one),
+  // collection), plus a breadcrumb trail (HireMeToday → Collections → this one),
   // mirroring the company landing.
   const jsonLd = $derived(
     jsonLdScript([
-      collectionPageJsonLd(
-        heading,
-        data.collection.description,
-        canonical,
-        jobListItems(data.initial.items, origin)
-      ),
+      collectionPageJsonLd(heading, data.collection.description, canonical, jobListItems(data.initial.items, origin)),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Collections', url: `${origin}/collections` },
         { name: heading, url: base },
       ]),
-    ])
+    ]),
   );
 </script>
 
-<Seo title={pageTitle} description={data.collection.description} {canonical} />
+<Seo title={pageTitle} description={data.collection.description} {canonical} robots={collectionPageRobots(data.slug)} />
 
 <svelte:head>
   <!-- eslint-disable-next-line svelte/no-at-html-tags -- non-executable JSON-LD built by jsonLdScript, which escapes `<`; raw injection is the only way to emit a structured-data <script> -->
@@ -98,10 +94,7 @@
          one param, and one param cannot be both a category and a skill. -->
     {#if data.glossaryLink}
       <p class="mt-3 text-sm">
-        <a
-          href={resolve('/skills/[slug]', { slug: data.glossaryLink })}
-          class="text-brand-strong hover:underline"
-        >
+        <a href={resolve('/skills/[slug]', { slug: data.glossaryLink })} class="text-brand-strong hover:underline">
           What is {skillLabel(data.glossaryLink)}? — the glossary entry →
         </a>
       </p>
@@ -111,11 +104,6 @@
   <!-- Remount on slug change so the seeded paginator/filters start fresh per
        collection (mirrors the company page). -->
   {#key data.slug}
-    <JobsView
-      initial={data.initial}
-      scope={data.collection.params}
-      {excludeFacets}
-      currentPage={data.pageNumber}
-    />
+    <JobsView initial={data.initial} scope={data.collection.params} {excludeFacets} currentPage={data.pageNumber} />
   {/key}
 </div>

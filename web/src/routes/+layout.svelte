@@ -1,57 +1,107 @@
 <script lang="ts">
   import { navigating, page, updated } from '$app/state';
   import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
-  import { resolve } from '$app/paths';
-  import { onMount, untrack } from 'svelte';
-  import { initTheme } from '$lib/theme.svelte';
-  import { currentUser, isAuthenticated } from '$lib/auth.svelte';
-  import { onboardingGate, onboardingUrl } from '$lib/onboardingGate.svelte';
-  import { isFullBleedRoute } from '$lib/shellLayout';
-  import { safeRedirect } from '$lib/safeRedirect';
-  import { resetUserStores } from '$lib/userResource.svelte';
+  import { onMount } from 'svelte';
+  import { api } from '#lib/api.js';
+  import { initTheme } from '#lib/theme.svelte.js';
+  import { adoptBrowserTimezone, currentUser, isAuthenticated } from '#lib/auth.svelte.js';
+  import { reportSigninSession } from '#lib/webErrorTelemetry.js';
+  import { notePreviousPath } from '#lib/purchaseTracking.js';
+  import { confirmTailorDialog, settleConfirmTailorDialog } from '#lib/confirmTailorDialog.svelte.js';
+  import { onboardingGate, routeAccount } from '#lib/onboardingGate.svelte.js';
+  import { isAccountArea, isFullBleedRoute } from '#lib/shellLayout.js';
+  import { resetUserStores } from '#lib/userResource.svelte.js';
+  import { messagingDock } from '#lib/messagingDock.svelte.js';
+  import { dockReserveClass } from '#lib/messagingDock.js';
+  import { ownsMobileStickyCta } from '#lib/supportToast.js';
   import {
     capturePageview,
     syncReplayForRoute,
     identifyUser,
     resetIdentity,
     trackSignupIfNew,
-  } from '$lib/analytics';
-  import TopBar from '$lib/components/TopBar.svelte';
-  import CliBanner from '$lib/components/CliBanner.svelte';
-  import EmailVerificationBanner from '$lib/components/EmailVerificationBanner.svelte';
-  import Footer from '$lib/components/Footer.svelte';
-  import CookieConsent from '$lib/components/CookieConsent.svelte';
-  import ConfirmTailorDialog from '$lib/components/ConfirmTailorDialog.svelte';
-  import CvRefreshDialog from '$lib/components/CvRefreshDialog.svelte';
-  import SupportToast from '$lib/components/SupportToast.svelte';
-  import { ConfirmDialog } from '$lib/ui';
+    isHandoffReferrer,
+  } from '#lib/analytics.js';
+  import { captureFirstTouch } from '#lib/attribution.js';
+  import TopBar from '#lib/components/TopBar.svelte';
+  import CliBanner from '#lib/components/CliBanner.svelte';
+  import EmailVerificationBanner from '#lib/components/EmailVerificationBanner.svelte';
+  import Footer from '#lib/components/Footer.svelte';
+  import CookieConsent from '#lib/components/CookieConsent.svelte';
+  import CvRefreshDialog from '#lib/components/CvRefreshDialog.svelte';
+  import SupportToast from '#lib/components/SupportToast.svelte';
+  import SkipLink from '#lib/components/SkipLink.svelte';
+  import Announcer from '#lib/components/Announcer.svelte';
   import '../app.css';
-  // Country-flag icon sheet (used by $lib/components/Flag.svelte). References its
-  // SVGs by URL, so the browser only fetches flags actually rendered.
+  // Country-flag icon sheet for the design system's CountryFlag, which leaves loading it
+  // to the app. References its SVGs by URL, so the browser only fetches flags actually
+  // rendered. Global rather than per route: the job lists on most pages draw flags, and
+  // the sheet ships inside the same stylesheet as app.css, so it costs no extra request.
   import 'flag-icons/css/flag-icons.min.css';
 
   let { children } = $props();
 
+  // The tailor pre-flight dialog renders skill icons, which pull the whole techmark sheet
+  // (~115KB brotli) into whatever chunk imports it. Statically imported here, that was
+  // every page's cost for a dialog most visits never open. It is fetched on the first ask
+  // instead and stays mounted afterwards.
+  // No race with the ask's promise: the controller holds the open state and the resolver
+  // at module level, so the component mounting late reads `open` as already true and
+  // settling goes through the same controller. A chunk that fails to load must still
+  // answer the ask, or the caller would await forever; the next ask retries the import.
+  let confirmTailorModule = $state<Promise<typeof import('#lib/components/ConfirmTailorDialog.svelte')> | null>(null);
+  $effect(() => {
+    if (!confirmTailorDialog.open || confirmTailorModule) return;
+    const load = import('#lib/components/ConfirmTailorDialog.svelte');
+    confirmTailorModule = load;
+    load.catch(() => {
+      confirmTailorModule = null;
+      settleConfirmTailorDialog(false);
+    });
+  });
+
+  // The messaging dock. Its one probe is the conversation list, read once a session is
+  // known; a guest makes no request at all. The component itself is fetched only for an
+  // account with a conversation (or writing its first message), so nobody else ships its
+  // chat code. A chunk that fails to load leaves the dock out for this page load rather
+  // than retrying in a loop.
+  let messagingDockModule = $state<Promise<typeof import('#lib/components/MessagingDock.svelte')> | null>(null);
+  $effect(() => {
+    if (isAuthenticated()) void messagingDock.ensureLoaded();
+  });
+  $effect(() => {
+    if (messagingDock.active && !messagingDockModule)
+      messagingDockModule = import('#lib/components/MessagingDock.svelte');
+  });
+  // Room under the page for the dock's bars, so they never sit over its last line. A
+  // full-bleed route sizes itself to the viewport, where padding would only add a scroll.
+  const dockReserve = $derived(
+    isFullBleedRoute(page.url.pathname)
+      ? ''
+      : dockReserveClass(
+          messagingDock.shownOn(page.url.pathname),
+          ownsMobileStickyCta(page.url.pathname),
+          messagingDock.windows,
+        ),
+  );
+
   // The account area (/my/*) is an app-like surface with its own sidebar nav — the
-  // marketing footer's link columns don't belong there, but a compact one (just
-  // copyright/cookie settings/social/open-source note) still anchors the page.
+  // compact footer with essential site links and the shared bottom bar anchors
+  // the page in place of the marketing footer's link columns.
   // The full-bleed account routes (the assistant chat, CV tailoring — see
   // isFullBleedRoute) size themselves to the exact viewport height and get no
-  // footer at all, same as /onboarding and /signin, both their own full-screen
-  // pages (a fixed inset-0 overlay covers TopBar too).
-  const isAccountRoute = $derived(
-    page.url.pathname === '/my' || page.url.pathname.startsWith('/my/'),
-  );
+  // footer at all, and neither do /signin (a full-screen overlay that covers TopBar
+  // too) and /onboarding (a single-task flow whose next step is the only way on).
+  const isAccountRoute = $derived(isAccountArea(page.url.pathname));
   const hideFooter = $derived(
-    isFullBleedRoute(page.url.pathname) ||
-      page.url.pathname === '/onboarding' ||
-      page.url.pathname === '/signin',
+    isFullBleedRoute(page.url.pathname) || page.url.pathname === '/onboarding' || page.url.pathname === '/signin',
   );
   const compactFooter = $derived(isAccountRoute && !hideFooter);
 
-  // The onboarding gate: auto-redirect a signed-in visitor who has never been through the
-  // wizard to /onboarding (which bounces an anonymous visitor straight on to /signin — see
-  // that page's own gate).
+  // The onboarding gate: auto-redirect a signed-in visitor who has not been shown the
+  // onboarding flow to /onboarding, once. The flow itself is open to everyone — an
+  // anonymous visitor can run it from the CV to the results — so nothing is gated the
+  // other way: an account that already completed it may come back to it any time.
   //
   // The condition is one explicit account fact, `onboarding_completed_at`. It used to be
   // "does this account have a CV", which was a fair proxy while the wizard was about the
@@ -61,34 +111,19 @@
   // new question permanently.
   //
   // It rides on the user read the layout already makes, so there is no separate fetch to
-  // wait for. `onboardingGate.dismissed` is what keeps this from re-firing within one
-  // visit for someone who navigated away without finishing; they are asked again next
-  // visit, which is the same behaviour the CV rule had.
+  // wait for. The flow marks the account complete the moment it is shown, so this fires
+  // at most once; `onboardingGate.dismissed` covers the rest of that visit, before the
+  // session read picks the marker up.
   const needsOnboarding = $derived(currentUser()?.onboarding_completed_at == null);
   $effect(() => {
-    if (isAuthenticated() && needsOnboarding && !onboardingGate.dismissed && page.url.pathname !== '/onboarding') {
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- onboardingUrl() wraps resolve('/onboarding'); the rule can't see through the appended ?returnTo= query
-      void goto(onboardingUrl(page.url.pathname + page.url.search));
+    // The path guards (/onboarding, /signin) and a guest's skip live in routeAccount.
+    if (isAuthenticated()) {
+      routeAccount(page.url.pathname, page.url.search, needsOnboarding, {
+        complete: () => api.completeOnboarding(),
+        // eslint-disable-next-line svelte/no-navigation-without-resolve -- onboardingUrl() wraps resolve('/onboarding'); the rule can't see through the appended ?returnTo= query
+        go: (url) => void goto(url),
+      });
     }
-  });
-
-  // The other direction — bounce AWAY from /onboarding once there is truly nothing to do
-  // there (signed in AND already marked complete) — is checked only at ARRIVAL: a direct,
-  // bookmarked or stale visit. The page itself always navigates elsewhere on its own way
-  // out, and it is the page that writes the completion marker, so reacting to that write
-  // live would yank the candidate off the wizard the instant they finished their last step
-  // instead of letting it navigate them. Hence untrack().
-  //
-  // Honors the same `returnTo` the page itself would have used, so a stale link at least
-  // lands the visitor back where they started rather than home.
-  $effect(() => {
-    if (page.url.pathname !== '/onboarding') return;
-    untrack(() => {
-      if (isAuthenticated() && currentUser()?.onboarding_completed_at != null) {
-        // eslint-disable-next-line svelte/no-navigation-without-resolve -- the returnTo branch is a validated same-origin path (safeRedirect), not a typed route; the fallback branch already uses resolve()
-        void goto(safeRedirect(page.url.searchParams.get('returnTo')) ?? resolve('/'));
-      }
-    });
   });
 
   // Re-apply the persisted theme once mounted (the singleton may have been
@@ -96,7 +131,14 @@
   // in app.html already set the class before paint.
   onMount(() => {
     initTheme();
-    registerPwaServiceWorker();
+    // First-touch source of this tab, kept so a later sign-up can say where it came
+    // from. Independent of analytics consent: it records the visit, not the visitor.
+    captureFirstTouch(
+      { href: location.href, referrer: document.referrer },
+      sessionStorage,
+      location.hostname,
+      isHandoffReferrer,
+    );
   });
 
   // hooks.server.ts sets `<html lang>` on the initial SSR response, but a live
@@ -107,34 +149,6 @@
     document.documentElement.lang = page.data.locale;
   });
 
-  // `injectRegister: null` in vite.config.ts (the CSP has no 'unsafe-inline'
-  // script-src, so an auto-injected inline registration script would be blocked)
-  // — register from this real module import instead. In dev, `devOptions` is
-  // left disabled in vite.config.ts, so this resolves to a no-op there.
-  //
-  // `registerType: 'autoUpdate'` skips the browser's own update prompt, and
-  // vite-plugin-pwa's default behaviour for that mode is to force
-  // `window.location.reload()` on every open tab the instant a new build
-  // activates — including a tab mid-edit in the CV editor, an application
-  // form, or an assistant chat. `onNeedReload` replaces that unconditional
-  // reload with a confirmation, so a new deploy never silently drops unsaved
-  // work.
-  let showReloadPrompt = $state(false);
-
-  async function registerPwaServiceWorker() {
-    const { registerSW } = await import('virtual:pwa-register');
-    registerSW({
-      immediate: true,
-      onNeedReload() {
-        showReloadPrompt = true;
-      },
-    });
-  }
-
-  function reloadForUpdate() {
-    window.location.reload();
-  }
-
   // Drop every per-user store the moment the session ends. logout() re-resolves via
   // invalidateAll() — a soft client navigation, so these module-singleton stores
   // survive it and would otherwise show the previous user's data to whoever signs in
@@ -142,33 +156,53 @@
   // a new per-user store participates automatically (no list here to forget). Fired
   // from the always-mounted root layout so it covers every route; idempotent while
   // signed out.
+  // The guest's skip mark is cleared only on a real sign-out: a guest moving from /onboarding to
+  // /signin re-runs this effect while signed out, and must keep the mark for the new account.
+  let wasAuthenticated = false;
   $effect(() => {
-    if (!isAuthenticated()) {
+    const authenticated = isAuthenticated();
+    if (authenticated) {
+      reportSigninSession();
+    } else {
       resetUserStores();
-      onboardingGate.reset();
+      if (wasAuthenticated) onboardingGate.reset();
     }
+    wasAuthenticated = authenticated;
   });
 
   // A tab open across a deploy still holds the old build's route manifest, naming
   // _app/immutable chunks the release has deleted. Its next client-side navigation
   // import()s one, gets a 404, and SvelteKit draws the 500 page over an HTTP 200 —
   // 265 of those reached Sentry in a day. `updated.current` flips once the version
-  // poll (see svelte.config.js) sees a new build; leaving through a full page load
+  // poll (see vite.config.ts) sees a new build; leaving through a full page load
   // instead of a client-side one fetches the new manifest and the chunk resolves.
   //
-  // Not a second copy of the service worker's onNeedReload prompt above: that one
-  // asks a tab sitting still whether to reload NOW, and takes a confirmation because
-  // saying yes drops whatever is half-typed. This one waits until the reader is
-  // already leaving, where nothing they were looking at survives the navigation
-  // either way — so it needs no prompt, and costs only the round trip. It also
-  // covers the tab whose service worker never registered, which is how these 404s
-  // outlived the `paths.relative` fix. `willUnload` means the browser is handling
-  // the navigation itself (external link, reload) and there is nothing to intercept.
-  beforeNavigate(({ willUnload, to }) => {
+  // It waits until the reader is already leaving, where nothing they were looking at
+  // survives the navigation either way — so it needs no prompt, and costs only the
+  // round trip. `willUnload` means the browser is handling the navigation itself
+  // (external link, reload) and there is nothing to intercept.
+  beforeNavigate(({ willUnload, to, shallow }) => {
+    // Shallow routing fires this too in SvelteKit 3; a filter's URL write is not the
+    // reader leaving, and reloading under them mid-keystroke would be.
+    if (shallow) return;
     if (updated.current && !willUnload && to?.url) location.href = to.url.href;
   });
 
-  afterNavigate(() => {
+  // The tailor pre-flight dialog lives in this layout, so a navigation does not unmount it:
+  // following its upgrade link would land on /my/plan with the dialog still covering the
+  // page. Leaving the page is a cancel — the candidate went somewhere else instead of
+  // tailoring. Registered here rather than in the dialog because the dialog loads lazily,
+  // and a navigation during that load must still cancel the ask.
+  beforeNavigate(({ shallow }) => {
+    if (shallow) return; // SvelteKit 3 fires this for shallow routing too — not leaving
+    if (confirmTailorDialog.open) settleConfirmTailorDialog(false);
+  });
+
+  afterNavigate(({ shallow, from, to }) => {
+    // SvelteKit 3 fires this for shallow routing too; a filter's URL write is not a
+    // pageview.
+    if (shallow) return;
+    if (from && to) notePreviousPath(from.url.pathname, to.url.pathname);
     capturePageview();
     syncReplayForRoute(page.url.pathname);
   });
@@ -190,6 +224,7 @@
       // from any other. A just-created account is the signal; the call itself is
       // idempotent per account.
       trackSignupIfNew(page.data.user);
+      void adoptBrowserTimezone(page.data.user);
     } else resetIdentity();
   });
 </script>
@@ -211,7 +246,12 @@
   </div>
 {/if}
 
-<div class="flex min-h-svh flex-col">
+<SkipLink target="main-content" />
+
+<!-- The live regions every announce() call speaks through. -->
+<Announcer />
+
+<div class="flex min-h-svh flex-col {dockReserve}">
   <TopBar />
 
   <!-- Self-gating: renders only for a signed-in, unverified account. -->
@@ -221,7 +261,7 @@
        — a promo strip must not push a security notice further from the header. -->
   <CliBanner />
 
-  <main class="flex-1">
+  <main id="main-content" tabindex="-1" class="flex-1 focus:outline-none">
     {@render children()}
   </main>
 
@@ -241,14 +281,21 @@
 
 <CvRefreshDialog />
 
-<ConfirmTailorDialog />
+{#if messagingDockModule && messagingDock.active}
+  {#await messagingDockModule then { default: MessagingDock }}
+    <MessagingDock />
+  {:catch}
+    <!-- Left out for this page load; see the effect above. -->
+  {/await}
+{/if}
 
-<ConfirmDialog
-  bind:open={showReloadPrompt}
-  title="A new version of hireme is available"
-  confirmLabel="Reload now"
-  onConfirm={reloadForUpdate}
-/>
+{#if confirmTailorModule}
+  {#await confirmTailorModule then { default: ConfirmTailorDialog }}
+    <ConfirmTailorDialog />
+  {:catch}
+    <!-- The effect above already answered the ask; nothing to render. -->
+  {/await}
+{/if}
 
 <style>
   /* Indeterminate sweep: the segment slides across the track on repeat while a

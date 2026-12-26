@@ -13,9 +13,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/notify"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func TestNotificationCenter_DeliveredNudgeRecordsRowWithSlug(t *testing.T) {

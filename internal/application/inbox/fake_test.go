@@ -3,7 +3,7 @@ package inbox
 import (
 	"context"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeQueries is an in-memory stand-in for the store. It records what it was asked
@@ -89,7 +89,7 @@ func (f *fakeQueries) GetInterviewInvitation(context.Context, db.GetInterviewInv
 	return f.invitation, f.invitationErr
 }
 
-func (f *fakeQueries) GetJobIDBySlug(context.Context, string) (int64, error) {
+func (f *fakeQueries) GetJobIDBySlug(context.Context, db.GetJobIDBySlugParams) (int64, error) {
 	return f.jobID, f.jobErr
 }
 

@@ -11,7 +11,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,13 +18,14 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/ai/enrich"
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/ingest/employer"
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/ai/enrich"
+	"github.com/strelov1/freehire/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ingest/employer"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeClaimMailer captures the mailed code instead of touching SES, keyed by recipient so
@@ -91,7 +91,7 @@ func TestEmployerEndToEnd(t *testing.T) {
 		cookie:    auth.RequireAuth(iss, testVersions),
 		moderator: auth.RequireRole(queries, "moderator"),
 	}
-	h.register(app.Group("/api/v1"), mw)
+	h.register(app.Group("/api/v1"), mw, newContract(contractHandlers{employerHandlers: h}))
 
 	req := func(method, path, cookie, body string) *http.Request {
 		var r *http.Request
@@ -184,7 +184,7 @@ func TestEmployerEndToEnd(t *testing.T) {
 
 	t.Run("a pending account cannot create a vacancy (403)", func(t *testing.T) {
 		resp := do(t, req(fiber.MethodPost, "/api/v1/employer/jobs", userBCookie,
-			`{"url":"https://bravo.test/jobs/1","title":"Go Engineer"}`))
+			`{"url":"https://bravo.test/jobs/1","title":"Go Engineer","description":"We use Go."}`))
 		defer resp.Body.Close()
 		if resp.StatusCode != fiber.StatusForbidden {
 			t.Errorf("status = %d, want 403", resp.StatusCode)
@@ -295,14 +295,19 @@ func TestEmployerEndToEnd(t *testing.T) {
 			t.Fatalf("queue status = %d, want 200", resp.StatusCode)
 		}
 		var rows []struct {
-			CompanySlug string `json:"company_slug"`
-			Status      string `json:"status"`
+			CompanySlug  string `json:"company_slug"`
+			Status       string `json:"status"`
+			Website      string `json:"website"`
+			ReviewReason string `json:"review_reason"`
 		}
 		decodeData(t, resp, &rows)
 		found := false
 		for _, r := range rows {
 			if r.CompanySlug == "bravo" && r.Status == "pending" {
 				found = true
+				if r.Website != "" || r.ReviewReason != "unknown_website" {
+					t.Errorf("review details = %+v, want an unknown website", r)
+				}
 			}
 		}
 		if !found {
@@ -439,6 +444,81 @@ func TestEmployerEndToEnd(t *testing.T) {
 		}
 	})
 
+	t.Run("employer A publishes a vacancy taking applications on HireMeToday", func(t *testing.T) {
+		resp := do(t, req(fiber.MethodPost, "/api/v1/employer/jobs", userACookie,
+			`{"apply_mode":"HireMe","title":"Platform Engineer","description":"We run the platform.","questions":[`+
+				`{"label":"EU work permit?","type":"boolean","required":true},`+
+				`{"label":"Stack","type":"select","options":["Go","Rust"]}]}`))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusCreated {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("status = %d, want 201 (body %s)", resp.StatusCode, b)
+		}
+		var view struct {
+			PublicSlug  string `json:"public_slug"`
+			URL         string `json:"url"`
+			DirectApply bool   `json:"direct_apply"`
+		}
+		decodeData(t, resp, &view)
+		if !view.DirectApply || view.URL != "" {
+			t.Fatalf("view = %+v, want direct_apply with no url", view)
+		}
+
+		resp = do(t, req(fiber.MethodPatch, "/api/v1/employer/jobs/"+view.PublicSlug, userACookie,
+			`{"questions":[{"label":"Notice period?","type":"text"}]}`))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("question edit status = %d, want 200 (body %s)", resp.StatusCode, b)
+		}
+		var label string
+		if err := pool.QueryRow(ctx, `SELECT f.payload->'fields'->0->>'label' FROM apply_forms f JOIN jobs j ON j.id = f.job_id WHERE j.public_slug = $1`,
+			view.PublicSlug).Scan(&label); err != nil {
+			t.Fatalf("read form: %v", err)
+		}
+		if label != "Notice period?" {
+			t.Errorf("stored first question = %q, want the edit", label)
+		}
+
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs/"+view.PublicSlug+"/close", userACookie, ""))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("close status = %d", resp.StatusCode)
+		}
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs/"+view.PublicSlug+"/reopen", userBCookie, ""))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusNotFound {
+			t.Errorf("another employer's reopen status = %d, want 404", resp.StatusCode)
+		}
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs/"+view.PublicSlug+"/reopen", userACookie, ""))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("reopen status = %d (body %s), want 200", resp.StatusCode, b)
+		}
+		var open bool
+		if err := pool.QueryRow(ctx, `SELECT closed_at IS NULL FROM jobs WHERE public_slug = $1`, view.PublicSlug).Scan(&open); err != nil || !open {
+			t.Errorf("reopened vacancy open = %v, %v", open, err)
+		}
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs/"+view.PublicSlug+"/reopen", userACookie, ""))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Errorf("reopening an open vacancy status = %d, want 400", resp.StatusCode)
+		}
+
+		resp = do(t, req(fiber.MethodPatch, "/api/v1/employer/jobs/"+view.PublicSlug, userACookie, `{"apply_mode":"external"}`))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Errorf("mode change status = %d, want 400", resp.StatusCode)
+		}
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs", userACookie,
+			`{"apply_mode":"HireMe","title":"T","description":"D.","questions":[{"label":"Q","type":"select","options":["only"]}]}`))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Errorf("malformed question status = %d, want 400", resp.StatusCode)
+		}
+	})
+
 	t.Run("moderator cannot revoke (403); admin can", func(t *testing.T) {
 		resp := do(t, req(fiber.MethodPost, "/api/v1/employer/claims/"+itoa(userAID)+"/revoke", modCookie, ""))
 		defer resp.Body.Close()
@@ -460,10 +540,66 @@ func TestEmployerEndToEnd(t *testing.T) {
 			t.Fatalf("status = %q, want revoked", acc.Status)
 		}
 
-		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs", userACookie, `{"url":"https://acme.test/jobs/2","title":"Another Role"}`))
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/jobs", userACookie, `{"url":"https://acme.test/jobs/2","title":"Another Role","description":"D."}`))
 		defer resp.Body.Close()
 		if resp.StatusCode != fiber.StatusForbidden {
 			t.Errorf("post-revoke create status = %d, want 403", resp.StatusCode)
+		}
+	})
+	t.Run("a claim by slug lands on the catalogue's company, and the company page reports it", func(t *testing.T) {
+		var userDID int64
+		if err := pool.QueryRow(ctx, `INSERT INTO users (email) VALUES ('founder@delta.test') RETURNING id`).Scan(&userDID); err != nil {
+			t.Fatalf("seed user: %v", err)
+		}
+		userDCookie, _ := iss.Issue(userDID, testTokenVersion)
+		for _, slug := range []string{"delta", "echo"} {
+			if _, err := pool.Exec(ctx, `INSERT INTO companies (slug, name) VALUES ($1, $2)`, slug, "Co "+slug); err != nil {
+				t.Fatalf("seed company %s: %v", slug, err)
+			}
+		}
+		app.Get("/api/v1/companies/:slug", (&companiesHandlers{queries: queries}).GetCompany)
+		claimed := func(slug string) bool {
+			resp := do(t, req(fiber.MethodGet, "/api/v1/companies/"+slug, "", ""))
+			defer resp.Body.Close()
+			var out struct {
+				Company bool `json:"company_claimed"`
+			}
+			decodeData(t, resp, &out)
+			return out.Company
+		}
+		if claimed("delta") {
+			t.Fatal("company_claimed = true before any claim")
+		}
+
+		resp := do(t, req(fiber.MethodPost, "/api/v1/employer/claim", userDCookie,
+			`{"company_slug":"nope","work_email":"founder@delta.test"}`))
+		_ = resp.Body.Close()
+		if resp.StatusCode != fiber.StatusBadRequest {
+			t.Fatalf("unknown slug status = %d, want 400", resp.StatusCode)
+		}
+
+		// The typed name is ignored once a slug names the company.
+		resp = do(t, req(fiber.MethodPost, "/api/v1/employer/claim", userDCookie,
+			`{"company_slug":"delta","company_name":"Something Else","work_email":"founder@delta.test"}`))
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusCreated {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("claim by slug status = %d, want 201 (body %s)", resp.StatusCode, b)
+		}
+		var acc struct {
+			CompanySlug string `json:"company_slug"`
+			CompanyName string `json:"company_name"`
+		}
+		decodeData(t, resp, &acc)
+		if acc.CompanySlug != "delta" || acc.CompanyName != "Co delta" {
+			t.Fatalf("account = %+v, want the catalogue's delta", acc)
+		}
+
+		if !claimed("delta") {
+			t.Error("company_claimed = false once a pending claim holds the company")
+		}
+		if claimed("echo") {
+			t.Error("company_claimed = true for a company nobody claimed")
 		}
 	})
 }

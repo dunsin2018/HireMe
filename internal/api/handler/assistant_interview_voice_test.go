@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/application/inbox"
+	"github.com/strelov1/freehire/internal/application/inbox"
 )
 
 // A voice session carries no interview_context tool — nothing fetches this live — so
@@ -67,7 +67,7 @@ func TestVoiceInterviewInstructionsWorkWithNoInvitation(t *testing.T) {
 	}
 }
 
-// hireme#1837: the voice rehearsal is spoken conversation like any other assistant
+// HireMe#1837: the voice rehearsal is spoken conversation like any other assistant
 // preset, so it follows the candidate's saved profile language too.
 func TestVoiceInterviewInstructionsNameTheRequestedLanguage(t *testing.T) {
 	a := rehearsalAPI(t, twoRequirementAnalysis, nil, stageStub{stage: "interview"}, noInvitation)

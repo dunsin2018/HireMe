@@ -5,18 +5,16 @@ import (
 	"errors"
 	"net/url"
 	"sort"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dunsin2018/HireMe/internal/api/ratelimit"
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/mobileauth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/recentauth"
+	"github.com/strelov1/freehire/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth/mobileauth"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth"
+	"github.com/strelov1/freehire/internal/identity/auth/recentauth"
 )
 
 type oauthV2Registry interface {
@@ -27,7 +25,7 @@ const oauthV2StateCookieName = "hire_oauth_v2_state"
 
 // errOAuthV2StateMismatch and errOAuthV2MissingCode are named so oauthV2Fail
 // can tell an ordinary CSRF-state check or a malformed provider callback (both
-// routine, not worth a Sentry report) apart from a genuine infra failure.
+// routine, not worth an error report) apart from a genuine infra failure.
 var (
 	errOAuthV2StateMismatch = errors.New("oauth v2: state mismatch")
 	errOAuthV2MissingCode   = errors.New("oauth v2: missing code")
@@ -35,7 +33,7 @@ var (
 
 // isExpectedAttemptFailure reports whether err is one of the mobileauth
 // validation sentinels — caller sent a malformed or stale attempt — rather
-// than an unexpected infra failure that should reach Sentry via RenderError.
+// than an unexpected infra failure that should be reported via RenderError.
 func isExpectedAttemptFailure(err error) bool {
 	return errors.Is(err, mobileauth.ErrInvalid) ||
 		errors.Is(err, mobileauth.ErrVerifier) ||
@@ -50,7 +48,8 @@ func isExpectedOAuthV2Failure(err error) bool {
 		errors.Is(err, mobileauth.ErrIdentity) ||
 		errors.Is(err, accounts.ErrNoVerifiedEmail) ||
 		errors.Is(err, errOAuthV2StateMismatch) ||
-		errors.Is(err, errOAuthV2MissingCode)
+		errors.Is(err, errOAuthV2MissingCode) ||
+		errors.Is(err, errAccountSuspended)
 }
 
 func (h *authHandlers) currentSessionHash(c *fiber.Ctx) ([]byte, error) {
@@ -88,25 +87,24 @@ func (h *authHandlers) registerV2(api fiber.Router, mw middleware) {
 		return c.Next()
 	}
 	g := api.Group("/auth", noStore)
-	exchangeLimit := ratelimit.Middleware(h.throttler, ratelimit.KeyByIP("oauth-v2-exchange"), 20, time.Minute)
-	passwordIPLimit := ratelimit.Middleware(h.throttler, ratelimit.KeyByIP("password-reauth-ip"), 20, time.Minute)
-	passwordUserLimit := ratelimit.Middleware(h.throttler, ratelimit.KeyByUserOrIP("password-reauth-user"), 5, time.Minute)
 	// The same-repository web bundle calls password reauthentication before
 	// protected mutations even during a schema-first rollout where mobile v2 is
 	// still disabled. Keeping this one issuance route available prevents that
 	// compatibility deploy from breaking password and API-key management.
-	g.Post("/reauth/password", passwordIPLimit, mw.cookie, passwordUserLimit, h.PasswordReauthV2)
+	g.Post("/reauth/password", mw.cookie, h.PasswordReauthV2)
+	// Its mailed-code twin (auth_code.go).
+	g.Post("/reauth/code/request", mw.cookie, h.RequestReauthCode)
+	g.Post("/reauth/code", mw.cookie, h.ReauthWithCode)
 	if !h.authV2Enabled {
 		return
 	}
 	g.Get("/providers", h.ListProvidersV2)
-	startLimit := ratelimit.Middleware(h.throttler, ratelimit.KeyByIP("oauth-v2-start"), 20, time.Minute)
-	g.Get("/oauth/:provider/start", startLimit, mw.optionalCookie, h.OAuthStartV2)
+	g.Get("/oauth/:provider/start", mw.optionalCookie, h.OAuthStartV2)
 	g.Get("/oauth/:provider/callback", h.OAuthCallbackV2)
 	g.Post("/oauth/:provider/callback", h.OAuthCallbackV2)
-	g.Post("/oauth/exchange", exchangeLimit, mw.optionalCookie, h.OAuthExchangeV2)
-	g.Post("/apple/attempt", startLimit, mw.optionalCookie, h.AppleAttemptV2)
-	g.Post("/apple/exchange", exchangeLimit, mw.optionalCookie, h.AppleExchangeV2)
+	g.Post("/oauth/exchange", mw.optionalCookie, h.OAuthExchangeV2)
+	g.Post("/apple/attempt", mw.optionalCookie, h.AppleAttemptV2)
+	g.Post("/apple/exchange", mw.optionalCookie, h.AppleExchangeV2)
 	g.Get("/identities", mw.cookie, h.ListIdentitiesV2)
 	g.Delete("/identities/:provider", mw.cookie, h.UnlinkIdentityV2)
 }
@@ -138,8 +136,11 @@ func (h *authHandlers) ListProvidersV2(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"data": fiber.Map{"schema_version": 2, "providers": providers}})
 }
 
+// currentBinding pins a bound purpose to the session that started it: "reauth" proves the
+// member behind it, "link" attaches a provider to the account behind it. Sign-in has no
+// session to pin.
 func (h *authHandlers) currentBinding(c *fiber.Ctx, purpose string) (*mobileauth.Binding, error) {
-	if purpose != "reauth" {
+	if purpose != "reauth" && purpose != "link" {
 		if purpose != "sign_in" {
 			return nil, authError(400, "invalid_purpose", "invalid purpose")
 		}
@@ -210,9 +211,8 @@ func callbackWith(raw, key, value string) (string, error) {
 
 func (h *authHandlers) OAuthCallbackV2(c *fiber.Ctx) error {
 	registry, ok := h.oauth.(oauthV2Registry)
-	// `mobileAuth` is checked too because this is no longer reached only by its own
-	// route: the shared sign-in callback hands over to it, and a deployment that has
-	// not configured the attempt store must answer rather than dereference nothing.
+	// mobileAuth is checked too: the shared sign-in callback hands over here, and a
+	// deployment without the attempt store must answer rather than dereference nil.
 	if !ok || h.mobileAuth == nil {
 		return authError(503, "oauth_unavailable", "sign-in unavailable")
 	}
@@ -241,6 +241,9 @@ func (h *authHandlers) OAuthCallbackV2(c *fiber.Ctx) error {
 	if err != nil {
 		return h.oauthV2Fail(c, attempt.CallbackTarget, err)
 	}
+	if attempt.Purpose == "link" {
+		return h.oauthV2LinkCallback(c, attempt, provider, identity)
+	}
 	var userID int64
 	if attempt.Purpose == "reauth" {
 		userID, err = h.mobileAuth.IdentityOwner(c.Context(), provider, identity.ProviderUserID)
@@ -253,7 +256,29 @@ func (h *authHandlers) OAuthCallbackV2(c *fiber.Ctx) error {
 	if err != nil {
 		return h.oauthV2Fail(c, attempt.CallbackTarget, err)
 	}
+	if attempt.Purpose != "reauth" {
+		if _, err = h.sessionVersion(c.Context(), userID); err != nil {
+			return h.oauthV2Fail(c, attempt.CallbackTarget, err)
+		}
+		h.adoptProviderPhoto(c.UserContext(), userID, identity.Picture)
+	}
 	otc, err := h.mobileAuth.MintCode(c.Context(), attempt, userID)
+	if err != nil {
+		return h.oauthV2Fail(c, attempt.CallbackTarget, err)
+	}
+	target, err := callbackWith(h.mobileCallbacks[attempt.CallbackTarget], "code", otc)
+	if err != nil {
+		return err
+	}
+	return c.Redirect(target, fiber.StatusFound)
+}
+
+// oauthV2LinkCallback hands the verified provider identity of a "link" attempt to the
+// exchange. Nothing is resolved by email here and no account is touched: the code is minted
+// for the user the attempt was bound to, and the exchange — which can see the session and
+// the recent-auth proof — decides whether the identity is attached.
+func (h *authHandlers) oauthV2LinkCallback(c *fiber.Ctx, attempt mobileauth.Attempt, provider string, identity oauth.Identity) error {
+	otc, err := h.mobileAuth.MintLinkCode(c.Context(), attempt, provider, identity.ProviderUserID)
 	if err != nil {
 		return h.oauthV2Fail(c, attempt.CallbackTarget, err)
 	}
@@ -269,11 +294,12 @@ func (h *authHandlers) oauthV2Fail(c *fiber.Ctx, target string, cause error) err
 	if errors.Is(cause, mobileauth.ErrIdentity) {
 		code = "reauth_identity_mismatch"
 	}
-	// This leg always redirects rather than returning through RenderError, so
-	// it has to open its own Sentry gate: a routine cause (bad state, expired
-	// attempt, provider rejected the code) stays silent, anything else — a DB
-	// error out of the store, the OAuth provider itself being down — is a
-	// genuine fault and must not vanish behind a generic "sign-in failed".
+	if errors.Is(cause, errAccountSuspended) {
+		code = "account_suspended"
+	}
+	// This leg always redirects instead of returning through RenderError, so it opens
+	// its own reporting gate: routine causes (bad state, expired attempt, provider
+	// rejection) stay silent; anything else is a fault and must be reported.
 	if !isExpectedOAuthV2Failure(cause) {
 		reportUnexpected(c, cause)
 	}
@@ -312,7 +338,7 @@ func (h *authHandlers) OAuthExchangeV2(c *fiber.Ctx) error {
 		}
 		return err
 	}
-	if ex.Purpose == "reauth" {
+	if ex.Purpose == "reauth" || ex.Purpose == "link" {
 		current, currentErr := requireUserID(c)
 		if currentErr != nil || current != ex.UserID || !h.sessionMatches(ex.ExpectedSessionHash, c) {
 			return authError(401, "reauth_session_mismatch", "session changed")
@@ -322,6 +348,9 @@ func (h *authHandlers) OAuthExchangeV2(c *fiber.Ctx) error {
 		}
 		if err = h.mobileAuth.VerifyBinding(c.Context(), ex.UserID, *ex.ExpectedTokenVersion); err != nil {
 			return authError(401, "reauth_session_mismatch", "session changed")
+		}
+		if ex.Purpose == "link" {
+			return h.linkIdentity(c, ex)
 		}
 		return h.issueRecent(c, ex.UserID, *ex.ExpectedTokenVersion, ex.ExpectedSessionHash)
 	}
@@ -333,6 +362,32 @@ func (h *authHandlers) OAuthExchangeV2(c *fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(fiber.Map{"data": h.toUserResponseWithTier(c.Context(), user)})
+}
+
+// linkIdentity attaches the identity a "link" exchange carries, once the caller has
+// confirmed the exchange belongs to this exact session. The recent-auth proof is spent by
+// the link, so its cookie goes on success, as after an unlink.
+func (h *authHandlers) linkIdentity(c *fiber.Ctx, ex mobileauth.Exchange) error {
+	err := h.mobileAuth.LinkIdentity(c.Context(), ex.UserID, *ex.ExpectedTokenVersion, ex.ExpectedSessionHash,
+		ex.LinkProvider, ex.LinkProviderUserID, c.Cookies(recentauth.CookieName))
+	switch {
+	case errors.Is(err, mobileauth.ErrSession):
+		return authError(428, "recent_auth_required", "recent authentication required")
+	case errors.Is(err, mobileauth.ErrStaleSession):
+		return authError(401, "reauth_session_mismatch", "session changed")
+	case errors.Is(err, mobileauth.ErrEmailUnverified):
+		return authError(409, "email_unverified", "verify your email before connecting a sign-in provider")
+	case errors.Is(err, mobileauth.ErrIdentityInUse):
+		return authError(409, "identity_in_use", "this account is linked to another HireMeToday account")
+	case errors.Is(err, mobileauth.ErrProviderLinked):
+		return authError(409, "provider_already_linked", "another account of this provider is already linked")
+	case errors.Is(err, mobileauth.ErrState):
+		return authError(409, "identity_state_conflict", "identity state conflict")
+	case err != nil:
+		return err
+	}
+	recentauth.ClearCookie(c, h.cookieSecure, auth.CookieDomainForHost(c.Hostname(), h.cookieDomains))
+	return c.JSON(fiber.Map{"data": fiber.Map{"provider": ex.LinkProvider}})
 }
 
 func (h *authHandlers) AppleAttemptV2(c *fiber.Ctx) error {
@@ -434,6 +489,12 @@ func (h *authHandlers) AppleExchangeV2(c *fiber.Ctx) error {
 	if attempt.Purpose == "reauth" && attempt.ExpectedTokenVersion != nil {
 		if err = h.mobileAuth.VerifyBinding(c.Context(), userID, *attempt.ExpectedTokenVersion); err != nil {
 			return authError(401, "reauth_session_mismatch", "session changed")
+		}
+	}
+	if attempt.Purpose != "reauth" {
+		// Before Apple's grant is exchanged and stored for an account that cannot sign in.
+		if _, err = h.sessionVersion(c.Context(), userID); err != nil {
+			return err
 		}
 	}
 	refreshToken, err := h.appleNative.Exchange(c.Context(), in.AuthorizationCode, clientID, attempt.NonceChallenge, claims.Subject)

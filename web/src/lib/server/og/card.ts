@@ -3,7 +3,7 @@
 // HTML string for satori — no I/O, no framework coupling — so it stays cheap to
 // reason about and is exercised directly by the render smoke test.
 //
-// All display strings are reused from $lib/enrichment (the same labels/salary the
+// All display strings are reused from #lib/enrichment (the same labels/salary the
 // site shows), and every interpolated value is HTML-escaped before it reaches the
 // markup. Shared brand primitives (mark, escaping, logo tile, chips, footer) live
 // in ./shared so the job/company/brand cards cannot drift.
@@ -11,8 +11,8 @@
 // satori constraint: layout is flexbox only (no CSS grid), and any element with
 // more than one child declares `display: flex`.
 
-import type { Job } from '$lib/generated/contracts';
-import { formatSalary, seniorityLabel, workArrangement } from '$lib/enrichment';
+import type { Job } from '#lib/generated/contracts.js';
+import { formatSalary, seniorityLabel, workArrangement } from '#lib/enrichment.js';
 import { OG_HEIGHT, OG_WIDTH, brandFooter, chipMarkup, esc, logoBox, type Chip } from './shared';
 
 const SKILL_LIMIT = 3;
@@ -50,9 +50,7 @@ function chips(job: Job): Chip[] {
 /** Builds the card HTML for `job`, with `logo` as a data-URI or null (monogram). */
 export function buildCard(job: Job, opts: { logo: string | null }): string {
   const titleSize = titleFontSize(job.title);
-  const chipRow = chips(job)
-    .map(chipMarkup)
-    .join('');
+  const chipRow = chips(job).map(chipMarkup).join('');
 
   return `
 <div style="display:flex;flex-direction:column;justify-content:space-between;width:${OG_WIDTH}px;height:${OG_HEIGHT}px;padding:64px 72px;background:#ffffff;color:#0a0a0a;font-family:Inter">

@@ -6,38 +6,91 @@ import (
 	"log"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/search/search"
-	"github.com/dunsin2018/HireMe/internal/search/searchdrain"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/searchdrain"
 )
 
-// searchIndexer adapts the search client to searchdrain.Indexer: build each job's
-// document from its persisted row (search.FromJob) and push the whole wave into the
-// live facet index as one Meili task. It also attaches the job-reality signal and
-// widens the canon's geography with its role cluster's — the same enrichment the old
-// inline ingest push and cmd/embed's semantic indexer both attach — so a job first
-// indexed here carries them immediately rather than only after the next full reindex.
+// searchIndexer adapts the search client to searchdrain.Indexer: it builds each job's
+// document from its persisted row (search.FromJob) and pushes the wave as one Meili task.
+// It also attaches the job-reality signal and widens the canon's geography with its role
+// cluster's, as cmd/embed's semantic indexer does.
 type searchIndexer struct {
 	client *search.Client
 	q      *db.Queries
+	// mirror copies each applied wave to facetd; nil when FACETD_URL is unset.
+	mirror *facetdMirror
 }
 
-// clusterKey identifies one role cluster, which is still how the job-reality counts are
-// grouped (geography moved to the duplicate closure, keyed by job id). RoleClusterCountsFor
-// matches its two input sets as a cross product (see that query's doc comment), so the caller
-// keys results by the exact pair rather than trusting that every returned row belongs to a job
-// in this wave.
+// docBuilder turns persisted rows into search documents. The indexing wave and the facetd
+// retry pass share it, so a document facetd gets later is built exactly as Meilisearch's was.
+type docBuilder struct {
+	q *db.Queries
+}
+
+// clusterKey identifies one role cluster, which is how the job-reality counts are grouped.
 type clusterKey struct {
 	companySlug     string
 	roleFingerprint string
 }
 
-func (ix searchIndexer) IndexBatch(ctx context.Context, jobs []db.Job) error {
-	// Resolve every job's role-cluster counts (and, for clusters with more than one open
-	// row, geography) in two queries scoped to the whole wave instead of one
-	// RoleClusterCount/RoleClusterGeo round trip per job — at the documented default wave
-	// size (500) that was up to ~1000 sequential DB calls per drain pass.
+// sourceTypeOf is each source's `source_type` document attribute, resolved once from the
+// adapter taxonomy (which needs no credential, so every host answers alike).
+var sourceTypeOf = sources.SourceTypes(sources.Taxonomy())
+
+// unseenWindows is how long each crawled source's postings may go unseen before search
+// withholds them (search.Withheld), resolved once from the same adapter taxonomy.
+var unseenWindows = search.UnseenWindows(sources.UnseenWindows(sources.Taxonomy(), search.UnseenWindow))
+
+func (ix searchIndexer) IndexBatch(ctx context.Context, jobs []db.Job) (searchdrain.Wait, error) {
+	docs, withheld, err := docBuilder{ix.q}.build(ctx, jobs)
+	if err != nil {
+		return nil, err
+	}
+	// A withheld job may still have a document from before search withheld it. It is marked closed,
+	// because a deletion task costs minutes on this index whatever it is given. Not through
+	// search_delete_outbox: that queue treats an open canonical job as reopened and puts it
+	// straight back on this one.
+	//
+	// The marks go before the documents: an idle engine starts on the first task at once, the marks
+	// take it 16-31 s and all parts of a wave arrive within 4 s, so it merges those into one pass
+	// over the index. With the documents first, part one had a pass of its own, which cost the first
+	// wave of a run 18-24 minutes (2026-12-25). Refused marks do not hold the documents back: search
+	// gets them now, and the wave is retried whole.
+	hide := ix.client.Async()
+	refused := hide.CloseJobs(ctx, withheld)
+	index := ix.client.Async()
+	if err := index.IndexJobs(ctx, docs); err != nil {
+		return nil, err
+	}
+	if refused != nil {
+		return nil, hideErr(refused)
+	}
+	return func(ctx context.Context) error {
+		if err := index.Wait(ctx); err != nil {
+			return err
+		}
+		if err := hide.Wait(ctx); err != nil {
+			return hideErr(err)
+		}
+		// After Meilisearch accepted the wave. A failure here is queued, never returned.
+		ix.mirror.Apply(ctx, search.FacetdWrite{Upserts: docs, Delete: withheld})
+		return nil
+	}, nil
+}
+
+func hideErr(err error) error {
+	return fmt.Errorf("%w: hide withheld jobs: %w", searchdrain.ErrSkipWave, err)
+}
+
+// build returns the documents of the jobs search shows and the ids of those it withholds.
+func (b docBuilder) build(ctx context.Context, jobs []db.Job) ([]search.JobDocument, []int64, error) {
+	ix := b
+	// Resolve role-cluster counts (and geography for clusters with more than one open row)
+	// in two queries scoped to the whole wave, not one round trip per job.
 	slugs := make([]string, 0, len(jobs))
 	prints := make([]string, 0, len(jobs))
 	seen := map[clusterKey]struct{}{}
@@ -63,33 +116,32 @@ func (ix searchIndexer) IndexBatch(ctx context.Context, jobs []db.Job) error {
 			log.Printf("search-drain: role-cluster counts for wave: %v", err)
 		} else {
 			for _, r := range rows {
-				counts[clusterKey{r.CompanySlug, r.RoleFingerprint.String}] = r
+				counts[clusterKey{r.CompanySlug, r.RoleFingerprint}] = r
 			}
 		}
 	}
 
 	// Geography is asked for EVERY job in the wave, keyed by id. There is no cheap
-	// pre-filter for "this row represents nobody" the way mass_count was for a singleton
-	// cluster — and wanting one was the hazard: the gate it fed had to default to asking,
-	// because skipping the merge is destructive (the push replaces the stored union) rather
-	// than conservative. Asking unconditionally deletes that reasoning. A row that
-	// represents nobody answers with its own geography, so merging it is a no-op.
+	// pre-filter for a row that represents nobody, and skipping the merge is destructive
+	// (the push replaces the stored union). Such a row answers with its own geography, so
+	// merging it is a no-op.
 	geoIDs := make([]int64, 0, len(jobs))
 	for _, job := range jobs {
 		geoIDs = append(geoIDs, job.ID)
 	}
 	geo := map[int64]db.DuplicateClosureGeoForRow{}
 	if len(geoIDs) > 0 {
-		rows, err := ix.q.DuplicateClosureGeoFor(ctx, geoIDs)
+		rows, err := ix.q.DuplicateClosureGeoFor(ctx, db.DuplicateClosureGeoForParams{
+			OwnerIds:    geoIDs,
+			Aggregators: sources.TaxonomyAggregatorProviders(),
+		})
 		if err != nil {
-			// Not a degradation this wave may absorb, unlike the counts above. The push
-			// is a field-level update and countries/regions/cities are always in the
-			// payload, so a document built without the closure union does not merely
-			// fail to widen a collapsed multi-city role — it OVERWRITES the widened
-			// values already indexed with the canon's own (see
-			// search.JobDocument.MergeClosureGeography). Skip the wave; the lease
-			// expires and a later run reads the geography again.
-			return fmt.Errorf("%w: duplicate-closure geography for wave: %v",
+			// Not a degradation this wave may absorb, unlike the counts above. The push is
+			// a field-level update, so a document built without the closure union
+			// OVERWRITES the widened values already indexed with the canon's own (see
+			// search.JobDocument.MergeClosureGeography). Skip the wave; the lease expires
+			// and a later run reads the geography again.
+			return nil, nil, fmt.Errorf("%w: duplicate-closure geography for wave: %v",
 				searchdrain.ErrSkipWave, err)
 		}
 		for _, r := range rows {
@@ -97,47 +149,102 @@ func (ix searchIndexer) IndexBatch(ctx context.Context, jobs []db.Job) error {
 		}
 	}
 
+	// The application forms' question counts. A first-time document would go without one
+	// until something queued it again, so a failed read skips the wave like the read
+	// above, and the lease brings it back.
+	questions, err := applyform.QuestionCounts(ctx, ix.q, geoIDs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: apply-form question counts for wave: %v", searchdrain.ErrSkipWave, err)
+	}
+
+	// Which jobs a paid campaign serves right now. Same skip as above: a document built
+	// without it would drop a live ad until something queued the job again.
+	now := time.Now()
+	serving, err := search.ServingCampaigns(ctx, ix.q, geoIDs, now)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: sponsored campaigns for wave: %w", searchdrain.ErrSkipWave, err)
+	}
+
 	docs := make([]search.JobDocument, 0, len(jobs))
+	var withheld []int64
 	for _, job := range jobs {
-		// A job whose category neither the title dictionary nor the LLM ever resolved AND
-		// whose is_tech is not confidently true (search.CategoryUnresolved), or one with no
-		// posting body at all (search.DescriptionMissing), never enters the index — see
-		// cmd/reindex's splitJobs for the same rules applied to the full-rebuild path. This
-		// skips rather than deletes: if the row is a rare pre-existing index entry from
-		// before these rules existed, it goes stale here the same way a closed job's does
-		// between drain waves (internal/search/searchdrain/AGENTS.md) — the next full
-		// reindex swap is the reconciler for both.
-		if search.CategoryUnresolved(job) || search.DescriptionMissing(job) {
+		// A job search withholds (no resolved category, no posting body, or a source that
+		// stopped showing it; search.Withheld) never enters the index; cmd/reindex's
+		// splitJobs applies the same predicate. IndexBatch hides one already indexed.
+		if search.Withheld(job, now, unseenWindows) {
+			withheld = append(withheld, job.ID)
 			continue
 		}
-		doc, err := search.FromJob(job)
+		doc, err := search.FromJob(job, sourceTypeOf(job.Source))
 		if err != nil {
-			return fmt.Errorf("build document (job %d): %w", job.ID, err)
+			return nil, nil, fmt.Errorf("build document (job %d): %w", job.ID, err)
 		}
+		doc.AttachApplyQuestions(questions)
+		doc.AttachSponsored(serving)
 		repost, mass := int64(1), int64(1)
 		if job.RoleFingerprint.Valid && job.RoleFingerprint.String != "" {
 			if c, ok := counts[clusterKey{job.CompanySlug, job.RoleFingerprint.String}]; ok {
 				repost, mass = c.RepostCount, c.MassCount
 			}
 		}
-		reality := jobview.ClassifyReality(job, time.Now(), int(repost), int(mass))
+		reality := jobview.ClassifyReality(job, now, int(repost), int(mass))
 		doc.Reality = &reality
 		if g, ok := geo[job.ID]; ok {
-			doc.MergeClosureGeography(g.Countries, g.Regions, g.Cities)
+			doc.MergeClosureGeography(jobview.ClosureGeo{Countries: g.Countries, Regions: g.Regions, Cities: g.Cities, Metros: g.Metros})
 		}
 		docs = append(docs, doc)
 	}
-	return ix.client.IndexJobs(ctx, docs)
+	return docs, withheld, nil
 }
 
-// facetDeleter adapts the search client to searchdrain.Deleter.
-//
-// Unlike searchIndexer it needs no queries: a removal is identified by primary key alone,
-// and by the time an entry drains its job row is often gone (cmd/prune hard-deletes).
+// facetDeleter rechecks current state before changing index visibility. Missing
+// and private rows are removed; closed and duplicate rows retain their content.
 type facetDeleter struct {
 	client *search.Client
+	q      *db.Queries
+	mirror *facetdMirror // nil when FACETD_URL is unset
 }
 
-func (d facetDeleter) DeleteBatch(ctx context.Context, jobIDs []int64) error {
-	return d.client.DeleteJobs(ctx, jobIDs)
+func (d facetDeleter) DeleteBatch(ctx context.Context, jobIDs []int64) (searchdrain.Wait, error) {
+	rows, err := d.q.PrepareSearchDeletions(ctx, jobIDs)
+	if err != nil {
+		return nil, fmt.Errorf("%w: prepare removals: %w", searchdrain.ErrSkipWave, err)
+	}
+	var closed, duplicates, removed []int64
+	for _, row := range rows {
+		if row.HardDelete {
+			removed = append(removed, row.JobID)
+		} else {
+			if row.IsClosed {
+				closed = append(closed, row.JobID)
+			}
+			if row.IsDuplicate {
+				duplicates = append(duplicates, row.JobID)
+			}
+		}
+	}
+	mark, remove := d.client.Async(), d.client.Async()
+	if err := mark.CloseJobs(ctx, closed); err != nil {
+		return nil, markErr(err)
+	}
+	if err := mark.MarkDuplicateJobs(ctx, duplicates); err != nil {
+		return nil, markErr(err)
+	}
+	if err := remove.DeleteJobs(ctx, removed); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		if err := mark.Wait(ctx); err != nil {
+			return markErr(err)
+		}
+		if err := remove.Wait(ctx); err != nil {
+			return err
+		}
+		d.mirror.Apply(ctx, search.FacetdWrite{Close: closed, Duplicate: duplicates, Delete: removed})
+		return nil
+	}, nil
+}
+
+func markErr(err error) error {
+	return fmt.Errorf("%w: update visibility markers: %w", searchdrain.ErrSkipWave, err)
 }

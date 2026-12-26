@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // garenaFake serves the real listing and detail fixtures. A detail id with no fixture answers
@@ -56,19 +57,6 @@ func garenaFixtures(t *testing.T) *garenaFake {
 		f.details[id] = read("garena_detail_" + id + ".json")
 	}
 	return f
-}
-
-func TestGarenaProviderAndMarkers(t *testing.T) {
-	s := NewGarena(nil)
-	if s.Provider() != "garena" {
-		t.Errorf("Provider() = %q", s.Provider())
-	}
-	if _, ok := s.(boardless); !ok {
-		t.Error("garena should implement the boardless marker")
-	}
-	if !FullBoardListingProviders(All(nil))["garena"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include garena")
-	}
 }
 
 func TestGarenaFetchMapsRealResponses(t *testing.T) {

@@ -2,17 +2,17 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/inbox"
-	"github.com/dunsin2018/HireMe/internal/application/mailclassify"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/application/inbox"
+	"github.com/strelov1/freehire/internal/application/mailclassify"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // mailStore is an in-memory inbox.Queries. The tools are exercised through the
@@ -46,7 +46,7 @@ func (m *mailStore) GetEmail(context.Context, db.GetEmailParams) (db.GetEmailRow
 func (m *mailStore) GetInterviewInvitation(context.Context, db.GetInterviewInvitationParams) (db.GetInterviewInvitationRow, error) {
 	return db.GetInterviewInvitationRow{}, pgx.ErrNoRows
 }
-func (m *mailStore) GetJobIDBySlug(context.Context, string) (int64, error) {
+func (m *mailStore) GetJobIDBySlug(context.Context, db.GetJobIDBySlugParams) (int64, error) {
 	return 42, nil
 }
 func (m *mailStore) AgentTriageEmail(context.Context, db.AgentTriageEmailParams) (int64, error) {

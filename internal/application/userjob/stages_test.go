@@ -3,11 +3,11 @@ package userjob
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/silence"
+	"github.com/strelov1/freehire/internal/job/silence"
 )
 
 func TestStagesOrder(t *testing.T) {
-	want := []string{"preparing", "applied", "screening", "responded", "interview", "offer", "accepted", "rejected", "withdrawn", "expired"}
+	want := []Stage{"preparing", "applied", "screening", "responded", "interview", "offer", "accepted", "rejected", "withdrawn", "expired"}
 	if len(Stages) != len(want) {
 		t.Fatalf("len(Stages) = %d, want %d", len(Stages), len(want))
 	}

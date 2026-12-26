@@ -1,12 +1,19 @@
 import { describe, it, expect } from 'vitest';
+import { collectionSlugs } from './collections';
 import {
   SITEMAP_CHUNK,
   STATIC_PATHS,
+  atsPagePaths,
   collectionPaths,
+  comparePaths,
   contributorPaths,
   blogPaths,
+  eventSitemapPaths,
   roleLandingPaths,
   skillGlossaryPaths,
+  retryableSitemap,
+  urlsetXml,
+  xmlResponse,
 } from './sitemap';
 
 describe('sitemap static paths', () => {
@@ -22,8 +29,11 @@ describe('sitemap static paths', () => {
       '/open',
       '/trends',
       '/docs/api',
+      '/docs/api/data',
+      '/jobs-api',
       '/agents',
       '/cli',
+      '/mcp',
       '/chatgpt',
       '/roast',
       '/contribute',
@@ -39,9 +49,13 @@ describe('sitemap static paths', () => {
   });
 
   it('includes the feature landings', () => {
+    expect(STATIC_PATHS).toContain('/app');
     expect(STATIC_PATHS).toContain('/features/inbox');
     expect(STATIC_PATHS).toContain('/features/referrals');
     expect(STATIC_PATHS).toContain('/features/tailor');
+    expect(STATIC_PATHS).toContain('/features/interview-buddies');
+    expect(STATIC_PATHS).toContain('/features/matches');
+    expect(STATIC_PATHS).not.toContain('/matches');
   });
 
   // /referrals now answers with a 301 to its new home. Listing a redirect in the
@@ -78,7 +92,40 @@ describe('collectionPaths', () => {
     const paths = collectionPaths();
     expect(paths).toContain('/collections/yc'); // company collection
     expect(paths).toContain('/collections/remote-worldwide'); // filter collection
+    expect(paths).toContain('/collections/group/languages'); // hub section
     expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it('leaves out a landing its page keeps out of search results', () => {
+    expect(collectionSlugs()).toContain('talent-networks');
+    expect(collectionPaths()).not.toContain('/collections/talent-networks');
+  });
+});
+
+describe('comparePaths', () => {
+  it('lists the comparison hub and one page per compared product', () => {
+    const paths = comparePaths();
+    expect(paths[0]).toBe('/compare');
+    expect(paths).toContain('/compare/hiring-cafe');
+    expect(paths).toContain('/compare/simpleapply');
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it('stays out of the static paths, so no page is listed twice', () => {
+    for (const path of comparePaths()) expect(STATIC_PATHS).not.toContain(path);
+  });
+});
+
+describe('atsPagePaths', () => {
+  it('lists one page per applicant tracking system, under /sources', () => {
+    const paths = atsPagePaths();
+    expect(paths).toContain('/sources/greenhouse');
+    expect(paths).toContain('/sources/smartrecruiters');
+    expect(new Set(paths).size).toBe(paths.length);
+  });
+
+  it('stays out of the static paths, so no page is listed twice', () => {
+    for (const path of atsPagePaths()) expect(STATIC_PATHS).not.toContain(path);
   });
 });
 
@@ -88,8 +135,7 @@ describe('contributorPaths', () => {
   it('maps every shown contributor to their /contributors/:login profile path', () => {
     const paths = contributorPaths();
 
-    // The committed snapshot is empty at launch, so no profile pages exist yet.
-    expect(paths).toEqual([]);
+    expect(paths).toContain('/contributors/strelov1');
     expect(new Set(paths).size).toBe(paths.length);
   });
 
@@ -145,11 +191,7 @@ describe('SITEMAP_CHUNK', () => {
 
 describe('skillGlossaryPaths', () => {
   it('lists the index and one page per described skill', () => {
-    expect(skillGlossaryPaths(['dbt', 'kubernetes'])).toEqual([
-      '/skills',
-      '/skills/dbt',
-      '/skills/kubernetes',
-    ]);
+    expect(skillGlossaryPaths(['dbt', 'kubernetes'])).toEqual(['/skills', '/skills/dbt', '/skills/kubernetes']);
   });
 
   // The route 404s on a skill with no description, so listing every canonical would
@@ -157,5 +199,59 @@ describe('skillGlossaryPaths', () => {
   // that reason — the caller reads it from the same catalog the route does.
   it('lists nothing but the index when nothing is described', () => {
     expect(skillGlossaryPaths([])).toEqual(['/skills']);
+  });
+});
+
+describe('retryableSitemap', () => {
+  const apiError = (status: number, message: string) => Object.assign(new Error(message), { name: 'ApiError', status });
+
+  it('answers a busy search engine as an uncached 503 a crawler retries', async () => {
+    const res = await retryableSitemap(() => Promise.reject(apiError(503, 'search is busy, try again shortly')));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('10');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  // `call()` in #lib/api mints this 504 when the SSR deadline passes before the answer does.
+  it('answers an API call past the SSR deadline as the same uncached 503', async () => {
+    const res = await retryableSitemap(() => Promise.reject(apiError(504, 'The API did not answer within 10000ms')));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('retry-after')).toBe('10');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  // The same deadline can pass while the body is still being read, which is after `call()`
+  // has translated anything: it surfaces as AbortSignal.timeout's own rejection.
+  it('answers a body cut off by the SSR deadline the same way', async () => {
+    const timeout = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    const res = await retryableSitemap(() => Promise.reject(timeout));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('rethrows any other failure so it is reported', async () => {
+    const err = apiError(503, 'search is not available');
+    await expect(retryableSitemap(() => Promise.reject(err))).rejects.toBe(err);
+  });
+
+  it('passes a built sitemap through', async () => {
+    const res = await retryableSitemap(async () => xmlResponse(urlsetXml([])));
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('eventSitemapPaths', () => {
+  // Undated: the API's time is the last crawl, not a content change.
+  it('lists the landings and every event, undated', () => {
+    expect(eventSitemapPaths(['/events/hackathons'], ['a', 'b'])).toEqual([
+      { path: '/events/hackathons' },
+      { path: '/events/a' },
+      { path: '/events/b' },
+    ]);
+  });
+
+  // No events is still a section worth listing.
+  it('keeps the landings when nothing is open', () => {
+    expect(eventSitemapPaths(['/events/ctf'], [])).toEqual([{ path: '/events/ctf' }]);
   });
 });

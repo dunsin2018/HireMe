@@ -2,16 +2,11 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
-)
 
-func TestWorkableMarketplaceProvider(t *testing.T) {
-	if got := NewWorkableMarketplace(nil).Provider(); got != "workablemarketplace" {
-		t.Errorf("Provider() = %q, want %q", got, "workablemarketplace")
-	}
-}
+	"github.com/strelov1/freehire/internal/platform/json"
+)
 
 func TestWorkableMarketplaceFetch(t *testing.T) {
 	fake := &fakeHTTP{body: `{

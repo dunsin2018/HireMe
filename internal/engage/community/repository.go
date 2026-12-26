@@ -3,14 +3,13 @@ package community
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgconv"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
 // Compile-time proof that QueriesRepository satisfies both ports.
@@ -68,7 +67,7 @@ func (r *QueriesRepository) InsertThread(ctx context.Context, subjectType, subje
 	return Thread{
 		ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 		AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-		ReplyCount: row.ReplyCount, Status: row.Status, CreatedAt: row.CreatedAt.Time,
+		ReplyCount: row.ReplyCount, Status: Status(row.Status), CreatedAt: row.CreatedAt.Time,
 	}, nil
 }
 
@@ -83,7 +82,7 @@ func (r *QueriesRepository) GetThread(ctx context.Context, id int64) (Thread, er
 	return Thread{
 		ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 		AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-		AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: row.Status,
+		AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: Status(row.Status),
 		CreatedAt: row.CreatedAt.Time,
 	}, nil
 }
@@ -101,7 +100,7 @@ func (r *QueriesRepository) ListOpenThreads(ctx context.Context, subjectType, su
 			out[i] = Thread{
 				ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 				AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-				AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: row.Status,
+				AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: Status(row.Status),
 				CreatedAt: row.CreatedAt.Time,
 			}
 		}
@@ -119,7 +118,7 @@ func (r *QueriesRepository) ListOpenThreads(ctx context.Context, subjectType, su
 		out[i] = Thread{
 			ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 			AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-			AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: row.Status,
+			AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: Status(row.Status),
 			CreatedAt: row.CreatedAt.Time,
 		}
 	}
@@ -138,7 +137,7 @@ func (r *QueriesRepository) ListRecentOpenThreads(ctx context.Context, cur Curso
 				Thread: Thread{
 					ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 					AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-					AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: row.Status,
+					AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: Status(row.Status),
 					CreatedAt: row.CreatedAt.Time,
 				},
 				SubjectTitle: row.SubjectTitle, SubjectCompany: row.SubjectCompany,
@@ -158,7 +157,7 @@ func (r *QueriesRepository) ListRecentOpenThreads(ctx context.Context, cur Curso
 			Thread: Thread{
 				ID: row.ID, SubjectType: row.SubjectType, SubjectRef: row.SubjectRef,
 				AnchorPath: pgconv.TextString(row.AnchorPath), Title: row.Title, Body: row.Body,
-				AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: row.Status,
+				AuthorHandle: pgconv.TextString(row.AuthorHandle), ReplyCount: row.ReplyCount, Status: Status(row.Status),
 				CreatedAt: row.CreatedAt.Time,
 			},
 			SubjectTitle: row.SubjectTitle, SubjectCompany: row.SubjectCompany,
@@ -235,25 +234,13 @@ func (r *QueriesRepository) ListReplies(ctx context.Context, threadID int64, cur
 	return out, nil
 }
 
-func (r *QueriesRepository) CountRecentThreads(ctx context.Context, userID int64, since time.Time) (int64, error) {
-	return r.q.CountRecentThreadsByUser(ctx, db.CountRecentThreadsByUserParams{
-		AuthorUserID: pgtype.Int8{Int64: userID, Valid: true}, CreatedAt: pgconv.Timestamptz(&since),
-	})
-}
-
-func (r *QueriesRepository) CountRecentReplies(ctx context.Context, userID int64, since time.Time) (int64, error) {
-	return r.q.CountRecentRepliesByUser(ctx, db.CountRecentRepliesByUserParams{
-		AuthorUserID: pgtype.Int8{Int64: userID, Valid: true}, CreatedAt: pgconv.Timestamptz(&since),
-	})
-}
-
-// SubjectExists reports whether slug names an existing company or job.
-func (r *QueriesRepository) SubjectExists(ctx context.Context, subjectType, slug string) (bool, error) {
+// SubjectExists reports whether slug names an existing company or a job userID may see.
+func (r *QueriesRepository) SubjectExists(ctx context.Context, userID int64, subjectType, slug string) (bool, error) {
 	switch subjectType {
 	case SubjectCompany:
 		return r.q.CompanyExists(ctx, slug)
 	case SubjectJob:
-		_, err := r.q.GetJobIDBySlug(ctx, slug)
+		_, err := r.q.GetJobIDBySlug(ctx, db.GetJobIDBySlugParams{PublicSlug: slug, CallerID: userID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil

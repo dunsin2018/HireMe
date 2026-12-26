@@ -5,6 +5,7 @@ import {
   consumeReauthDraft,
   forgetRecentAuthExpiry,
   recentAuthExpiry,
+  rememberRecentAuthExpiry,
 } from './recentAuth';
 
 // Confirming through a provider is a full-page navigation, so whatever the member had
@@ -14,7 +15,7 @@ import {
 
 const { exchange } = vi.hoisted(() => ({ exchange: vi.fn() }));
 
-vi.mock('$lib/api', () => ({
+vi.mock('#lib/api.js', () => ({
   api: { exchangeOAuthReauthentication: exchange },
 }));
 
@@ -54,12 +55,12 @@ afterEach(() => {
   delete globalThis.window;
 });
 
-const DRAFT_KEY = 'hireme.reauth.draft';
-const VERIFIER_KEY = 'hireme.reauth.verifier';
+const DRAFT_KEY = 'HireMe.reauth.draft';
+const VERIFIER_KEY = 'HireMe.reauth.verifier';
 
 describe('beginProviderReauthentication', () => {
   it('stores the draft beside the verifier so the pending action survives the trip', async () => {
-    await beginProviderReauthentication('google', '/my/api-keys', {
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'CI bot',
       days: 30,
@@ -81,7 +82,7 @@ describe('beginProviderReauthentication', () => {
     // the member confirms from an unrelated surface.
     storage.setItem(DRAFT_KEY, JSON.stringify({ surface: 'create-api-key', name: 'old', days: 0 }));
 
-    await beginProviderReauthentication('google', '/my/security');
+    await beginProviderReauthentication('google', '/my/account');
 
     expect(storage.getItem(DRAFT_KEY)).toBeNull();
   });
@@ -89,7 +90,7 @@ describe('beginProviderReauthentication', () => {
 
 describe('consumeReauthDraft', () => {
   it('returns the stored draft and removes it', async () => {
-    await beginProviderReauthentication('google', '/my/api-keys', {
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'CI bot',
       days: 0,
@@ -106,7 +107,7 @@ describe('consumeReauthDraft', () => {
   });
 
   it('returns null on a second call, so a later visit does not reopen the dialog', async () => {
-    await beginProviderReauthentication('google', '/my/api-keys', { surface: 'delete-account' });
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', { surface: 'delete-account' });
     consumeReauthDraft('delete-account');
 
     expect(consumeReauthDraft('delete-account')).toBeNull();
@@ -115,7 +116,7 @@ describe('consumeReauthDraft', () => {
   it('carries which key a revocation was about', async () => {
     // Without this the member confirms, comes back to a closed dialog, and has to find the
     // key again — the silent loss the transport exists to prevent, one surface short.
-    await beginProviderReauthentication('google', '/my/api-keys', {
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', {
       surface: 'revoke-api-key',
       keyId: 7,
     });
@@ -133,7 +134,7 @@ describe('consumeReauthDraft', () => {
     // Two surfaces on one route both consume on mount. Without the tag the first to run
     // swallows a draft it does not recognise and the one it belongs to never sees it —
     // a silent loss, which is the failure this whole change exists to end.
-    await beginProviderReauthentication('google', '/my/security', { surface: 'delete-account' });
+    await beginProviderReauthentication('google', '/my/account', { surface: 'delete-account' });
 
     expect(consumeReauthDraft('create-api-key')).toBeNull();
     expect(consumeReauthDraft('delete-account')).toEqual({ surface: 'delete-account' });
@@ -151,20 +152,14 @@ describe('consumeReauthDraft', () => {
     // restored value goes straight into an input, so its fields have to be checked.
     // `scope` is deliberately valid here so the bad `name`/`days` are what trip the
     // rejection, not a missing field masking whether those checks still run at all.
-    storage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({ surface: 'create-api-key', name: {}, days: 'x', scope: '' }),
-    );
+    storage.setItem(DRAFT_KEY, JSON.stringify({ surface: 'create-api-key', name: {}, days: 'x', scope: '' }));
 
     expect(consumeReauthDraft('create-api-key')).toBeNull();
     expect(storage.getItem(DRAFT_KEY)).toBeNull();
   });
 
   it('refuses a draft whose scope is not a string', () => {
-    storage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({ surface: 'create-api-key', name: 'CI bot', days: 30, scope: 42 }),
-    );
+    storage.setItem(DRAFT_KEY, JSON.stringify({ surface: 'create-api-key', name: 'CI bot', days: 30, scope: 42 }));
 
     expect(consumeReauthDraft('create-api-key')).toBeNull();
     expect(storage.getItem(DRAFT_KEY)).toBeNull();
@@ -177,16 +172,14 @@ describe('consumeReauthDraft', () => {
 
 describe('completeProviderReauthentication', () => {
   it('leaves the draft for the returning surface to consume', async () => {
-    await beginProviderReauthentication('google', '/my/api-keys', {
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'CI bot',
       days: 90,
       scope: '',
     });
 
-    await expect(completeProviderReauthentication('code-from-provider')).resolves.toBe(
-      '/my/api-keys',
-    );
+    await expect(completeProviderReauthentication('code-from-provider')).resolves.toBe('/my/integrations/api-keys');
     expect(consumeReauthDraft('create-api-key')).toEqual({
       surface: 'create-api-key',
       name: 'CI bot',
@@ -195,8 +188,17 @@ describe('completeProviderReauthentication', () => {
     });
   });
 
+  // A tab opened before API keys moved under Integrations stored the old path; it must
+  // still come back to the API keys, not fall through to Security.
+  it('sends a return stored under the old API-keys path to its new home', async () => {
+    sessionStorage.setItem('HireMe.reauth.verifier', 'verifier');
+    sessionStorage.setItem('HireMe.reauth.return', '/my/api-keys');
+
+    await expect(completeProviderReauthentication('code-from-provider')).resolves.toBe('/my/integrations/api-keys');
+  });
+
   it('discards the draft when the exchange fails, leaving nothing to reopen later', async () => {
-    await beginProviderReauthentication('google', '/my/api-keys', {
+    await beginProviderReauthentication('google', '/my/integrations/api-keys', {
       surface: 'create-api-key',
       name: 'CI bot',
       days: 0,
@@ -235,6 +237,14 @@ describe('without usable storage', () => {
     delete globalThis.sessionStorage;
 
     expect(consumeReauthDraft('create-api-key')).toBeNull();
+  });
+
+  it('still returns a confirmed expiry when storage refuses the write', () => {
+    // The proof cookie is already set: a full or blocked storage must not undo it.
+    // @ts-expect-error - the browser has no usable storage
+    delete globalThis.sessionStorage;
+
+    expect(rememberRecentAuthExpiry('2099-01-01T00:00:00Z')?.toISOString()).toBe('2099-01-01T00:00:00.000Z');
   });
 
   it('forgets the expiry during SSR instead of throwing', () => {
@@ -278,7 +288,7 @@ describe('without usable storage', () => {
       removeItem() {},
     };
 
-    await expect(beginProviderReauthentication('google', '/my/api-keys')).rejects.toThrow();
+    await expect(beginProviderReauthentication('google', '/my/integrations/api-keys')).rejects.toThrow();
     expect(assign).not.toHaveBeenCalled();
   });
 });
@@ -288,7 +298,7 @@ describe('without usable storage', () => {
 describe('recentAuthExpiry', () => {
   it("records the server's own expiry rather than a locally guessed lifetime", async () => {
     exchange.mockResolvedValue('2099-01-01T00:10:00.000Z');
-    await beginProviderReauthentication('google', '/my/api-keys');
+    await beginProviderReauthentication('google', '/my/integrations/api-keys');
 
     await completeProviderReauthentication('code-from-provider');
 
@@ -301,7 +311,7 @@ describe('recentAuthExpiry', () => {
 
   it('reports nothing once the recorded expiry has passed', async () => {
     exchange.mockResolvedValue('2000-01-01T00:00:00.000Z');
-    await beginProviderReauthentication('google', '/my/api-keys');
+    await beginProviderReauthentication('google', '/my/integrations/api-keys');
     await completeProviderReauthentication('code-from-provider');
 
     expect(recentAuthExpiry()).toBeNull();
@@ -309,7 +319,7 @@ describe('recentAuthExpiry', () => {
 
   it('forgets the expiry when the server overrules the hint with a 428', async () => {
     exchange.mockResolvedValue('2099-01-01T00:10:00.000Z');
-    await beginProviderReauthentication('google', '/my/api-keys');
+    await beginProviderReauthentication('google', '/my/integrations/api-keys');
     await completeProviderReauthentication('code-from-provider');
 
     forgetRecentAuthExpiry();
@@ -319,7 +329,7 @@ describe('recentAuthExpiry', () => {
 
   it('reports nothing when the recorded value is not a readable date', async () => {
     exchange.mockResolvedValue('not a timestamp');
-    await beginProviderReauthentication('google', '/my/api-keys');
+    await beginProviderReauthentication('google', '/my/integrations/api-keys');
     await completeProviderReauthentication('code-from-provider');
 
     expect(recentAuthExpiry()).toBeNull();

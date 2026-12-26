@@ -5,7 +5,7 @@
   import NoticeDialog from '../../src/notice-dialog.svelte';
 
   let {
-    title = 'A new version of hireme is available',
+    title = 'A new version of freehire is available',
     description,
     confirmLabel = 'OK',
   }: { title?: string; description?: string; confirmLabel?: string } = $props();

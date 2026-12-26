@@ -1,33 +1,41 @@
 # Speech to text
 
 ## Scope
-`internal/ai/speech` — one method that turns recorded audio into text, and nothing else.
+
+`internal/ai/speech` supplies the assistant’s audio.
 Its HTTP surface is `internal/api/handler/speech.go`; the microphone that feeds it is
 `web/src/lib/assistant/VoiceInput.svelte`.
 
-## Dark since 2026-08-22 — the gateway moved out from under it
+## ElevenLabs for interview rehearsals
 
-Audio is **not served** right now, and the reason is not in this package. The
-OpenAI-compatible gateway both this and voice mode depend on is being replaced
-(`provision/bifrost/` in hireme-ops). The replacement exposes
-`/v1/audio/transcriptions` and `/v1/realtime/client_secrets`, but neither has ever
-been called against it: the key pool behind it carries no OpenAI credential, which
-makes those routes unproven rather than known-good.
+Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` on the API server to offer ElevenLabs in
+job-bound rehearsal sessions. The browser uses the same interview chat and shows the
+transcribed recording as an editable draft. When enabled, playback synthesizes the latest
+stored interviewer reply. Both audio operations use cookie authentication and draw from the
+existing paid dictation allowance. The audio provider receives the recording or the reply text.
+The chat context and model calls stay on the assistant's existing path.
 
-Nothing here was deleted or edited to achieve that — the off switch was already the
-design. `STT_MODEL` unset means `New` returns nil, the handler answers 501, and the
-same holds for `internal/api/realtime`. What was added is a matching switch in the SPA
-(`web/src/lib/assistant/audioAvailability.ts`, `AUDIO_ENABLED`), because without it the
-microphone renders, records, fails once and only then latches away — a worse first
-impression than no microphone.
+## Served again since 2026-10-23
 
-**To bring it back:** give the gateway an audio-capable credential, exercise both routes
-against it, then set `STT_MODEL` (and the Realtime config) and flip `AUDIO_ENABLED`. One
-wire-shape difference is already known and will bite: that gateway wants
-`session.model` as `provider/model` on the client-secret route, which is not the shape
-sent today.
+Audio went dark on 2026-08-22, when the OpenAI-compatible gateway this depends on was
+replaced (`provision/bifrost/` in freehire-ops) and its audio routes were unproven. On
+2026-10-23 `/v1/audio/transcriptions` was exercised against that gateway with the
+production `STT_MODEL` and the service credential this package uses, and transcribed
+correctly — so the SPA's `DICTATION_ENABLED`
+(`web/src/lib/assistant/audioAvailability.ts`) is on again.
+
+Voice mode (`VOICE_CALL_ENABLED`) came back the same day, but needed the gateway
+patched first: Bifrost terminates the call's WebRTC media and advertised its Docker
+container's address as the only ICE candidate, so no browser could connect. See
+`provision/bifrost/WEBRTC-PATCH.md` in freehire-ops.
+
+The server-side switch is unchanged: `STT_MODEL` unset means `New` returns nil and the
+handler answers 501. The SPA flag exists because without it the microphone renders,
+records, fails once and only then latches away — a worse first impression than no
+microphone.
 
 ## Always true
+
 - **It is not part of `internal/platform/llm`.** That package is built on langchaingo, which
   models chat completions and has no audio surface; a multipart audio POST bolted onto
   it would reach around the abstraction it exists to provide. What the two DO share is
@@ -49,6 +57,7 @@ sent today.
   the API did nothing wrong and has no remedy.
 
 ## The filename is not the client's
+
 The gateway identifies the container by file extension, so a name has to travel — but
 not the one the browser sent. Go's `multipart.Writer` escapes quotes in a filename and
 **not CRLF**, so a crafted name would inject header lines into the request this server
@@ -58,17 +67,23 @@ container to the browser's preference list in `dictation.ts` without adding it h
 a 400 the caller cannot explain.
 
 ## What bounds the spend
-Transcription is billed per minute of audio, and a turn is not metered
-(`internal/ai/plan` meters it: one dictation allowance per accepted recording, returned when nothing usable comes back). Three things stand in for that,
-none of which depends on metering landing first:
 
-- a per-**caller** rate limit (`transcriptionsPerHour`), keyed on the user rather than
-  the address, because an IP key is lifted by any rotating proxy pool;
+Transcription is billed per minute of audio. `internal/ai/plan` meters it: one dictation
+allowance per accepted recording (`FeatureDictation`), returned when nothing usable comes
+back. That allowance is what bounds a caller's volume, with two gaps: an empty
+transcription is released only after the billed upstream call, so repeated silent recordings
+cost without spending it, and the meter fails open when its counter cannot be read. There is **no inbound HTTP quota**
+on this path: #4160 moved request quotas to the operations gateway in the private
+`freehire-ops`, which routes `/api/v1/speech/transcriptions` with the assistant and
+exempts it, leaving the cost to the allowance (this package's `transcriptionsPerHour`
+went with that change). Two limits bound a single recording:
+
 - a 2 MiB body cap enforced on the bytes read, not on the size the client declares;
 - a client-side recording ceiling (`MAX_RECORDING_MS`) well under that cap, so the cap
   is a backstop rather than something a caller discovers after they finish speaking.
 
 ## Limitations
+
 - One request per recording: no streaming, no partial results. A caller sees nothing
   until they stop talking.
 - No language hint is sent. Whisper detects it, which is why the browser's

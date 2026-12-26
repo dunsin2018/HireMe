@@ -1,20 +1,22 @@
 <script lang="ts">
+  import { Mail } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { browser } from '$app/environment';
+  import { browser } from '$app/env';
   import { page } from '$app/state';
-  import { api } from '$lib/api';
-  import type { CatalogueMember } from '$lib/generated/contracts';
-  import { Paginator } from '$lib/paginated.svelte';
-  import { pageCount, pageOffset } from '$lib/pagination';
-  import { TalentFilterStore } from '$lib/talentFilters';
-  import { syncOnNavigation } from '$lib/urlSynced.svelte';
-  import { talentFiltersToParams } from '$lib/talentFacetModel';
-  import type { Slice } from '$lib/api';
+  import { api } from '#lib/api.js';
+  import type { CatalogueMember } from '#lib/generated/contracts.js';
+  import { Paginator } from '#lib/paginated.svelte.js';
+  import { pageCount, pageOffset } from '#lib/pagination.js';
+  import { TalentFilterStore } from '#lib/talentFilters.js';
+  import { syncOnNavigation } from '#lib/urlSynced.svelte.js';
+  import { talentFiltersToParams } from '#lib/talentFacetModel.js';
+  import type { Slice } from '#lib/api.js';
   import ListToolbar from './ListToolbar.svelte';
   import Pagination from './Pagination.svelte';
   import States from './States.svelte';
   import TalentCard from './TalentCard.svelte';
   import TalentJoinButton from './TalentJoinButton.svelte';
+  import { Button } from '#lib/ui/index.js';
   import TalentFilterModal from './filters/TalentFilterModal.svelte';
   import TalentFilterSummary from './filters/TalentFilterSummary.svelte';
 
@@ -28,12 +30,15 @@
   // filter changes reload the list client-side off `applied`. Getting that wrong is not
   // subtle: the address bar would change and the list would not.
 
-  let {
-    initial,
-    currentPage,
-  }: { initial: Slice<CatalogueMember>; currentPage: number } = $props();
+  let { initial, currentPage }: { initial: Slice<CatalogueMember>; currentPage: number } = $props();
 
-  const filters = new TalentFilterStore(page.url.searchParams);
+  // The recruiter side of the catalogue — seeing who is behind a card — is not built
+  // yet, so asking for it is a mail to a person rather than a form with nowhere to land.
+  const recruiterAccessHref = `mailto:team@hiremetoday.ca?subject=${encodeURIComponent(
+    'Talent Network: recruiter access request',
+  )}&body=${encodeURIComponent('Company:\nRoles I am hiring for:\n')}`;
+
+  const filters = new TalentFilterStore(new URLSearchParams(page.url.search));
 
   const makePaginator = () =>
     new Paginator<CatalogueMember>((limit, offset) => {
@@ -116,7 +121,7 @@
     <!-- `top-20` is the site header's own `h-14` plus 24px of air, matching the companies
          sidebar: at `top-6` the opaque sticky header covers the card's first rows. -->
     <div
-      class="sticky top-20 max-h-[calc(100vh-6.5rem)] overflow-y-auto rounded-xl border border-border bg-card p-4"
+      class="sticky top-header-air max-h-[calc(100vh-6.5rem)] overflow-y-auto rounded-xl border border-border bg-card p-4"
     >
       <TalentFilterSummary store={filters} onOpen={() => (modalOpen = true)} />
     </div>
@@ -125,7 +130,13 @@
   <div class="min-w-0 flex-1">
     <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-2xl font-semibold tracking-tight">Talent Network</h1>
-      <TalentJoinButton />
+      <div class="flex flex-wrap items-center gap-2">
+        <Button variant="outline" href={recruiterAccessHref}>
+          <Mail class="size-4" aria-hidden="true" />
+          Hiring? Request access
+        </Button>
+        <TalentJoinButton />
+      </div>
     </header>
 
     <ListToolbar
@@ -137,9 +148,7 @@
       <!-- Stated rather than left to be discovered: a timezone filter drops everyone whose
       zone is unknown, which otherwise reads as a small talent pool rather than a missing
       field. -->
-      <p class="mb-3 text-xs text-muted-foreground">
-        Filtering by timezone hides candidates who have not set one.
-      </p>
+      <p class="mb-3 text-xs text-muted-foreground">Filtering by timezone hides candidates who have not set one.</p>
     {/if}
 
     {#if members.status === 'loading'}
@@ -161,12 +170,7 @@
       </div>
 
       {#if pages > 1}
-        <Pagination
-          current={activePage}
-          total={pages}
-          pathname={page.url.pathname}
-          params={filters.params}
-        />
+        <Pagination current={activePage} total={pages} pathname={page.url.pathname} params={filters.params} />
       {/if}
     {/if}
   </div>

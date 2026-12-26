@@ -1,9 +1,9 @@
 <script lang="ts">
   import { ThumbsUp, ThumbsDown } from '@lucide/svelte';
-  import { api, ApiError } from '$lib/api';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { promptSignIn } from '$lib/signin';
-  import type { VoteResult } from '$lib/types';
+  import { api, ApiError } from '#lib/api.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { promptLogin, promptSignIn } from '#lib/signin.js';
+  import type { VoteResult } from '#lib/types.js';
 
   // Shared thumbs up/down control for a job or a company. The aggregate counters
   // are public (shown to everyone); casting requires a session, so an anonymous
@@ -56,16 +56,14 @@
           ? { cast: api.voteJob, clear: api.clearJobVote }
           : { cast: api.voteCompany, clear: api.clearCompanyVote };
       const wasMine = mine === (dir === 'up' ? 1 : -1);
-      const res: VoteResult = wasMine
-        ? await endpoints.clear(slug)
-        : await endpoints.cast(slug, dir);
+      const res: VoteResult = wasMine ? await endpoints.clear(slug) : await endpoints.cast(slug, dir);
       up = res.upvote_count;
       down = res.downvote_count;
       mine = res.my_vote;
     } catch (e) {
       // A failed vote leaves the displayed counts untouched (they were never
       // optimistically changed). Re-prompt sign-in if the session lapsed.
-      if (e instanceof ApiError && e.status === 401) promptSignIn();
+      if (e instanceof ApiError && e.status === 401) promptLogin();
     } finally {
       busy = false;
     }
@@ -83,7 +81,7 @@
       base,
       'thumb',
       mine === 1
-        ? 'border-green-500/40 bg-green-500/10 text-green-600 dark:text-green-500'
+        ? 'border-success/40 bg-success/10 text-success-strong'
         : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
       { popping: popUp },
     ]}
@@ -103,7 +101,7 @@
       base,
       'thumb',
       mine === -1
-        ? 'border-destructive/40 bg-destructive/10 text-destructive'
+        ? 'border-destructive/40 bg-destructive/10 text-destructive-strong'
         : 'border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground',
       { popping: popDown },
     ]}

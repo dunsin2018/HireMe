@@ -7,7 +7,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/coverletter"
+	"github.com/strelov1/freehire/internal/candidate/coverletter"
 )
 
 func bandCtx(t *testing.T, query string) *fiber.Ctx {

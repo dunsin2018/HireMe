@@ -11,15 +11,15 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/ai/llmkey"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/llmkey"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // testTemplateKey names the virtual key these fakes serve a provider policy from.
-const testTemplateKey = "vk-hireme-service"
+const testTemplateKey = "vk-HireMe-service"
 
 // testGatewayConfig is the admin configuration every handler test uses. Spelling it once
 // keeps a new required field from having to be added at each call site.
@@ -113,6 +113,12 @@ func TestTheBindingFailsClosedWithoutThePaidMark(t *testing.T) {
 	}
 	if _, err := b.caller(paid, 7, llm.Feature(tagATSReview)); err != nil {
 		t.Errorf("caller on a paid context: %v", err)
+	}
+
+	// The one call every account gets (the CV parse) carries its own mark, and passes.
+	free := plan.WithFreeAI(unpaid)
+	if _, err := b.caller(free, 7, llm.Feature(tagCVExtract)); err != nil {
+		t.Errorf("caller on a free-AI context: %v", err)
 	}
 }
 

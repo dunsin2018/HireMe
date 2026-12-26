@@ -140,8 +140,8 @@ The category facet SHALL be derived at ingest from three sources, most
 authoritative first: (1) a structured category supplied by the source adapter, (2)
 the title dictionary (`classify.Parse`), and (3) a conservative, intent-anchored
 phrase match in the job **description** that resolves ONLY confidently
-non-technical categories (`marketing`, `sales`, `support`, `management` — the
-members of `enrich.NonTechCategories`). Each lower source SHALL fill `category`
+non-technical categories (`marketing`, `sales`, `support`, `operations`, `hr` —
+members of `vocab.NonTechCategories`). Each lower source SHALL fill `category`
 only when the higher ones resolved nothing. The description detector SHALL match
 role-statement phrases anchored on whole-word boundaries (never bare words), SHALL
 NOT match tech-adjacent titles (e.g. `sales engineer`, `solutions engineer`, and
@@ -168,7 +168,7 @@ technical job keeps an empty category.
   but no anchored non-technical role statement
 - **THEN** the derived `category` is empty
 
-#### Scenario: A tech-adjacent manager is not mislabeled as management
+#### Scenario: A tech-adjacent manager is not mislabeled as a business function
 
 - **WHEN** a job's title resolves nothing and its description states "we are hiring an engineering manager"
 - **THEN** the derived `category` is empty (engineering/product/project/data manager forms are excluded from the non-tech detector)
@@ -341,3 +341,61 @@ This requires no schema change: the value lands in the existing
 - **WHEN** a description says "No prior experience required" and elsewhere
   "3 years of experience with Go is a plus"
 - **THEN** `ExperienceYearsMin` returns `0`
+
+### Requirement: A bounded travel/PTO perk phrase does not fill the remote work mode
+
+The `work_mode` facet's description-derived tier (the lowest-priority source in the
+`countries`/`regions`/`work_mode`/`skills`/`seniority`/`category` precedence chain)
+SHALL NOT resolve `remote` from the phrase "work from anywhere" (or the hyphenated
+"work-from-anywhere") when a bounded-duration qualifier — the word pattern "up to" —
+appears near the match, on either side, within a measured window. Such a
+description is stating a bounded travel/PTO allowance (a benefit), not the
+posting's own work arrangement, and treating it as an unconditional remote
+statement produces a wrong facet on a hybrid or onsite posting that has no
+higher-priority signal to override it. The guard SHALL NOT apply to the other
+description-derived remote phrases (`fully remote`, `100% remote`, `remote-first`,
+`remote position`, `remote role`, `remote job`, `remote opportunity`,
+`remote vacancy`, "this position is remote", "role is remote", "position is
+remote") — none of those double as a common bounded-benefit idiom the way "work
+from anywhere" does, so guarding them would only cost coverage with no measured
+gain. When the guard suppresses the "work from anywhere" match and no other phrase
+in the description resolves a work mode, the facet stays empty (never guessed),
+consistent with this dictionary's existing behavior when no anchored arrangement
+phrase is present.
+
+#### Scenario: A bounded travel perk after the phrase does not resolve remote
+
+- **WHEN** a job's structured source and location marker both leave `work_mode`
+  empty, and its description reads "the freedom to work from anywhere in the world
+  for up to a month"
+- **THEN** the derived `work_mode` is empty, not `remote`
+
+#### Scenario: A bounded travel perk before the phrase does not resolve remote
+
+- **WHEN** a job's structured source and location marker both leave `work_mode`
+  empty, and its description reads "benefits include up to 12 days work from
+  anywhere"
+- **THEN** the derived `work_mode` is empty, not `remote`
+
+#### Scenario: An unqualified "work from anywhere" statement still resolves remote
+
+- **WHEN** a job's structured source and location marker both leave `work_mode`
+  empty, and its description reads "you can work from anywhere in the EU" with no
+  bounded-duration qualifier nearby
+- **THEN** the derived `work_mode` is `remote`
+
+#### Scenario: A qualified phrase does not block a genuinely remote description
+
+- **WHEN** a job's description contains both "work from anywhere ... for up to 12
+  weeks a year" and, elsewhere, an unqualified remote phrase such as "this is a
+  fully remote position"
+- **THEN** the derived `work_mode` is `remote`, from the unqualified phrase
+
+#### Scenario: The other remote phrases are unaffected by the guard
+
+- **WHEN** a job's structured source and location marker both leave `work_mode`
+  empty, and its description reads "This is a 100% remote role, with a bonus of up
+  to $5,000 for relocation"
+- **THEN** the derived `work_mode` is `remote` (the qualifier guard applies only to
+  "work from anywhere"/"work-from-anywhere", not to `100% remote`)
+

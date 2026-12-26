@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/net/html"
@@ -50,11 +51,15 @@ type psFake struct {
 	pages map[string]string
 	posts []string
 	sent  []url.Values
-	gets  []string
+	// mu guards gets, which the detail workers append to concurrently.
+	mu   sync.Mutex
+	gets []string
 }
 
 func (f *psFake) GetHTML(_ context.Context, u string) (*html.Node, error) {
+	f.mu.Lock()
 	f.gets = append(f.gets, u)
+	f.mu.Unlock()
 	body, ok := f.pages[u]
 	if !ok {
 		return nil, &StatusError{Method: "GET", Code: 500, URL: u}
@@ -204,11 +209,17 @@ func TestPeopleSoftFetchFailsWhenNoNewPostingIsRead(t *testing.T) {
 	}
 }
 
-func TestPeopleSoftIsFullBoardListing(t *testing.T) {
-	if _, ok := NewPeopleSoft(nil).(fullBoardListing); !ok {
-		t.Fatal("peoplesoft must claim fullBoardListing")
+func TestPeopleSoftRepostedOpeningUsesSecondSequence(t *testing.T) {
+	b, err := parsePeopleSoftBoard(psBoard)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := NewPeopleSoft(nil).(HydratingSource); !ok {
-		t.Fatal("peoplesoft must hydrate only new postings")
+	first := psPosting("33966")
+	second := strings.TrimSuffix(first, "PostingSeq=1") + "PostingSeq=2"
+	detail := `<span id="HRS_SCH_WRK2_HRS_JOB_OPENING_ID">33966</span><span id="HRS_SCH_WRK2_POSTING_TITLE">Engineer</span><div id="HRS_SCH_PSTDSC_DESCRLONG$0"><p>Build systems</p></div>`
+	f := &psFake{pages: map[string]string{first: psFixture(t, "dc_search.html"), second: detail}}
+	jobs, err := (peoplesoft{http: f}).hydrate(context.Background(), b, CompanyEntry{Company: "DC"}, []peoplesoftRow{{ID: "33966", Title: "Engineer"}}, func(string) bool { return false })
+	if err != nil || len(jobs) != 1 || jobs[0].URL != second || !strings.Contains(jobs[0].Description, "Build systems") {
+		t.Fatalf("%+v %v", jobs, err)
 	}
 }

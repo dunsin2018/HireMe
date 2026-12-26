@@ -10,6 +10,10 @@ import (
 // employers, so it stays in the source facet and takes each posting's company from the
 // feed. The job-board API carries every posting's body inline and paginates via a "next"
 // link, so there is no per-posting detail request.
+//
+// The API names only the last week of postings, so a posting older than that is never listed
+// again while it stays up and the company-scoped sweep cannot reach it; cmd/liveness's arbeitnow
+// pass closes those on the site's own 410 (see cmd/liveness/arbeitnow.go).
 type arbeitnow struct {
 	http JSONGetter
 }
@@ -27,10 +31,10 @@ func NewArbeitnow(c JSONGetter) Source { return arbeitnow{http: c} }
 func (arbeitnow) Provider() string { return "arbeitnow" }
 
 // arbeitnow needs no board id (one API), so its config carries no board.
-func (arbeitnow) boardless() {}
+func (arbeitnow) Boardless() {}
 
 // arbeitnow aggregates postings from many companies, so it stays in the source facet.
-func (arbeitnow) aggregator() {}
+func (arbeitnow) Aggregator() {}
 
 // arbeitnowPosting is one posting from the job-board API, body inline (no detail call).
 type arbeitnowPosting struct {

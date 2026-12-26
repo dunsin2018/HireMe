@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"regexp"
 
+	"github.com/strelov1/freehire/internal/platform/regexp"
 	"golang.org/x/net/html"
 )
 
@@ -14,9 +14,8 @@ import (
 // so the prober returns an empty name.
 type careerplugProber struct{}
 
-// careerplugJobLink captures a posting's numeric id from a CareerPlug job link (/jobs/<id>),
-// so duplicate links to the same posting (title + row) count once and pagination/listing
-// links are ignored.
+// careerplugJobLink captures a posting's numeric id from a job link (/jobs/<id>), so duplicate
+// links to one posting count once and pagination links are ignored.
 var careerplugJobLink = regexp.MustCompile(`/jobs/(\d+)`)
 
 func (careerplugProber) probe(ctx context.Context, c httpClient, slug string) (string, int, error) {
@@ -25,8 +24,7 @@ func (careerplugProber) probe(ctx context.Context, c httpClient, slug string) (s
 		return "", 0, nil
 	}
 	ids := map[string]bool{}
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
+	walk(root, func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "a" {
 			for _, a := range n.Attr {
 				if a.Key == "href" {
@@ -36,11 +34,7 @@ func (careerplugProber) probe(ctx context.Context, c httpClient, slug string) (s
 				}
 			}
 		}
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-			walk(ch)
-		}
-	}
-	walk(root)
+	})
 	if len(ids) == 0 {
 		return "", 0, nil
 	}

@@ -9,7 +9,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -74,18 +74,18 @@ func TestVerifyExchangeAndRevoke(t *testing.T) {
 			if r.Form.Get("code") == "mismatch" {
 				subject = "other"
 			}
-			return jsonResponse(200, map[string]any{"id_token": signIdentity(t, rsaKey, "kid-1", "me.hireme.mobile", subject, nonce, time.Now().Add(time.Minute)), "refresh_token": "refresh-secret"}), nil
+			return jsonResponse(200, map[string]any{"id_token": signIdentity(t, rsaKey, "kid-1", "me.HireMe.mobile", subject, nonce, time.Now().Add(time.Minute)), "refresh_token": "refresh-secret"}), nil
 		case "/revoke":
 			return jsonResponse(200, map[string]any{}), nil
 		default:
 			return jsonResponse(404, map[string]any{}), nil
 		}
 	})}
-	client, err := New(Config{TeamID: "TEAM", KeyID: "KEY", PrivateKeyPEM: privatePEM, ClientIDs: []string{"me.hireme.mobile"}, JWKSURL: "https://apple.test/keys", TokenURL: "https://apple.test/token", RevokeURL: "https://apple.test/revoke", HTTPClient: httpClient})
+	client, err := New(Config{TeamID: "TEAM", KeyID: "KEY", PrivateKeyPEM: privatePEM, ClientIDs: []string{"me.HireMe.mobile"}, JWKSURL: "https://apple.test/keys", TokenURL: "https://apple.test/token", RevokeURL: "https://apple.test/revoke", HTTPClient: httpClient})
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := signIdentity(t, rsaKey, "kid-1", "me.hireme.mobile", "apple-subject", nonce, time.Now().Add(time.Minute))
+	raw := signIdentity(t, rsaKey, "kid-1", "me.HireMe.mobile", "apple-subject", nonce, time.Now().Add(time.Minute))
 	claims, err := client.Verify(context.Background(), raw, nonce)
 	if err != nil {
 		t.Fatal(err)
@@ -93,14 +93,14 @@ func TestVerifyExchangeAndRevoke(t *testing.T) {
 	if claims.Subject != "apple-subject" {
 		t.Fatal(claims.Subject)
 	}
-	refreshToken, err := client.Exchange(context.Background(), "good", "me.hireme.mobile", nonce, "apple-subject")
+	refreshToken, err := client.Exchange(context.Background(), "good", "me.HireMe.mobile", nonce, "apple-subject")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if refreshToken != "refresh-secret" {
 		t.Fatal("refresh token missing")
 	}
-	if err = client.Revoke(context.Background(), refreshToken, "me.hireme.mobile"); err != nil {
+	if err = client.Revoke(context.Background(), refreshToken, "me.HireMe.mobile"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = client.Verify(context.Background(), raw, "wrong"); err == nil {
@@ -109,10 +109,10 @@ func TestVerifyExchangeAndRevoke(t *testing.T) {
 	if _, err = client.Verify(context.Background(), signIdentity(t, rsaKey, "kid-1", "other-client", "apple-subject", nonce, time.Now().Add(time.Minute)), nonce); err == nil {
 		t.Fatal("wrong audience accepted")
 	}
-	if _, err = client.Verify(context.Background(), signIdentity(t, rsaKey, "kid-1", "me.hireme.mobile", "apple-subject", nonce, time.Now().Add(-time.Minute)), nonce); err == nil {
+	if _, err = client.Verify(context.Background(), signIdentity(t, rsaKey, "kid-1", "me.HireMe.mobile", "apple-subject", nonce, time.Now().Add(-time.Minute)), nonce); err == nil {
 		t.Fatal("expired token accepted")
 	}
-	if _, err = client.Exchange(context.Background(), "mismatch", "me.hireme.mobile", nonce, "apple-subject"); err == nil {
+	if _, err = client.Exchange(context.Background(), "mismatch", "me.HireMe.mobile", nonce, "apple-subject"); err == nil {
 		t.Fatal("token response subject mismatch accepted")
 	}
 }
@@ -163,7 +163,7 @@ func TestKeyForRefreshesExpiredCachedKey(t *testing.T) {
 		}}}), nil
 	})}
 	client, err := New(Config{TeamID: "TEAM", KeyID: "KEY", PrivateKeyPEM: privatePEM,
-		ClientIDs: []string{"me.hireme.mobile"}, JWKSURL: "https://apple.test/keys", HTTPClient: httpClient})
+		ClientIDs: []string{"me.HireMe.mobile"}, JWKSURL: "https://apple.test/keys", HTTPClient: httpClient})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestKeyForRejectsExcessivelyStaleKeyWhenRefreshFails(t *testing.T) {
 		return nil, errors.New("provider unavailable")
 	})}
 	client, err := New(Config{TeamID: "TEAM", KeyID: "KEY", PrivateKeyPEM: privatePEM,
-		ClientIDs: []string{"me.hireme.mobile"}, JWKSURL: "https://apple.test/keys", HTTPClient: httpClient})
+		ClientIDs: []string{"me.HireMe.mobile"}, JWKSURL: "https://apple.test/keys", HTTPClient: httpClient})
 	if err != nil {
 		t.Fatal(err)
 	}

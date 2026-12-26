@@ -8,20 +8,20 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // The base CV's rendered text: a clean CV that carries Go but not Kafka.
@@ -86,7 +86,7 @@ func newATSDeltaFixture(t *testing.T, pool *pgxpool.Pool) atsDeltaFixture {
 		paidAI: markPaidAI,
 		cookie: auth.RequireAuth(iss, testVersions),
 		key:    auth.RequireAuth(iss, testVersions),
-	})
+	}, cvContract(h))
 
 	userID := seedAccount(t, pool, "delta@example.test", false)
 	token, _ := iss.Issue(userID, testTokenVersion)
@@ -201,7 +201,7 @@ func TestATSDelta_ComparesTheTailoredCopyAgainstTheBase(t *testing.T) {
 	}
 }
 
-func TestATSDelta_RendersBothSidesWithTheTailoredCopysTemplateMarginsAndTypography(t *testing.T) {
+func TestATSDelta_RendersBothSidesWithTheTailoredCopyTemplateMarginsAndTypography(t *testing.T) {
 	f := newATSDeltaFixture(t, startPostgres(t))
 
 	if _, status := f.get(t, f.tailored.ID.String()); status != fiber.StatusOK {

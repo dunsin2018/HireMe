@@ -1,10 +1,10 @@
-# Contributing to hireme
+# Contributing to freehire
 
 Contributions are welcome. This guide exists to save both sides time.
 
 ## Philosophy
 
-hireme's core is a small, opinionated pipeline: fetch → normalize → dedup →
+freehire's core is a small, opinionated pipeline: fetch → normalize → dedup →
 upsert → enrich → serve. Everything a source adapter produces flows through one
 schema and one wire shape.
 
@@ -12,7 +12,8 @@ schema and one wire shape.
 in the `boards` catalog — submit it through the "contribute a board" form on the
 site, no PR needed. Adding an ATS platform is one new adapter in
 `internal/ingest/sources` plus one line in `sources.All`. Adding a Telegram channel is
-one row in `telegram_channels`. If your feature fits that shape, it is welcome.
+one row in `telegram_channels`. Adding a LinkedIn, Indeed or Careerjet search (a
+keyword, a country) is one line in [`search-keywords.yml`](search-keywords.yml). If your feature fits that shape, it is welcome.
 
 Changes that bloat the core — new abstractions, config knobs, or error handling
 that no current feature needs — are a harder sell. Build each feature correctly
@@ -37,9 +38,11 @@ requests, and feature ideas are all fair game.
 - Write in your own voice. A pasted LLM transcript is hard to act on.
 - For a bug, include reproduction steps and the relevant logs.
 - If you want to implement it yourself, say so — we will not race you.
+- Check [.out-of-scope/](.out-of-scope/README.md) first: it lists ideas already
+  declined, why, and what would change the answer.
 
 Questions, half-formed ideas, and help requests belong in
-[Discussions](https://github.com/dunsin2018/HireMe/discussions) instead.
+[Discussions](https://github.com/strelov1/freehire/discussions) instead.
 
 ## Opening a pull request
 
@@ -89,6 +92,22 @@ adapter contract and the dedup/lifecycle conventions. In short:
 - Always validate board slugs against the live provider before adding them — a
   board that yields nothing looks identical to a healthy one in the logs.
 
+## Host dependencies
+
+The `Dockerfile` installs what the server needs. If you run the backend outside
+Docker (`make run`), put these tools on your `PATH`:
+
+| Binary | Package | Needed for | If missing |
+| :--- | :--- | :--- | :--- |
+| `pdftotext` | `poppler-utils` | CV text extraction (résumé upload) | Uploads fail with a generic "invalid PDF" error, because a missing binary is reported the same way as a corrupt file |
+| `typst` | `typst` (pinned to `0.15.0` in the `Dockerfile`) | CV PDF export | The PDF endpoint returns `501`; the rest of the CV builder still works. Set `TYPST_BIN` if it isn't on `PATH` |
+| `google-chrome` / `chromium` | Chrome or Chromium | Optional: only when an auto-apply run (`cmd/auto-apply`) executes | That run fails to launch a browser; everything else works without it |
+
+On Debian/Ubuntu, `sudo apt-get install -y poppler-utils` installs `pdftotext`.
+`typst` isn't in apt: the `Dockerfile` downloads the static release tarball from
+[GitHub releases](https://github.com/typst/typst/releases). Install Chrome or
+Chromium from your usual source.
+
 ## Questions?
 
-Ask in [GitHub Discussions](https://github.com/dunsin2018/HireMe/discussions).
+Ask in [GitHub Discussions](https://github.com/strelov1/freehire/discussions).

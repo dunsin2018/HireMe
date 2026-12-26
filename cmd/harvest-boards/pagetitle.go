@@ -6,13 +6,12 @@ import (
 	"golang.org/x/net/html"
 )
 
-// pageTitle returns the document's <title> text, or "". Three probers read it: opencats for
-// the portal's own name, and jazzhr and trakstar because their platforms publish the employer
-// nowhere else the prober looks.
+// pageTitle returns the document's <title> text, or "". Probers read it where the platform
+// publishes the employer nowhere else (opencats, talentsoft, jazzhr, trakstar, darwinbox,
+// pyjamahr).
 func pageTitle(root *html.Node) string {
 	var title string
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
+	walk(root, func(n *html.Node) {
 		if title != "" {
 			return
 		}
@@ -20,10 +19,34 @@ func pageTitle(root *html.Node) string {
 			title = strings.TrimSpace(n.FirstChild.Data)
 			return
 		}
-		for ch := n.FirstChild; ch != nil; ch = ch.NextSibling {
-			walk(ch)
-		}
-	}
-	walk(root)
+	})
 	return title
+}
+
+// metaProperty returns the content of <meta property="..."> (e.g. og:site_name), or "".
+// Teamtailor and Zoho Recruit read it: the platform names the employer there and nowhere else
+// on the listing.
+func metaProperty(root *html.Node, property string) string {
+	var content string
+	walk(root, func(n *html.Node) {
+		if content != "" {
+			return
+		}
+		if n.Type == html.ElementNode && n.Data == "meta" {
+			var prop, value string
+			for _, a := range n.Attr {
+				switch a.Key {
+				case "property":
+					prop = a.Val
+				case "content":
+					value = a.Val
+				}
+			}
+			if prop == property {
+				content = strings.TrimSpace(value)
+				return
+			}
+		}
+	})
+	return content
 }

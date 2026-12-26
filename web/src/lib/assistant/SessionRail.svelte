@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Plus, Trash2 } from '@lucide/svelte';
-  import type { SessionItem } from '$lib/assistant/sessions';
+  import type { SessionItem } from '#lib/assistant/sessions.js';
   import { messages } from './SessionRail.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
 
   // Session rail (desktop): the collapsible chat list. Pure rendering — session
   // orchestration (create/select/delete) stays with the parent and arrives as
@@ -64,7 +64,7 @@
           aria-label={s.deleteChatAria}
           title={s.deleteChatAria}
           onclick={() => onDelete(sess.id)}
-          class="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+          class="absolute right-1 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100"
         >
           <Trash2 class="size-4" />
         </button>

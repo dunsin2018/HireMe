@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/dictgap"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/dictgap"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // The SQL groups per id chunk, so one title arrives once per chunk it appears in.

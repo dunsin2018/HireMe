@@ -6,7 +6,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/search/savedsearch"
+	"github.com/strelov1/freehire/internal/search/savedsearch"
 )
 
 // Every saved-search sentinel the service can return to a handler must map to the

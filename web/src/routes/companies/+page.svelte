@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import CompaniesView from '$lib/components/CompaniesView.svelte';
-  import Seo from '$lib/components/Seo.svelte';
+  import CompaniesView from '#lib/components/CompaniesView.svelte';
+  import Seo from '#lib/components/Seo.svelte';
   import {
     breadcrumbJsonLd,
     collectionPageJsonLd,
@@ -9,7 +9,7 @@
     companyListItems,
     jsonLdScript,
     listingRobots,
-  } from '$lib/seo';
+  } from '#lib/seo.js';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
@@ -20,24 +20,21 @@
   // that makes a paginator pointless: the links exist so the directory is reachable
   // by crawling, and a canonical back to page 1 discards everything they reach.
   const canonical = $derived(
-    data.pageNumber > 1 ? `${origin}/companies?page=${data.pageNumber}` : `${origin}/companies`
+    data.pageNumber > 1 ? `${origin}/companies?page=${data.pageNumber}` : `${origin}/companies`,
   );
-  const description =
-    'Browse companies hiring in tech, with their current open roles — aggregated by hireme.';
+  const description = 'Browse companies hiring in tech, with their current open roles — aggregated by HireMeToday.';
   // A filter combination nothing matches is a real page that should not be indexed;
   // `pageExists` already 404s a page number past the end, so this only ever fires on
   // page 1 of an empty result set.
   const robots = $derived(listingRobots(data.initial.total));
   // The number belongs in the title too, or every page advertises itself as the same
   // one. Mirrors the job feed. Page 1 leads with the live count and the subject —
-  // see companiesPageTitle for why the bare "Companies · hireme" was a waste.
+  // see companiesPageTitle for why the bare "Companies · HireMeToday" was a waste.
   const title = $derived(
-    data.pageNumber > 1
-      ? `Companies — page ${data.pageNumber} · hireme`
-      : companiesPageTitle(data.initial.total)
+    data.pageNumber > 1 ? `Companies — page ${data.pageNumber} · HireMeToday` : companiesPageTitle(data.initial.total),
   );
   // Structured data for the directory: a CollectionPage wrapping the server-rendered
-  // first page of companies as an ItemList, plus a breadcrumb (hireme → Companies),
+  // first page of companies as an ItemList, plus a breadcrumb (HireMeToday → Companies),
   // mirroring the collection landings. The list follows the active filters, so a
   // deep-linked filtered URL describes what it actually shows.
   const jsonLd = $derived(
@@ -46,13 +43,13 @@
         'Companies hiring in tech',
         description,
         canonical,
-        companyListItems(data.initial.items, origin)
+        companyListItems(data.initial.items, origin),
       ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'Companies', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 

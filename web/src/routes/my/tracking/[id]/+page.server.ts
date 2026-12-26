@@ -1,6 +1,12 @@
-import { redirect } from '@sveltejs/kit';
-import { signinUrl } from '$lib/signin';
-import { loadBoard } from '$lib/server/tracking';
+import { error, redirect } from '@sveltejs/kit';
+import { resolve } from '$app/paths';
+import { signinUrl } from '#lib/signin.js';
+import { columnOf } from '#lib/board.js';
+import { ApiError } from '#lib/api.js';
+import { serverApi } from '#lib/server/api.js';
+import type { MyJob, TrackedApplication } from '#lib/types.js';
+import { loadBoard } from '#lib/server/tracking.js';
+import { trackingItem } from '#lib/trackingItem.js';
 import type { PageServerLoad } from './$types';
 
 // /my/tracking/[id] renders the tracking board with the application's drawer open
@@ -14,5 +20,27 @@ export const load: PageServerLoad = async ({ parent, params, url, fetch, request
   if (!user) {
     redirect(302, signinUrl({ returnTo: url.pathname + url.search, cancelTo: '/', mode: 'login' }));
   }
-  return { id: params.id, board: await loadBoard(fetch, request.headers.get('cookie')) };
+  const cookie = request.headers.get('cookie');
+  const autoApply = url.searchParams.get('tab') === 'auto_apply';
+  let board = await loadBoard(fetch, cookie);
+  let initialItem: MyJob | undefined;
+  if (!board?.some((row) => row.id === params.id)) {
+    // An application linked from a notification can fall outside the first board page.
+    let application: TrackedApplication;
+    try {
+      application = await serverApi(fetch, cookie).getTrackedApplication(params.id);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        redirect(302, resolve('/jobs/[slug]', { slug: params.id }));
+      }
+      // The target is essential to this link. A bare board would hide its failed read;
+      // the shared 5xx error page offers Reload to retry the complete navigation.
+      error(503, 'Could not load this application. Please try again.');
+    }
+    const item = trackingItem(params.id, application);
+    if (columnOf(item) === null) redirect(302, resolve('/jobs/[slug]', { slug: params.id }));
+    if (board) board = [...board, item];
+    else initialItem = item;
+  }
+  return { id: params.id, autoApply, board, initialItem };
 };

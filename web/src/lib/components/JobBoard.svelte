@@ -1,32 +1,42 @@
 <script lang="ts">
-  import { goto, pushState } from '$app/navigation';
+  import { tick, untrack } from 'svelte';
   import { page } from '$app/state';
-  import { resolve } from '$app/paths';
-  import { Search, X as XIcon } from '@lucide/svelte';
-  import { api } from '$lib/api';
-  import { cn } from '$lib/ui';
-  import { isAuthenticated } from '$lib/auth.svelte';
-  import { UrlSyncedState, syncOnNavigation } from '$lib/urlSynced.svelte';
-  import type { MyJob } from '$lib/types';
+  import { BoardDrawer } from './boardDrawer.svelte';
+  import { LoadOrder, type LoadVerdict } from './boardLoadOrder';
+  import { fetchBoardRows } from './boardRows';
+  import { nearestColumn, scrollToColumn } from './boardScroll';
+  import { BOARD_FILTERS, emptyColumns, listOrder, placeOnBoard, shownColumns } from './boardView';
+  import { refreshAppliedCompanies } from '#lib/appliedCompanies.svelte.js';
+  import { api } from '#lib/api.js';
+  import { Button, EmptyState, cn } from '#lib/ui/index.js';
+  import { announce } from '#lib/announce.svelte.js';
+  import { ScrollEdges } from '#lib/scrollEdges.svelte.js';
+  import { isAuthenticated } from '#lib/auth.svelte.js';
+  import { UrlSyncedState, syncOnNavigation } from '#lib/urlSynced.svelte.js';
+  import type { MyJob } from '#lib/types.js';
   import {
     BOARD_COLUMNS,
     columnOf,
     matchesQuery,
+    matchesStage,
     needsAttention,
     type BoardColumnId,
     type BoardItem,
     type ClosedOutcome,
-  } from '$lib/board';
-  import { createRehearsal, createDebrief } from '$lib/assistant/api';
-  import { assertNever } from '$lib/utils';
+  } from '#lib/board.js';
+  import { assertNever } from '#lib/utils.js';
+  import { humanizeStage, stageGroupLabel } from '#lib/stages.js';
   import BoardColumn from './BoardColumn.svelte';
   import BoardList from './BoardList.svelte';
   import JobDrawer from './JobDrawer.svelte';
   import FollowUpDialog from './FollowUpDialog.svelte';
+  import BoardActionError from './BoardActionError.svelte';
+  import BoardEmptyState from './BoardEmptyState.svelte';
   import States from './States.svelte';
   import { messages } from './JobBoard.messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { format, t } from '$lib/i18n/t';
+  import JobBoardToolbar from './JobBoardToolbar.svelte';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { format, t } from '#lib/i18n/t.js';
 
   // initialId (from /my/tracking/[id]) opens that application's drawer once the
   // board has loaded, so a deep link / inbox link / refresh reopens the same card.
@@ -40,82 +50,108 @@
   // keeping one owner is what stops them drifting apart.
   let {
     initialId,
+    initialItem,
+    initialAutoApply = false,
     initial,
     view = 'board',
-  }: { initialId?: string; initial?: MyJob[]; view?: 'board' | 'list' } = $props();
+  }: {
+    initialItem?: MyJob;
+    initialAutoApply?: boolean;
+    initialId?: string;
+    initial?: MyJob[];
+    view?: 'board' | 'list';
+  } = $props();
   let openedInitial = false;
 
   const s = $derived(t(messages, locale()));
-
-  function emptyColumns(): Record<BoardColumnId, BoardItem[]> {
-    return { preparing: [], applied: [], interview: [], offer: [], closed: [] };
-  }
+  // The stage groups' labels are the generated vocabulary, translated in
+  // `stages.messages.ts`; the inbox is ours, and reads as the "No stage" option every
+  // stage picker already offers.
+  const columnLabel = (col: { id: BoardColumnId; label: string }) =>
+    col.id === 'unstaged' ? s.noStage : stageGroupLabel(col.id, locale());
 
   // Per-column arrays are the source of truth once loaded; svelte-dnd-action
   // moves BoardItem objects between them. cardCol tracks each card's persisted
   // column so a finalize can tell which card actually moved into a zone.
   let columns = $state<Record<BoardColumnId, BoardItem[]>>(emptyColumns());
+  const rowWhere = (match: (i: BoardItem) => boolean) => Object.values(columns).flat().find(match);
   let cardCol = $state<Record<string, BoardColumnId>>({});
   let status = $state<'loading' | 'ready' | 'error'>('loading');
 
-  // Drawer state. A Closed drop opens the drawer requiring an outcome choice.
-  let openItem = $state.raw<BoardItem | null>(null);
-  let pendingOutcome = $state(false);
+  // The drawer (see BoardDrawer); load() reverts a Closed drop it closes on.
+  const drawer = new BoardDrawer(
+    () => view,
+    () => load(),
+  );
   // The follow-up dialog is its own overlay, not a drawer tab: it is reached from
   // the card's silence badge and closes back to the board.
   let followUpItem = $state.raw<BoardItem | null>(null);
-  // Starting a rehearsal or a debrief is one round trip before the navigation, so a
-  // second click in that window would mint a second conversation. One flag for both:
-  // they end in the same navigation, and only one of them can be underway.
-  let startingSession = $state(false);
-  let sessionError = $state<string | null>(null);
+  // The add-application dialog, loaded on open.
+  let adding = $state(false);
+  // A write that failed and was rolled back. Shown as a pinned alert rather than beside the
+  // board, because the drawer covers the viewport and a stage picked there fails there too.
+  let actionError = $state<string | null>(null);
+  // While a card is being dragged the columns must not snap: the library auto-scrolls the
+  // row toward the pointer, and a mandatory snap would keep yanking it back.
+  let dragging = $state(false);
+  let searchInput = $state<HTMLInputElement>();
+  let emptyState = $state<HTMLDivElement>();
 
-  // Lay the fetched rows out into the columns and open the deep-linked drawer once.
-  // The 'board' filter returns saved ∪ applied ∪ stage, and a saved-only row now lands
-  // in Preparing (see columnOf) rather than being dropped here — saving a job is taking
-  // it on, so the board is where it belongs.
-  //
-  // Those rows always counted toward the 500 cap; showing them makes an existing
-  // consequence visible rather than creating it. A user with hundreds of bookmarks can
-  // push older active applications outside the fetched window, and now sees a wide
-  // Preparing column while it happens. Still acceptable at this scale; the fix if it
-  // bites is the same one as before — a server-side filter that pages the board's
-  // columns separately, so a long backlog cannot crowd out the live applications.
+  // Lay the fetched rows out into the columns (see placeOnBoard) and open the deep-linked
+  // drawer once.
   function build(rows: MyJob[]) {
-    const next = emptyColumns();
-    const cols: Record<string, BoardColumnId> = {};
-    for (const row of rows) {
-      const item: BoardItem = { ...row, id: row.id };
-      const col = columnOf(item);
-      if (!col) continue; // neither saved nor tracked — nothing to place
-      next[col].push(item);
-      cols[item.id] = col;
-    }
-    columns = next;
-    cardCol = cols;
+    ({ columns, cardCol } = placeOnBoard(rows));
     status = 'ready';
     // Deep link: open the requested application's drawer once, after the board is
     // built. A slug that isn't on the board — one the user has neither saved nor
     // tracked — just leaves the board showing.
     if (initialId && !openedInitial) {
-      openedInitial = true;
-      const found = Object.values(next)
-        .flat()
-        .find((i) => i.id === initialId);
-      if (found) {
-        openItem = found;
-        pendingOutcome = false;
-      }
+      const found = rowWhere((i) => i.id === initialId);
+      if (found) openInitial(found);
     }
   }
 
-  async function load() {
-    status = 'loading';
+  function openInitial(item: MyJob) {
+    if (openedInitial || item.id !== initialId || columnOf(item) === null) return;
+    openedInitial = true;
+    drawer.openDeepLinked(item);
+  }
+
+  const order = new LoadOrder();
+  let latestLoad: Promise<boolean> = Promise.resolve(true);
+  const latest = () => latestLoad;
+
+  // `quiet` refreshes in place: the board stays drawn (and scrolled) while it reloads, and a
+  // failed refresh leaves it standing rather than replacing it with the load error.
+  function load(quiet = false): Promise<boolean> {
+    // A blocking load unmounts the board and any drag on it.
+    if (!quiet) order.drop();
+    latestLoad = fetchBoard(quiet, order.begin());
+    return latestLoad;
+  }
+
+  async function fetchBoard(quiet: boolean, verdict: () => LoadVerdict): Promise<boolean> {
+    if (!quiet) status = 'loading';
+    const retry = () => order.stale(verdict, latest, () => load(quiet));
     try {
-      const slice = await api.listMyJobs('board', 500, 0);
-      build(slice.items);
+      // Untracked, or the first load's effect re-runs with the drawer.
+      const rows = await fetchBoardRows(() => untrack(() => drawer.item));
+      const reload = retry();
+      if (reload) return reload;
+      const opened = drawer.item;
+      build(rows);
+      if (opened && drawer.item?.id === opened.id) {
+        const fresh = rowWhere((row) => row.id === opened.id);
+        if (fresh) drawer.item = fresh;
+        else drawer.close();
+      }
+      return true;
     } catch {
-      status = 'error';
+      const reload = retry();
+      if (reload) return reload;
+      // Also ends a blocking load's loading state.
+      if (!quiet || status === 'loading') status = 'error';
+      return false;
     }
   }
 
@@ -123,66 +159,63 @@
   // server load). `initial` is fixed for this mount (drawer open/close is pushState,
   // not a reload), so capture its presence once and only bootstrap a client fetch
   // when the caller gave us none.
-  const preloaded = !!initial;
-  if (initial) build(initial);
+  const preloaded = untrack(() => !!initial);
+  untrack(() => {
+    if (initial) build(initial);
+    else if (initialItem) {
+      const col = columnOf(initialItem);
+      if (col) {
+        columns[col] = [{ ...initialItem }];
+        cardCol[initialItem.id] = col;
+        const target = columns[col][0];
+        if (target) openInitial(target);
+      }
+    }
+  });
 
   $effect(() => {
     if (!preloaded && isAuthenticated()) void load();
   });
 
-  // Search + the "needs attention" toggle, mirrored into `?q=`/`?attention=1` so a
-  // shared or reloaded link shows the same rows. One UrlSyncedState over both
-  // fields — not two separate ones — because each instance's write replaces the
-  // WHOLE query string with its own serialization; two independent states on the
-  // same page would each erase the other's param on every change. It writes the
-  // URL synchronously on every keystroke/click (the structural fix for the
-  // dropped-character race) and seeds from location.search rather than page.url,
-  // which lags after a shallow-routing back/forward. Filtering is local and
-  // instant, so there is nothing to debounce — setNow writes and applies
-  // together, and the view reads `value`.
-  const filters = new UrlSyncedState<{ q: string; attention: boolean }>(page.url.searchParams, {
-    parse: (p) => ({ q: p.get('q') ?? '', attention: p.get('attention') === '1' }),
-    serialize: (v) =>
-      new URLSearchParams({
-        ...(v.q ? { q: v.q } : {}),
-        ...(v.attention ? { attention: '1' } : {}),
-      }),
-  });
+  // Search, attention and stage, mirrored into the URL (see BOARD_FILTERS).
+  const filters = new UrlSyncedState(new URLSearchParams(page.url.search), BOARD_FILTERS);
   syncOnNavigation(filters);
   const query = $derived(filters.value.q);
   const attentionOnly = $derived(filters.value.attention);
+  // The stage filter is the list's: on the board the columns already ARE that filter,
+  // so it is neither offered nor applied there — a `?stage=` carried over from the
+  // list must not quietly empty five of the six columns.
+  const stageFilter = $derived(view === 'list' ? filters.value.stage : '');
 
+  const sort = $derived(filters.value.sort);
   const searching = $derived(query.trim().length > 0);
-  const filtering = $derived(searching || attentionOnly);
-  const matchesFilters = (i: BoardItem) => matchesQuery(i, query) && (!attentionOnly || needsAttention(i));
-  const shown = $derived<Record<BoardColumnId, BoardItem[]>>(
-    filtering
-      ? {
-          preparing: columns.preparing.filter(matchesFilters),
-          applied: columns.applied.filter(matchesFilters),
-          interview: columns.interview.filter(matchesFilters),
-          offer: columns.offer.filter(matchesFilters),
-          closed: columns.closed.filter(matchesFilters),
-        }
-      : columns,
-  );
-
-  // The list is the same rows, read in one sequence instead of four. Ordered by last
-  // activity — an application that moved yesterday is the one worth seeing first, which
-  // the columns cannot express because they order by stage.
-  const listItems = $derived(
-    Object.values(shown)
-      .flat()
-      .sort((a, b) => (b.last_activity_at ?? '').localeCompare(a.last_activity_at ?? '')),
-  );
+  const filtering = $derived(searching || attentionOnly || stageFilter !== '');
+  const matchesFilters = (i: BoardItem) =>
+    matchesQuery(i, query) && (!attentionOnly || needsAttention(i)) && matchesStage(i, stageFilter);
+  const shown = $derived(shownColumns(columns, filtering ? matchesFilters : null, sort));
+  const listItems = $derived(listOrder(shown, sort));
   const total = $derived(Object.values(columns).flat().length);
   const matched = $derived(Object.values(shown).flat().length);
 
-  function onconsider(id: BoardColumnId, items: BoardItem[]) {
+  function clearSearch() {
+    filters.setNow({ ...filters.value, q: '' });
+    searchInput?.focus();
+  }
+
+  function clearFilters() {
+    filters.setNow({ ...filters.value, q: '', attention: false, stage: '' });
+    searchInput?.focus();
+  }
+
+  function onconsider(id: BoardColumnId, items: BoardItem[], stopped: boolean) {
+    dragging = !stopped;
+    if (stopped) order.drop();
+    else order.drag();
     columns[id] = items; // live preview during the drag
   }
 
   function onfinalize(id: BoardColumnId, items: BoardItem[]) {
+    dragging = false;
     columns[id] = items;
     for (const item of items) {
       if (cardCol[item.id] !== id) {
@@ -190,74 +223,115 @@
         void persistMove(item, id);
       }
     }
+    order.drop();
   }
 
-  // Map a drop target to the backend write. Optimistic: on failure reload to
-  // resync (simplest correct revert for a small board).
+  // The application's own name, the way the card shows it — the posting can be gone.
+  const jobName = (item: MyJob) => item.job?.title || item.role_title || s.untitledJob;
+
+  const columnName = (id: BoardColumnId) => {
+    const col = BOARD_COLUMNS.find((c) => c.id === id);
+    return col ? columnLabel(col) : id;
+  };
+
+  const stageName = (stage: string | null) => (stage ? humanizeStage(stage, locale()) : s.noStage);
+
+  // Polite confirmation of a stage change, for whoever cannot see the card move.
+  function announceMove(item: MyJob, where: string) {
+    actionError = null;
+    announce(format(s.movedTo, { job: jobName(item), stage: where }));
+  }
+
+  // The visible alert is mounted together with its text, which a screen reader usually
+  // does not read; the shared announcer's standing region carries the voice.
+  function showError(message: string) {
+    actionError = message;
+    announce(message, 'assertive');
+  }
+
+  // A rejected move: reload to resync (the simplest correct revert for a small board), then
+  // say so — naming where the card actually landed, which only the reload knows.
+  async function rollBack(item: MyJob) {
+    await load();
+    const col = cardCol[item.id];
+    showError(
+      col
+        ? format(s.moveFailed, { job: jobName(item), stage: columnName(col) })
+        : format(s.moveFailedNoStage, { job: jobName(item) }),
+    );
+    // The drawer still holds the object the reload replaced; point it at the fresh one so it
+    // shows the stage the server kept rather than the one that failed.
+    if (drawer.item?.id === item.id) {
+      const fresh = rowWhere((i) => i.id === item.id);
+      if (fresh) drawer.item = fresh;
+    }
+  }
+
+  // Map a drop target to the backend write. Optimistic: on failure roll back and say so.
   async function persistMove(item: BoardItem, to: BoardColumnId) {
+    const done = order.beginWrite();
     try {
       switch (to) {
+        case 'unstaged':
+          await clearStage(item);
+          // A row with no saved mark has nothing to keep it on the board once its stage
+          // is gone; reload rather than leave a card the next load would not show.
+          if (!item.saved_at) {
+            done();
+            await load();
+          }
+          break;
         case 'preparing':
-          item.stage = 'preparing';
-          await api.trackApplication(item.id, { stage: 'preparing' });
-          break;
         case 'applied':
-          item.stage = 'applied';
-          await api.trackApplication(item.id, { stage: 'applied' });
-          break;
         case 'interview':
-          item.stage = 'interview';
-          await api.trackApplication(item.id, { stage: 'interview' });
-          break;
         case 'offer':
-          item.stage = 'offer';
-          await api.trackApplication(item.id, { stage: 'offer' });
+          item.stage = to;
+          await api.trackApplication(item.id, { stage: to });
           break;
         case 'closed':
           // Outcome unknown until the user picks: open the drawer, require a choice.
-          openItem = item;
-          pendingOutcome = true;
-          break;
+          drawer.askOutcome(item);
+          return;
         default:
           assertNever(to);
       }
+      announceMove(item, columnName(to));
     } catch {
-      await load();
+      done();
+      await rollBack(item);
+    } finally {
+      done();
     }
   }
 
   async function chooseOutcome(outcome: ClosedOutcome) {
-    if (!openItem) return;
-    const item = openItem;
-    item.stage = outcome;
-    pendingOutcome = false;
-    try {
-      await api.trackApplication(item.id, { stage: outcome });
-    } catch {
-      await load();
-    }
+    if (!drawer.item) return;
+    drawer.pendingOutcome = false;
+    await applyStage(drawer.item, outcome);
   }
 
   // The drawer acts on whatever is open; a list row acts on itself. Same write either
   // way, so the panel just names the open application.
   async function setStage(stage: string) {
-    if (openItem) await applyStage(openItem, stage);
+    if (drawer.item) await applyStage(drawer.item, stage);
   }
 
   // The drawer makes the actual review call itself (it alone holds the queue id, loaded
   // via getTrackedApplication) and calls this only to report the outcome — the mutation on
-  // openItem belongs here, the same division applyStage/setStage already draw for stage.
+  // drawer.item belongs here, the same division applyStage/setStage already draw for stage.
   function applyAutoApplyReview(decision: 'approved' | 'declined') {
-    if (openItem) openItem.auto_apply_status = decision;
+    const item = drawer.item;
+    if (item) order.writeNow(() => (item.auto_apply_status = decision));
   }
 
   async function applyStage(item: BoardItem, stage: string) {
+    const done = order.beginWrite();
     const prevCol = cardCol[item.id];
     item.stage = stage || null;
-    // "No stage" clears the pipeline, not the job. A SAVED job then falls back to
-    // Preparing (columnOf), which is where the board says a job you have taken on but
-    // not applied to lives — so this reads as moving the card back to the start rather
-    // than as deleting it. Only a job that was never saved leaves the board.
+    // "No stage" clears the pipeline, not the job. A SAVED job then falls back to the
+    // no-stage inbox (columnOf), where the board keeps a job you have taken on but not
+    // started — so this reads as moving the card back to the start rather than as
+    // deleting it. Only a job that was never saved leaves the board.
     if (!stage) item.applied_at = null;
     const nextCol = columnOf(item);
     if (nextCol === null) {
@@ -267,7 +341,7 @@
         columns[prevCol] = columns[prevCol].filter((i) => i.id !== item.id);
         Reflect.deleteProperty(cardCol, item.id);
       }
-      openItem = null;
+      drawer.close();
     } else if (prevCol && nextCol !== prevCol) {
       columns[prevCol] = columns[prevCol].filter((i) => i.id !== item.id);
       columns[nextCol] = [item, ...columns[nextCol]];
@@ -279,96 +353,157 @@
       if (stage) {
         await api.trackApplication(item.id, { stage });
       } else {
-        // Keeping the bookmark only means something while there is a posting to
-        // bookmark. An application whose posting was removed has no saved mark to
-        // preserve, and saveJob is addressed by a slug it does not have.
-        if (item.job) await api.saveJob(item.job.public_slug);
-        await api.clearApplicationStage(item.id);
+        await clearStage(item);
       }
+      announceMove(item, stageName(stage || null));
     } catch {
-      await load();
+      done();
+      await rollBack(item);
+    } finally {
+      done();
     }
   }
 
-  async function saveNotes(notes: string) {
-    if (!openItem) return;
-    openItem.notes = notes;
+  // The write behind "No stage", whether picked from a selector or by dropping a card
+  // into the inbox column.
+  async function clearStage(item: BoardItem) {
+    item.stage = null;
+    item.applied_at = null;
+    // Keeping the bookmark only means something while there is a posting to bookmark.
+    // An application whose posting was removed has no saved mark to preserve, and
+    // saveJob is addressed by a slug it does not have.
+    if (item.job) {
+      await api.saveJob(item.job.public_slug);
+      item.saved_at ??= new Date().toISOString();
+    }
+    await api.clearApplicationStage(item.id);
+    void refreshAppliedCompanies();
+  }
+
+  // Rejects on failure: the editor reports it beside itself and keeps the text for a retry.
+  // The row is written only once the server has it — writing it first would push the old
+  // value back into the editor on a rollback and lose what the user typed.
+  //
+  // Bound to the item rather than read from drawer.item: the editor also saves on teardown,
+  // which on a close runs after drawer.item is already null.
+  async function saveNotes(item: BoardItem, notes: string) {
+    const done = order.beginWrite();
     try {
-      await api.trackApplication(openItem.id, { notes });
-    } catch {
-      /* keep optimistic value; a transient failure shouldn't drop the edit */
+      await api.trackApplication(item.id, { notes });
+      item.notes = notes;
+    } catch (e) {
+      // Saved on the way out (Escape, Back): the editor is gone, so the board says it.
+      if (drawer.item?.id !== item.id) showError(format(s.notesFailed, { job: jobName(item) }));
+      throw e;
+    } finally {
+      done();
     }
   }
 
-  async function remove() {
-    if (!openItem) return;
-    const item = openItem;
+  // Shared by the card and drawer. Untracking clears progress and notes, so the
+  // card leaves only after the server agrees. Each caller displays a failure in place.
+  async function removeItem(item: MyJob) {
+    const done = order.beginWrite();
+    try {
+      await api.untrackApplication(item.id);
+      void refreshAppliedCompanies();
+    } catch {
+      throw new Error(s.removeFailed);
+    } finally {
+      done();
+    }
     const col = cardCol[item.id];
     if (col) {
       columns[col] = columns[col].filter((i) => i.id !== item.id);
       Reflect.deleteProperty(cardCol, item.id);
     }
-    openItem = null;
+    if (drawer.item?.id === item.id) drawer.close();
+    announce(format(s.removed, { job: jobName(item) }));
+    // The card that opened the drawer is gone, so the drawer's own focus return would land
+    // on <body>. The search field is the board's first control and is there in both views.
+    // The last card going takes the field with it; the empty state stands in.
+    await tick();
+    (searchInput ?? emptyState)?.focus();
+  }
+
+  async function remove() {
+    if (drawer.item) await removeItem(drawer.item);
+  }
+
+  let removing = $state<string[]>([]);
+  async function quickRemove(item: MyJob) {
+    if (removing.includes(item.id)) return;
+    removing = [...removing, item.id];
+    actionError = null;
     try {
-      await api.untrackApplication(item.id);
+      await removeItem(item);
     } catch {
-      await load();
+      showError(s.removeFailed);
+    } finally {
+      removing = removing.filter((id) => id !== item.id);
     }
   }
 
-  function closeDrawer() {
-    if (pendingOutcome) {
-      // Closing without choosing an outcome reverts the Closed drop.
-      pendingOutcome = false;
-      void load();
-    }
-    openItem = null;
-    pushState(resolve('/my/tracking'), {}); // drop the per-application slug from the URL
+  // The row of columns is wider than a phone, and a hidden scrollbar leaves nothing saying
+  // so: fade whichever edge still has columns beyond it.
+  const rowEdges = new ScrollEdges();
+  let boardRow = $state<HTMLDivElement>();
+  let visibleColumn = $state<BoardColumnId>('unstaged');
+
+  $effect(() => {
+    if (boardRow)
+      untrack(() => {
+        const first =
+          (initialId ? cardCol[initialId] : undefined) ??
+          BOARD_COLUMNS.find((column) => shown[column.id].length > 0)?.id;
+        if (first) goToColumn(first);
+        else syncVisibleColumn();
+      });
+  });
+
+  function syncVisibleColumn() {
+    if (boardRow) visibleColumn = nearestColumn(boardRow) ?? visibleColumn;
+  }
+
+  function goToColumn(id: string) {
+    if (boardRow && scrollToColumn(boardRow, id)) syncVisibleColumn();
+  }
+
+  // Back and Forward over the drawer's history entry (see BoardDrawer.follow).
+  $effect(() => {
+    const id = page.state.trackingItem;
+    untrack(() => drawer.follow(id, (want) => rowWhere((i) => i.id === want)));
+  });
+
+  // A card added from outside HireMeToday: reload rather than splice it in (its id, stage group
+  // and company are the server's to shape), then name it as the board now shows it.
+  async function onAdded(slug: string) {
+    const refreshed = await load(true);
+    void refreshAppliedCompanies();
+    const card = rowWhere((i) => i.job?.public_slug === slug);
+    if (refreshed && card) {
+      // A filter that hides the new card would leave the success message unbacked.
+      if (filtering && !matchesFilters(card)) filters.setNow({ ...filters.value, q: '', attention: false, stage: '' });
+      actionError = null;
+      announce(format(s.added, { job: jobName(card) }));
+    } else showError(s.addedNotShown);
+    // Focus left on <body> (the empty state's button is gone) moves to the search field.
+    await tick();
+    const active = document.activeElement;
+    if (!active || active === document.body) (searchInput ?? emptyState)?.focus();
   }
 
   function openFollowUp(item: MyJob) {
     followUpItem = item as BoardItem;
   }
 
-  // Start a conversation held against one application and hand it over to the assistant
-  // page, which opens it — the agent speaks first, so there is nothing to type on the way
-  // in. The board does not wait for the turn: creating the session is the whole of its
-  // job here.
-  async function startApplicationSession(
-    item: MyJob,
-    create: (slug: string) => Promise<{ id: string }>,
-    failure: string,
-  ) {
-    if (startingSession || !item.job) return;
-    startingSession = true;
-    try {
-      const session = await create(item.job.public_slug);
-      await goto(resolve('/my/assistant/[[id]]', { id: session.id }));
-    } catch {
-      sessionError = failure;
-    } finally {
-      startingSession = false;
-    }
-  }
-
-  const startRehearsal = (item: MyJob) =>
-    startApplicationSession(item, createRehearsal, s.rehearsalFailed);
-  const startDebrief = (item: MyJob) =>
-    startApplicationSession(item, createDebrief, s.debriefFailed);
-
   // Stamp the recorded chase onto the card in place. The board holds the only copy
   // of the row, and reloading the whole listing to learn one timestamp is noise —
   // the same optimistic treatment stage moves already get.
   function markChased(at: string) {
-    if (followUpItem) followUpItem.followed_up_at = at;
-  }
-
-  function openDrawer(item: MyJob) {
-    openItem = item as BoardItem;
-    pendingOutcome = false;
-    // Give the open application its own shareable URL without a full navigation.
-    // Keyed by the row id, so an application whose posting was removed gets one too.
-    pushState(resolve('/my/tracking/[id]', { id: (item as BoardItem).id }), {});
+    // A reload may have replaced the dialog's card: mark the live one, as a write.
+    const target = followUpItem && (rowWhere((i) => i.id === followUpItem?.id) ?? followUpItem);
+    if (target) order.writeNow(() => (target.followed_up_at = at));
   }
 </script>
 
@@ -376,90 +511,105 @@
   <States state="loading" />
 {:else if status === 'error'}
   <States state="error" message={s.loadError} />
+{:else if total === 0}
+  <BoardEmptyState bind:element={emptyState} onadd={() => (adding = true)} />
 {:else}
-  <!-- One field over both views. It narrows what is already loaded: the listing is
-       bounded, and a request per keystroke would buy nothing. -->
-  <div class="mb-3 flex items-center gap-2">
-    <div class="relative flex-1 sm:max-w-xs">
-      <Search
-        class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <input
-        type="search"
-        value={query}
-        oninput={(e) => filters.setNow({ ...filters.value, q: e.currentTarget.value })}
-        placeholder={s.searchPlaceholder}
-        aria-label={s.searchAria}
-        class="w-full rounded-md border border-input bg-transparent py-1.5 pl-8 pr-8 text-sm"
-      />
-      {#if searching}
-        <button
-          type="button"
-          onclick={() => filters.setNow({ ...filters.value, q: '' })}
-          aria-label={s.clearSearchAria}
-          class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <XIcon class="size-3.5" />
-        </button>
-      {/if}
+  <JobBoardToolbar
+    bind:searchInput
+    {filters}
+    {searching}
+    onClearSearch={clearSearch}
+    {view}
+    {visibleColumn}
+    onGoToColumn={goToColumn}
+    {columnLabel}
+    counts={Object.fromEntries(BOARD_COLUMNS.map((c) => [c.id, shown[c.id].length]))}
+    {filtering}
+    {matched}
+    {total}
+    onAdd={() => (adding = true)}
+  />
+
+  {#if filtering && matched === 0}
+    <div class="rounded-xl border border-dashed border-border">
+      <EmptyState title={s.noMatches} description={s.noMatchesDescription}>
+        {#snippet action()}
+          <Button variant="outline" size="sm" class="min-h-11 sm:min-h-0" onclick={clearFilters}
+            >{s.clearFilters}</Button
+          >
+        {/snippet}
+      </EmptyState>
     </div>
-    <button
-      type="button"
-      aria-pressed={attentionOnly}
-      onclick={() => filters.setNow({ ...filters.value, attention: !attentionOnly })}
+  {:else if view === 'list'}
+    <!-- Keyed on the filters so a new search starts from the first page: the list draws
+         rows a page at a time, and a cleared filter would otherwise redraw every row a
+         long scroll had reached, in one update. -->
+    {#key `${query}|${attentionOnly}|${stageFilter}|${sort}`}
+      <BoardList
+        items={listItems}
+        onopen={(item) => drawer.open(item)}
+        onsetstage={applyStage}
+        onremove={quickRemove}
+        {removing}
+      />
+    {/key}
+  {:else}
+    <div
+      bind:this={boardRow}
+      onscroll={syncVisibleColumn}
+      {@attach rowEdges.attach}
       class={cn(
-        'shrink-0 rounded-md border px-2.5 py-1.5 text-sm font-medium transition-colors',
-        attentionOnly
-          ? 'border-warning/50 bg-warning-muted/40 text-warning-strong'
-          : 'border-input text-muted-foreground hover:bg-accent hover:text-foreground',
+        'no-scrollbar flex gap-3 overflow-x-auto pb-2',
+        !dragging && 'snap-x snap-mandatory',
+        !rowEdges.atStart && 'mask-l-from-97%',
+        !rowEdges.atEnd && 'mask-r-from-97%',
       )}
     >
-      {s.needsAttention}
-    </button>
-    {#if filtering}
-      <span class="shrink-0 text-xs tabular-nums text-muted-foreground">{format(s.matchedOfTotal, { matched: String(matched), total: String(total) })}</span>
-    {/if}
-  </div>
-
-  {#if view === 'list'}
-    <BoardList items={listItems} onopen={openDrawer} onsetstage={applyStage} />
-  {:else}
-    <div class="no-scrollbar flex gap-3 overflow-x-auto pb-2">
       {#each BOARD_COLUMNS as col (col.id)}
         <BoardColumn
           id={col.id}
-          label={col.label}
+          label={columnLabel(col)}
+          emptyHint={s.columnEmpty}
           items={shown[col.id]}
-          dragDisabled={filtering}
+          dragDisabled={filtering || sort !== 'default'}
           {onconsider}
           {onfinalize}
-          onopen={openDrawer}
+          onopen={(item) => drawer.open(item)}
+          onremove={quickRemove}
+          {removing}
         />
       {/each}
     </div>
   {/if}
 {/if}
 
-{#if openItem}
-  {#key openItem.id}
+{#if actionError}
+  <BoardActionError message={actionError} ondismiss={() => (actionError = null)} />
+{/if}
+
+{#if drawer.item}
+  {#key drawer.item.id}
+    {@const item = drawer.item}
     <JobDrawer
-      item={openItem}
-      {pendingOutcome}
+      initialTab={drawer.onDeepLink && initialAutoApply ? 'auto_apply' : 'application'}
+      {item}
+      pendingOutcome={drawer.pendingOutcome}
       onsetstage={setStage}
-      onsavenotes={saveNotes}
+      onsavenotes={(notes) => saveNotes(item, notes)}
       onchooseoutcome={chooseOutcome}
       onautoapplyreview={applyAutoApplyReview}
       onremove={remove}
-      onclose={closeDrawer}
-      onrehearse={startRehearsal}
-      ondebrief={startDebrief}
+      onclose={drawer.close}
       onfollowup={openFollowUp}
-      {startingSession}
-      {sessionError}
       blocked={!!followUpItem}
     />
   {/key}
+{/if}
+
+{#if adding}
+  {#await import('./AddApplicationDialog.svelte') then { default: AddApplicationDialog }}
+    <AddApplicationDialog onclose={() => (adding = false)} onadded={onAdded} />
+  {/await}
 {/if}
 
 {#if followUpItem}

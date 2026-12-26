@@ -22,9 +22,9 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/identity/accountdelete"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/accountdelete"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // memBlobs is an in-memory blobstore.Store that records what was deleted.
@@ -43,6 +43,16 @@ func newMemBlobs(keys ...string) *memBlobs {
 
 func (m *memBlobs) Put(context.Context, string, string, io.Reader, int64) error { return nil }
 func (m *memBlobs) Get(context.Context, string) (io.ReadCloser, error)          { return nil, nil }
+
+func (m *memBlobs) List(_ context.Context, prefix string) ([]string, error) {
+	var out []string
+	for k := range m.objects {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
 
 func (m *memBlobs) Delete(_ context.Context, key string) error {
 	if m.failOn != "" && key == m.failOn {
@@ -134,11 +144,8 @@ func TestDeleteAccountEndToEnd(t *testing.T) {
 		{"job interaction", `INSERT INTO user_jobs (user_id, job_id, saved_at) VALUES ($1, $2, now())`, []any{leaver, jobID}},
 		{"job analysis", `INSERT INTO user_job_analysis (user_id, job_id, analysis, model) VALUES ($1, $2, '{}'::jsonb, 'test-model')`, []any{leaver, jobID}},
 		{"cv", `INSERT INTO cvs (user_id, title, data) VALUES ($1, 'CV', '{}'::jsonb)`, []any{leaver}},
-		{"credit balance", `INSERT INTO credit_balances (user_id, period, remaining) VALUES ($1, '2026-07', 10)`, []any{leaver}},
-		{"credit ledger", `INSERT INTO credit_ledger (user_id, period, kind, delta) VALUES ($1, '2026-07', 'grant', 10)`, []any{leaver}},
-		// The plan's two tables and the plan itself. The old credit pair above is still
-		// seeded because it still exists: it is written by nobody now, dropped in a later
-		// change, and until then deletion has to reach both.
+		// The plan's two tables and the plan itself. The old monthly credit pair (0031) was
+		// seeded here too until 0309 dropped it.
 		{"usage counter", `INSERT INTO usage_daily (user_id, feature, day, used) VALUES ($1, 'match', CURRENT_DATE, 2)`, []any{leaver}},
 		{"usage ledger", `INSERT INTO usage_ledger (user_id, feature, day, kind, delta, ref) VALUES ($1, 'match', CURRENT_DATE, 'consume', 1, 'job-1')`, []any{leaver}},
 		{"pro subscription", `UPDATE users SET pro_until_stripe = now() + interval '30 days' WHERE id = $1`, []any{leaver}},
@@ -150,6 +157,7 @@ func TestDeleteAccountEndToEnd(t *testing.T) {
 		{"gmail email", `INSERT INTO emails (user_id, source, external_id, received_at) VALUES ($1, 'gmail', 'g-msg-1', now())`, []any{leaver}},
 		{"referral offer", `INSERT INTO referral_offers (user_id, company_slug, proof_object_key) VALUES ($1, 'acme', 'referral-proof/leaver/acme.pdf')`, []any{leaver}},
 		{"company vote", `INSERT INTO company_votes (user_id, company_slug, vote) VALUES ($1, 'acme', 1)`, []any{leaver}},
+		{"watched company", `INSERT INTO company_watchlist (user_id, company_slug) VALUES ($1, 'acme')`, []any{leaver}},
 		{"notification settings", `INSERT INTO notification_settings (user_id, enabled) VALUES ($1, true)`, []any{leaver}},
 		{"persona", `INSERT INTO community_personas (user_id, handle) VALUES ($1, 'quiet-otter')`, []any{leaver}},
 		{"stayer persona", `INSERT INTO community_personas (user_id, handle) VALUES ($1, 'brisk-heron')`, []any{stayer}},
@@ -203,8 +211,6 @@ func TestDeleteAccountEndToEnd(t *testing.T) {
 			{"user_jobs", "user_id"},
 			{"user_job_analysis", "user_id"},
 			{"cvs", "user_id"},
-			{"credit_balances", "user_id"},
-			{"credit_ledger", "user_id"},
 			// The plan's tables. A daily counter that outlived its owner would follow a
 			// new account registered on the same address into a spent allowance it never
 			// used — the address is released deliberately, so what hangs off the old id
@@ -218,6 +224,7 @@ func TestDeleteAccountEndToEnd(t *testing.T) {
 			{"emails", "user_id"},
 			{"referral_offers", "user_id"},
 			{"company_votes", "user_id"},
+			{"company_watchlist", "user_id"},
 			{"notification_settings", "user_id"},
 			{"community_personas", "user_id"},
 		} {

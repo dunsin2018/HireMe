@@ -9,6 +9,27 @@ import (
 	"context"
 )
 
+const deleteOrphanAliasCompanies = `-- name: DeleteOrphanAliasCompanies :execrows
+DELETE FROM companies c
+USING company_slug_aliases a
+WHERE c.slug = a.alias_slug
+  AND NOT c.is_reference
+  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.company_slug = c.slug)
+`
+
+// The second half: drop the companies row of every retired slug that no job carries any more.
+// Until it is gone GET /companies/<retired> still FINDS a company — one with no jobs — and
+// answers 200 instead of falling through to the alias lookup and the 301. Scoped to the
+// registry for the same reason as above; reference rows are kept, as DeleteOrphanCompanies
+// keeps them.
+func (q *Queries) DeleteOrphanAliasCompanies(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOrphanAliasCompanies)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCompanySlugAlias = `-- name: GetCompanySlugAlias :one
 SELECT canonical_slug
 FROM company_slug_aliases
@@ -47,6 +68,97 @@ func (q *Queries) InsertCompanySlugAlias(ctx context.Context, arg InsertCompanyS
 		arg.FoldedKey,
 		arg.Reason,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertDerivedCompanySlugAliases = `-- name: InsertDerivedCompanySlugAliases :execrows
+WITH batch AS (
+    SELECT unnest($1::text[])     AS alias_slug,
+           unnest($2::text[]) AS canonical_slug,
+           unnest($3::text[])     AS folded_key
+)
+INSERT INTO company_slug_aliases (alias_slug, canonical_slug, folded_key, reason)
+SELECT a.alias_slug, a.canonical_slug, a.folded_key, 'legal_form'
+FROM batch a
+WHERE a.alias_slug <> a.canonical_slug
+  AND NOT EXISTS (SELECT 1 FROM batch b
+                  WHERE b.canonical_slug = a.alias_slug OR b.alias_slug = a.canonical_slug)
+  AND EXISTS (SELECT 1 FROM companies c WHERE c.slug = a.canonical_slug)
+  AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.company_slug = a.alias_slug)
+  AND NOT EXISTS (SELECT 1 FROM company_slug_aliases x WHERE x.canonical_slug = a.alias_slug)
+  AND NOT EXISTS (SELECT 1 FROM company_slug_aliases x WHERE x.alias_slug = a.canonical_slug)
+  AND NOT EXISTS (SELECT 1 FROM company_slug_aliases x
+                  WHERE x.folded_key = a.folded_key AND x.canonical_slug <> a.canonical_slug)
+ON CONFLICT (alias_slug) DO NOTHING
+`
+
+type InsertDerivedCompanySlugAliasesParams struct {
+	AliasSlugs     []string `json:"alias_slugs"`
+	CanonicalSlugs []string `json:"canonical_slugs"`
+	FoldedKeys     []string `json:"folded_keys"`
+}
+
+// Record the redirects cmd/backfill-derive earned when it re-keyed a company whose slug an older
+// rule had minted from the same name (normalize.SlugPredatesRule) — the retirement
+// cmd/merge-companies records for a lone company, reached here from the other side. Without
+// it /companies/<old> serves an empty page for a URL search engines and links still hold.
+//
+// Arrays of equal length, one alias per index, the caller bounds a chunk. Every guard keeps
+// the registry's invariants rather than trusting the caller:
+//   - DO NOTHING on alias_slug: the canon freezes at first merge.
+//   - the old slug must not be anyone's canon (a frozen canon never moves),
+//   - the new slug must not itself be retired (no chains: the 301 reads one hop),
+//   - the folded key must not already point at a DIFFERENT canon (one canon per key —
+//     ResolveCompanySlugAliases orders a violation away, it does not prevent it).
+//   - the same two rules hold WITHIN the batch, which the registry checks cannot see.
+//   - the canon must have a companies row, or the 301 lands on a 404 (a canon carried only by
+//     private rows gets none from InsertMissingCompaniesForSlugs).
+//   - the old slug must carry no job at all. The pass decides from the rows IT saw, and a
+//     bounded or stopped one (a window, a resume point, the closed-within cutoff) may not have
+//     seen them all — an unvisited row could be another employer's. Only an emptied slug is
+//     fully accounted for, and a slug still holding rows needs no redirect: its page exists.
+func (q *Queries) InsertDerivedCompanySlugAliases(ctx context.Context, arg InsertDerivedCompanySlugAliasesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertDerivedCompanySlugAliases, arg.AliasSlugs, arg.CanonicalSlugs, arg.FoldedKeys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertMissingCanonicalCompanies = `-- name: InsertMissingCanonicalCompanies :execrows
+INSERT INTO companies (slug, name)
+SELECT DISTINCT ON (j.company_slug) j.company_slug, j.company
+FROM jobs j
+WHERE NOT j.is_private
+  AND j.company_slug IN (
+    SELECT a.canonical_slug
+    FROM company_slug_aliases a
+    WHERE NOT EXISTS (SELECT 1 FROM companies c WHERE c.slug = a.canonical_slug)
+)
+ORDER BY j.company_slug, j.created_at DESC, j.id DESC
+ON CONFLICT (slug) DO NOTHING
+`
+
+// The first half of the merge worker's catalogue reconcile: a companies row for every canonical
+// slug that holds jobs and has none. A re-key moves jobs onto a canonical slug no crawl has
+// written yet (the alias spelling was the one the source used), and without a row
+// GET /companies/<canonical> is a 404 — the very page the alias 301s to.
+//
+// Scoped to the alias REGISTRY, not to the whole jobs table. The full SyncCompaniesFromJobs
+// this replaces costs the same on a 20-group wave as on a 20k-group one, and on 2026-10-28 one
+// held its transaction for 56 minutes while every ingest UpsertJob — which upserts the same
+// table — queued behind it. This reads only the canonicals that lack a row, through the
+// company_slug index. The registry rather than the current wave, so a run interrupted before
+// its reconcile is healed by the next one, whose plan no longer holds the drained slugs.
+//
+// The name is the most recent one seen for the slug, as ListCompaniesForMerge reads it, so the
+// row is not named after whichever variant the scan met first. Private rows are skipped: a JD
+// one user pasted in must not name a public company (see ListSlugLikeCompaniesForBackfill).
+func (q *Queries) InsertMissingCanonicalCompanies(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, insertMissingCanonicalCompanies)
 	if err != nil {
 		return 0, err
 	}
@@ -131,6 +243,44 @@ func (q *Queries) ListCompaniesForMerge(ctx context.Context) ([]ListCompaniesFor
 	return items, nil
 }
 
+const listCompaniesForMergeBySlugs = `-- name: ListCompaniesForMergeBySlugs :many
+SELECT company_slug AS slug,
+       ((array_agg(company ORDER BY created_at DESC, id DESC))[1])::text AS name,
+       count(*) FILTER (WHERE closed_at IS NULL)::int AS job_count
+FROM jobs
+WHERE company_slug = ANY($1::text[])
+GROUP BY company_slug
+`
+
+type ListCompaniesForMergeBySlugsRow struct {
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	JobCount int32  `json:"job_count"`
+}
+
+// ListCompaniesForMerge for the slugs a person named (--exact-slugs), read through the
+// company_slug index. The whole-table read groups 22.8M rows and did not finish in 50 minutes
+// under prod's load on 2026-11-03, so a merge of three slugs could not be planned at all.
+func (q *Queries) ListCompaniesForMergeBySlugs(ctx context.Context, slugs []string) ([]ListCompaniesForMergeBySlugsRow, error) {
+	rows, err := q.db.Query(ctx, listCompaniesForMergeBySlugs, slugs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListCompaniesForMergeBySlugsRow{}
+	for rows.Next() {
+		var i ListCompaniesForMergeBySlugsRow
+		if err := rows.Scan(&i.Slug, &i.Name, &i.JobCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCompanySlugAliases = `-- name: ListCompanySlugAliases :many
 SELECT DISTINCT folded_key, canonical_slug
 FROM company_slug_aliases
@@ -163,6 +313,79 @@ func (q *Queries) ListCompanySlugAliases(ctx context.Context) ([]ListCompanySlug
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const rekeyAndRenameCompanySlugChunk = `-- name: RekeyAndRenameCompanySlugChunk :many
+WITH moved AS MATERIALIZED (
+    SELECT j.id
+    FROM jobs j JOIN job_activity a ON a.job_id = j.id
+    WHERE j.company_slug = $1
+    ORDER BY j.id
+    LIMIT $2
+    FOR NO KEY UPDATE OF j, a
+), updated AS (
+    UPDATE jobs
+    SET company = CASE WHEN jobs.is_private THEN jobs.company
+                       ELSE COALESCE(NULLIF($3::text, ''), jobs.company) END,
+        company_slug = $4,
+        company_slug_folded = replace($4, '-', ''),
+        updated_at = now()
+    FROM moved
+    WHERE jobs.id = moved.id
+    RETURNING jobs.id, COALESCE(jobs.posted_at, jobs.created_at) AS eff_posted_at,
+        jobs.closed_at IS NULL AND jobs.duplicate_of IS NULL AND NOT jobs.is_private AS indexed
+), queued AS (
+    INSERT INTO search_outbox (job_id, job_posted_at)
+    SELECT id, eff_posted_at FROM updated WHERE indexed
+    -- Re-stamp a live entry as RequeueSearchOutbox does.
+    ON CONFLICT (job_id) DO UPDATE
+        SET id = DEFAULT, created_at = now(), attempts = 0, last_error = '', failed_at = NULL
+)
+SELECT id FROM updated
+`
+
+type RekeyAndRenameCompanySlugChunkParams struct {
+	AliasSlug     string `json:"alias_slug"`
+	ChunkSize     int32  `json:"chunk_size"`
+	Name          string `json:"name"`
+	CanonicalSlug string `json:"canonical_slug"`
+}
+
+// RekeyCompanySlugChunk for a moderator's approval: the moved rows also take the canon's
+// display name, so a posting shows the employer the moderator decided it belongs to, and the
+// open, canonical, public ones are queued for search (their indexed company and slug changed),
+// as RenamePlaceholderBoardJobs does. merge-companies keeps RekeyCompanySlugChunk: a rule-made
+// merge leaves jobs.company alone.
+//
+// Idempotent like RekeyCompanySlugChunk: moved rows leave the alias_slug set. Returns one row
+// per moved job.
+// The posting and its activity row are locked before the outbox insert (db/AGENTS.md lock
+// order), as SetJobApplicationURL does. An empty name keeps each row's own company, and a
+// private JD (InsertPrivateJob) always keeps the name its owner gave it: it moves with the slug,
+// as under RekeyCompanySlugChunk, but a public decision does not rewrite a user's own text.
+func (q *Queries) RekeyAndRenameCompanySlugChunk(ctx context.Context, arg RekeyAndRenameCompanySlugChunkParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, rekeyAndRenameCompanySlugChunk,
+		arg.AliasSlug,
+		arg.ChunkSize,
+		arg.Name,
+		arg.CanonicalSlug,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -207,15 +430,18 @@ func (q *Queries) RekeyCompanySlugChunk(ctx context.Context, arg RekeyCompanySlu
 }
 
 const resolveCompanySlugAliases = `-- name: ResolveCompanySlugAliases :many
-SELECT folded_key, canonical_slug
-FROM company_slug_aliases
-WHERE folded_key = ANY($1::text[])
-ORDER BY folded_key, canonical_slug
+SELECT a.folded_key, a.canonical_slug,
+       COALESCE(CASE WHEN a.reason = 'moderator' THEN c.name END, '')::text AS display_name
+FROM company_slug_aliases a
+LEFT JOIN companies c ON c.slug = a.canonical_slug
+WHERE a.folded_key = ANY($1::text[])
+ORDER BY a.folded_key, a.canonical_slug, a.reason <> 'moderator'
 `
 
 type ResolveCompanySlugAliasesRow struct {
 	FoldedKey     string `json:"folded_key"`
 	CanonicalSlug string `json:"canonical_slug"`
+	DisplayName   string `json:"display_name"`
 }
 
 // The canonical slug for each folded key in the batch — one round trip per board run, not
@@ -232,6 +458,14 @@ type ResolveCompanySlugAliasesRow struct {
 // canonical_slug per folded_key" without a second table, and this design deliberately keeps
 // one. Without the ORDER BY a violation would resolve differently run to run; with it, the
 // adapter can also see the conflict and say so.
+//
+// display_name is the name a posting under this key should show: the canon's companies.name
+// for a MODERATOR alias (a person decided the source named the wrong employer, so its spelling
+// is wrong, not merely different), ” for every rule-made class (legal_form, spelling,
+// board_name), whose postings keep the source's spelling. ” also when the canon has no
+// companies row. The rule lives here so every registry reader sees one policy.
+// A moderator row sorts first within one canon, so a key that also holds a rule-made row for the
+// same canon still resolves to the canon's name on every run.
 func (q *Queries) ResolveCompanySlugAliases(ctx context.Context, foldedKeys []string) ([]ResolveCompanySlugAliasesRow, error) {
 	rows, err := q.db.Query(ctx, resolveCompanySlugAliases, foldedKeys)
 	if err != nil {
@@ -241,7 +475,7 @@ func (q *Queries) ResolveCompanySlugAliases(ctx context.Context, foldedKeys []st
 	items := []ResolveCompanySlugAliasesRow{}
 	for rows.Next() {
 		var i ResolveCompanySlugAliasesRow
-		if err := rows.Scan(&i.FoldedKey, &i.CanonicalSlug); err != nil {
+		if err := rows.Scan(&i.FoldedKey, &i.CanonicalSlug, &i.DisplayName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,7 +1,7 @@
 package experience
 
 import (
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // This file is the ONE adapter that names a concrete source. Import itself takes

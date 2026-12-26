@@ -2,11 +2,11 @@ package autofillagent_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ai/autofillagent"
+	"github.com/strelov1/freehire/internal/ai/autofillagent"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // fakeTools answers read_form from a canned form and records what fill_simple
@@ -70,8 +70,8 @@ func (p plannerFunc) Choose(context.Context, autofillagent.Field, []string, auto
 
 func profile() autofillagent.Profile {
 	return autofillagent.Profile{
-		"full_name": "Jane Doe",
-		"email":     "jane@example.com",
+		"full_name": "Ilya Strelov",
+		"email":     "ilya@example.com",
 		"location":  "Berlin, Germany",
 	}
 }
@@ -88,7 +88,7 @@ func TestRunFillsThePlannedFieldsAndReportsThem(t *testing.T) {
 		}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestRunDropsAValueThatIsNotGroundedInTheProfile(t *testing.T) {
 		}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestRunDoesNotAnswerAYesNoQuestionTheProfileSaysNothingAbout(t *testing.T) 
 		return []autofillagent.Fill{{Label: "Willing to relocate", Value: "true"}}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestRunAcceptsAValueDerivedFromAProfileValue(t *testing.T) {
 		return []autofillagent.Fill{{Label: "City", Value: "Berlin"}}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestRunFillsAScreeningQuestionFromTheProfile(t *testing.T) {
 	profileWithScreening := profile()
 	profileWithScreening["notice_period"] = "30 days"
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profileWithScreening)
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profileWithScreening, nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -191,7 +191,11 @@ func TestRunFillsAScreeningQuestionFromTheProfile(t *testing.T) {
 	}
 }
 
-func TestRunReportsComboboxesInsteadOfFillingThem(t *testing.T) {
+// A widget the plan never targeted is one the profile has no answer for — the planner
+// names every widget worth opening. It is the user's question to answer, not a widget the
+// agent cannot drive, so it belongs with the unanswered fields: "not fillable yet" there
+// told a candidate the product was missing a capability when it was missing their answer.
+func TestRunLeavesAnUntargetedComboboxForTheUser(t *testing.T) {
 	tools := &fakeTools{fields: []autofillagent.Field{
 		{Label: "Email", Type: "email"},
 		{Label: "Country", Type: "text", Combo: true},
@@ -200,15 +204,15 @@ func TestRunReportsComboboxesInsteadOfFillingThem(t *testing.T) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if !contains(rep.Deferred, "Country") {
-		t.Fatalf("deferred = %v, want the combobox", rep.Deferred)
+	if !contains(rep.Unmapped, "Country") {
+		t.Fatalf("unmapped = %v, want the untargeted combobox", rep.Unmapped)
 	}
-	if contains(rep.Filled, "Country") {
-		t.Fatal("a combobox was reported as filled")
+	if contains(rep.Deferred, "Country") || contains(rep.Filled, "Country") {
+		t.Fatalf("an untargeted combobox was reported as deferred or filled: %+v", rep)
 	}
 }
 
@@ -218,7 +222,7 @@ func TestRunSkipsTheBrowserEntirelyWhenNothingIsPlanned(t *testing.T) {
 		return nil, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -243,7 +247,7 @@ func TestRunLeavesUnlabelledControlsOutOfTheReport(t *testing.T) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -267,7 +271,7 @@ func TestRunReportsRequiredFieldsBeforeOptionalOnes(t *testing.T) {
 		return nil, nil
 	})
 
-	rep, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	rep, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -287,7 +291,7 @@ func TestRunFailsWhenThePageHasNoForm(t *testing.T) {
 		return nil, nil
 	})
 
-	if _, err := autofillagent.Run(context.Background(), tools, planner, profile()); err == nil {
+	if _, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil); err == nil {
 		t.Fatal("Run succeeded on a page with no fields")
 	}
 }
@@ -298,7 +302,7 @@ func TestRunSurfacesAToolFailure(t *testing.T) {
 		return nil, nil
 	})
 
-	_, err := autofillagent.Run(context.Background(), tools, planner, profile())
+	_, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil)
 	if err == nil || err.Error() != "the browser extension is not connected" {
 		t.Fatalf("err = %v, want the tool's message", err)
 	}
@@ -319,7 +323,7 @@ func TestRunTagsEachFillWithItsFieldsFrameAndForm(t *testing.T) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
 
-	if _, err := autofillagent.Run(context.Background(), tools, planner, profile()); err != nil {
+	if _, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -356,7 +360,7 @@ func TestRunDoesNotWriteIntoASignupSharingTheApplicationsLabel(t *testing.T) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
 
-	if _, err := autofillagent.Run(context.Background(), tools, planner, profile()); err != nil {
+	if _, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
@@ -379,7 +383,7 @@ func TestRunKeepsEveryFieldWhenNoUploadNamesTheApplication(t *testing.T) {
 		return []autofillagent.Fill{{Label: "Email", Value: p["email"]}}, nil
 	})
 
-	if _, err := autofillagent.Run(context.Background(), tools, planner, profile()); err != nil {
+	if _, err := autofillagent.Run(context.Background(), tools, planner, profile(), nil); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if len(tools.requested) != 1 {

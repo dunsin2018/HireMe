@@ -7,7 +7,7 @@ import (
 
 func TestRenderPublishesZeroWhenNothingDrifted(t *testing.T) {
 	out := render(nil)
-	if !strings.Contains(out, "hireme_search_settings_drift_count 0") {
+	if !strings.Contains(out, "freehire_search_settings_drift_count 0") {
 		t.Errorf("a zero drift count was not published:\n%s", out)
 	}
 }
@@ -20,7 +20,7 @@ func TestRenderPublishesTheDriftCount(t *testing.T) {
 		`jobs: sortable attribute "view_count" not yet live`,
 		`jobs: embedder "skills" not yet live`,
 	})
-	if !strings.Contains(out, "hireme_search_settings_drift_count 2") {
+	if !strings.Contains(out, "freehire_search_settings_drift_count 2") {
 		t.Errorf("drift count 2 not published:\n%s", out)
 	}
 }
@@ -29,10 +29,10 @@ func TestRenderPublishesTheDriftCount(t *testing.T) {
 // parse, so a malformed payload quietly stops existing rather than failing loudly.
 func TestRenderCarriesHelpAndType(t *testing.T) {
 	out := render(nil)
-	if !strings.Contains(out, "# HELP hireme_search_settings_drift_count ") {
+	if !strings.Contains(out, "# HELP freehire_search_settings_drift_count ") {
 		t.Errorf("missing HELP line:\n%s", out)
 	}
-	if !strings.Contains(out, "# TYPE hireme_search_settings_drift_count gauge") {
+	if !strings.Contains(out, "# TYPE freehire_search_settings_drift_count gauge") {
 		t.Errorf("missing or wrong TYPE line:\n%s", out)
 	}
 }

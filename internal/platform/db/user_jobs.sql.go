@@ -8,7 +8,6 @@ package db
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -78,87 +77,6 @@ type ClearJobVoteParams struct {
 func (q *Queries) ClearJobVote(ctx context.Context, arg ClearJobVoteParams) error {
 	_, err := q.db.Exec(ctx, clearJobVote, arg.UserID, arg.JobID)
 	return err
-}
-
-const countMyJobsByStage = `-- name: CountMyJobsByStage :many
-SELECT stage, count(*) AS count
-FROM applications
-WHERE user_id = $1
-  AND (applied_at IS NOT NULL OR stage IS NOT NULL)
-GROUP BY stage
-`
-
-type CountMyJobsByStageRow struct {
-	Stage pgtype.Text `json:"stage"`
-	Count int64       `json:"count"`
-}
-
-// Per-stage application counts for the Pipeline snapshot. An application is any
-// row the user applied to or staged (saved-only rows are excluded); a row with
-// applied_at set but no stage groups under a NULL stage. The Go layer folds these
-// rows into the pipeline buckets.
-func (q *Queries) CountMyJobsByStage(ctx context.Context, userID int64) ([]CountMyJobsByStageRow, error) {
-	rows, err := q.db.Query(ctx, countMyJobsByStage, userID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []CountMyJobsByStageRow{}
-	for rows.Next() {
-		var i CountMyJobsByStageRow
-		if err := rows.Scan(&i.Stage, &i.Count); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const countUserJobs = `-- name: CountUserJobs :one
-SELECT count(*)                                          AS "all",
-       count(*) FILTER (WHERE uj.saved_at IS NULL
-                          AND a.applied_at IS NULL)        AS viewed,
-       count(*) FILTER (WHERE uj.saved_at  IS NOT NULL)    AS saved,
-       count(*) FILTER (WHERE a.applied_at IS NOT NULL)    AS applied,
-       count(*) FILTER (WHERE uj.saved_at  IS NOT NULL
-                            OR a.applied_at IS NOT NULL
-                            OR a.stage      IS NOT NULL)   AS board,
-       count(*) FILTER (WHERE uj.dismissed_at IS NOT NULL) AS dismissed
-FROM user_jobs uj
-LEFT JOIN applications a ON a.user_id = uj.user_id AND a.job_id = uj.job_id
-WHERE uj.user_id = $1
-`
-
-type CountUserJobsRow struct {
-	All       int64 `json:"all"`
-	Viewed    int64 `json:"viewed"`
-	Saved     int64 `json:"saved"`
-	Applied   int64 `json:"applied"`
-	Board     int64 `json:"board"`
-	Dismissed int64 `json:"dismissed"`
-}
-
-// Per-filter row counts for the my-jobs tabs, in one aggregate pass. "all" is
-// every interaction row; "viewed" is the view-only subset (neither saved nor
-// applied), matching the ListUserJobs filter. "board" counts jobs on the Kanban
-// board (saved, applied, or stage set), matching the ListUserJobs board filter.
-// "dismissed" counts jobs the user hid from the feed, matching the ListUserJobs
-// dismissed filter.
-func (q *Queries) CountUserJobs(ctx context.Context, userID int64) (CountUserJobsRow, error) {
-	row := q.db.QueryRow(ctx, countUserJobs, userID)
-	var i CountUserJobsRow
-	err := row.Scan(
-		&i.All,
-		&i.Viewed,
-		&i.Saved,
-		&i.Applied,
-		&i.Board,
-		&i.Dismissed,
-	)
-	return i, err
 }
 
 const dismissJob = `-- name: DismissJob :one
@@ -236,6 +154,52 @@ type ExcludedJobIDsParams struct {
 // long-ago-seen job, never a correctness problem.
 func (q *Queries) ExcludedJobIDs(ctx context.Context, arg ExcludedJobIDsParams) ([]int64, error) {
 	rows, err := q.db.Query(ctx, excludedJobIDs, arg.UserID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var job_id int64
+		if err := rows.Scan(&job_id); err != nil {
+			return nil, err
+		}
+		items = append(items, job_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const feedExcludedJobIDs = `-- name: FeedExcludedJobIDs :many
+SELECT job_id FROM (
+    SELECT uj.job_id AS job_id, uj.saved_at AS at FROM user_jobs uj
+     WHERE uj.user_id = $1 AND uj.saved_at < $2::timestamptz
+    UNION ALL
+    SELECT uj.job_id, uj.dismissed_at FROM user_jobs uj
+     WHERE uj.user_id = $1 AND uj.dismissed_at < $2::timestamptz
+    UNION ALL
+    SELECT a.job_id, a.applied_at FROM applications a
+     WHERE a.user_id = $1 AND a.job_id IS NOT NULL AND a.applied_at < $2::timestamptz
+) x
+GROUP BY job_id
+ORDER BY max(at) DESC
+LIMIT $3
+`
+
+type FeedExcludedJobIDsParams struct {
+	UserID   int64              `json:"user_id"`
+	Before   pgtype.Timestamptz `json:"before"`
+	RowLimit int32              `json:"row_limit"`
+}
+
+// Job ids the match feed leaves out for a paging snapshot: saved, dismissed or applied
+// strictly before `before`, so an action taken after the snapshot cannot shift a window the
+// reader is paging through. Viewed jobs and tracked-but-unapplied applications stay. Newest action first and capped (`row_limit`) so the
+// search's `id NOT IN (...)` filter stays bounded.
+func (q *Queries) FeedExcludedJobIDs(ctx context.Context, arg FeedExcludedJobIDsParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, feedExcludedJobIDs, arg.UserID, arg.Before, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -363,230 +327,6 @@ func (q *Queries) ListSavedJobSlugs(ctx context.Context, userID int64) ([]string
 	return items, nil
 }
 
-const listUserJobs = `-- name: ListUserJobs :many
-SELECT jobs.id, jobs.public_slug, jobs.title, jobs.company, jobs.company_slug, jobs.closed_at,
-       jobs.work_mode, jobs.seniority, jobs.employment_type,
-       jobs.countries, jobs.regions, jobs.skills, jobs.collections,
-       jobs.posted_at, jobs.created_at,
-       -- The blurb a row shows under the title: the enrichment's own summary when there is
-       -- one, else the opening of the description with its tags stripped. Cut here rather
-       -- than shipped whole and cut in the browser — the descriptions were 2.37 MB of a
-       -- 2.83 MB response, and a row displays about 220 characters of one.
-       COALESCE(
-           NULLIF(jobs.enrichment ->> 'summary', ''),
-           left(regexp_replace(jobs.description, '<[^>]*>', ' ', 'g'), 400)
-       )::text AS blurb,
-       ARRAY(SELECT jsonb_array_elements_text(jobs.enrichment -> 'countries'))::text[] AS llm_countries,
-       ARRAY(SELECT jsonb_array_elements_text(jobs.enrichment -> 'regions'))::text[]   AS llm_regions,
-       uj.viewed_at, uj.saved_at, a.applied_at, a.stage, a.notes,
-       COALESCE(mail.email_count, 0)::bigint AS email_count,
-       (a.applied_at IS NOT NULL
-        AND COALESCE(mail.suggestion_pending, false))::boolean AS has_pending_suggestion,
-       a.followed_up_at,
-       -- When a CV of the caller's tied to this job was last opened by a countable visitor. Read
-       -- from the denormalised stamp on cvs rather than from the click history, which would mean
-       -- joining three tables for one timestamp.
-       --
-       -- Deliberately NOT an input to last_activity_at below, for the same reason followed_up_at
-       -- is not: somebody opening a CV is not a reply. Folding it in would clear the silence
-       -- badge at the moment it matters most — they read it and still said nothing.
-       (SELECT max(cv.last_click_at)
-          FROM cvs cv
-         WHERE cv.user_id = uj.user_id
-           AND cv.job_id = jobs.id)::timestamptz AS cv_opened_at,
-       -- last_activity_at is when this application last moved: its apply date, or the newest
-       -- message linked to it when that is later. GREATEST ignores a NULL aggregate, so an
-       -- application with no mail falls back to applied_at rather than reporting nothing — a
-       -- clock that only starts once mail arrives would never fire on the applications ignored
-       -- outright, which are the ones worth reporting. NULL on a row that is not an
-       -- application: a job merely viewed or saved is not waiting on anyone.
-       (CASE WHEN a.applied_at IS NOT NULL
-             THEN GREATEST(a.applied_at, mail.newest_mail_at)
-        END)::timestamptz AS last_activity_at,
-       -- The raw columns behind the card's auto-apply badge. aaq.id is the presence marker:
-       -- a LEFT JOIN with no match leaves every column NULL, which is indistinguishable from
-       -- a real attempt that has not been tailored yet unless the row's own existence is
-       -- read separately. Status is derived from these in Go (autoapply.DeriveStatus),
-       -- mirroring has_pending_suggestion's own reasoning above: one derivation, read by both
-       -- this list and the drawer's own single-application read (GetUserApplication), so the
-       -- badge and the banner can never disagree about what an entry's state means.
-       aaq.id AS auto_apply_id, aaq.tailored_cv_id AS auto_apply_tailored_cv_id,
-       aaq.review_decision AS auto_apply_review_decision,
-       aaq.blocked_at AS auto_apply_blocked_at, aaq.failed_at AS auto_apply_failed_at,
-       aaq.preview_failed_at AS auto_apply_preview_failed_at,
-       aaq.tailor_failed_at AS auto_apply_tailor_failed_at,
-       (aaq.resolved_preview IS NOT NULL)::boolean AS auto_apply_has_preview
-FROM user_jobs uj
-JOIN jobs ON jobs.id = uj.job_id
-LEFT JOIN applications a ON a.user_id = uj.user_id AND a.job_id = uj.job_id
-LEFT JOIN auto_apply_queue aaq ON aaq.user_id = uj.user_id AND aaq.job_id = jobs.id
-LEFT JOIN LATERAL (
-    SELECT count(*) FILTER (WHERE e.job_id = jobs.id)                AS email_count,
-           max(e.received_at) FILTER (WHERE e.job_id = jobs.id)      AS newest_mail_at,
-           bool_or(e.suggested_job_id = jobs.id
-                   AND e.application_id IS NULL)                     AS suggestion_pending
-      FROM emails e
-     WHERE e.user_id = uj.user_id
-       AND (e.job_id = jobs.id OR e.suggested_job_id = jobs.id)
-       AND e.deleted_at IS NULL
-) mail ON true
-WHERE uj.user_id = $1
-  AND ($4::text = 'all'
-       OR ($4::text = 'viewed' AND uj.saved_at IS NULL AND a.applied_at IS NULL)
-       OR ($4::text = 'saved' AND uj.saved_at IS NOT NULL)
-       OR ($4::text = 'applied' AND a.applied_at IS NOT NULL)
-       OR ($4::text = 'board'
-           AND (uj.saved_at IS NOT NULL OR a.applied_at IS NOT NULL OR a.stage IS NOT NULL))
-       OR ($4::text = 'dismissed' AND uj.dismissed_at IS NOT NULL))
-ORDER BY (CASE $4::text
-            WHEN 'saved' THEN uj.saved_at
-            WHEN 'applied' THEN a.applied_at
-            WHEN 'viewed' THEN uj.viewed_at
-            WHEN 'board' THEN GREATEST(uj.saved_at, a.applied_at)
-            WHEN 'dismissed' THEN uj.dismissed_at
-            ELSE GREATEST(uj.viewed_at, uj.saved_at, a.applied_at)
-          END) DESC NULLS LAST, uj.job_id DESC
-LIMIT $2 OFFSET $3
-`
-
-type ListUserJobsParams struct {
-	UserID int64  `json:"user_id"`
-	Limit  int32  `json:"limit"`
-	Offset int32  `json:"offset"`
-	Filter string `json:"filter"`
-}
-
-type ListUserJobsRow struct {
-	ID                       int64              `json:"id"`
-	PublicSlug               string             `json:"public_slug"`
-	Title                    string             `json:"title"`
-	Company                  string             `json:"company"`
-	CompanySlug              string             `json:"company_slug"`
-	ClosedAt                 pgtype.Timestamptz `json:"closed_at"`
-	WorkMode                 string             `json:"work_mode"`
-	Seniority                string             `json:"seniority"`
-	EmploymentType           string             `json:"employment_type"`
-	Countries                []string           `json:"countries"`
-	Regions                  []string           `json:"regions"`
-	Skills                   []string           `json:"skills"`
-	Collections              []string           `json:"collections"`
-	PostedAt                 pgtype.Timestamptz `json:"posted_at"`
-	CreatedAt                pgtype.Timestamptz `json:"created_at"`
-	Blurb                    string             `json:"blurb"`
-	LlmCountries             []string           `json:"llm_countries"`
-	LlmRegions               []string           `json:"llm_regions"`
-	ViewedAt                 pgtype.Timestamptz `json:"viewed_at"`
-	SavedAt                  pgtype.Timestamptz `json:"saved_at"`
-	AppliedAt                pgtype.Timestamptz `json:"applied_at"`
-	Stage                    pgtype.Text        `json:"stage"`
-	Notes                    pgtype.Text        `json:"notes"`
-	EmailCount               int64              `json:"email_count"`
-	HasPendingSuggestion     bool               `json:"has_pending_suggestion"`
-	FollowedUpAt             pgtype.Timestamptz `json:"followed_up_at"`
-	CvOpenedAt               pgtype.Timestamptz `json:"cv_opened_at"`
-	LastActivityAt           pgtype.Timestamptz `json:"last_activity_at"`
-	AutoApplyID              pgtype.Int8        `json:"auto_apply_id"`
-	AutoApplyTailoredCvID    *uuid.UUID         `json:"auto_apply_tailored_cv_id"`
-	AutoApplyReviewDecision  pgtype.Text        `json:"auto_apply_review_decision"`
-	AutoApplyBlockedAt       pgtype.Timestamptz `json:"auto_apply_blocked_at"`
-	AutoApplyFailedAt        pgtype.Timestamptz `json:"auto_apply_failed_at"`
-	AutoApplyPreviewFailedAt pgtype.Timestamptz `json:"auto_apply_preview_failed_at"`
-	AutoApplyTailorFailedAt  pgtype.Timestamptz `json:"auto_apply_tailor_failed_at"`
-	AutoApplyHasPreview      bool               `json:"auto_apply_has_preview"`
-}
-
-// A user's job interactions joined with a CARD of the job — what a list row draws, and no
-// more. Each subset is ordered by when the job entered *that* list, not by last touch: saved
-// by saved_at, applied by applied_at, the passive history by viewed_at, the board by when it
-// was saved or applied. This keeps a plain re-view from bumping a saved/applied job to the
-// top (viewed_at is refreshed on every view). 'all' keeps the touched-recency timeline.
-// filter narrows to viewed-only/saved/applied subsets; 'viewed' is the passive history (rows
-// neither saved nor applied). Closed jobs stay listed: a user's history must not shrink when
-// a posting closes.
-//
-// The columns are named rather than embedded because of what embedding cost: sqlc.embed(jobs)
-// read all 51, description included, and the board renders none of that text. Measured over
-// 500 applications with 5 KB descriptions, it was 2.37 MB of a 2.83 MB response — serialized
-// again into the SSR payload and parsed again by the browser — plus 13 ms of the query's 40,
-// since a description is large enough to be TOASTed and fetched separately per row. The full
-// posting is one read away at GET /me/tracking/:slug, which is what the drawer already calls.
-//
-// Only the geography arrives raw: the wire value is a dict-then-LLM hybrid, so both sides have
-// to reach the projection. They are pulled out of the enrichment by key instead of shipping
-// the whole JSONB.
-// One pass over this job's mail for all three facts. They were three correlated subqueries
-// over the same rows with the same predicate written three times; the "pending" test in
-// particular has to stay the one the follow-up gate, the ghost signal and the inbox's link
-// filter make, and three spellings of it were three chances to drift.
-//
-// has_pending_suggestion is mail the matcher believes belongs to this application that the
-// caller has neither confirmed nor rejected. Such mail contradicts a claim that nobody
-// replied, so the reader downgrades a silence verdict to a question rather than asserting it.
-// "Pending" means the caller has not confirmed it, and confirming is what attaches the
-// application — asking `job_id IS NULL` instead is the same set today only by the coincidence
-// that every writer setting job_id also clears the suggestion.
-func (q *Queries) ListUserJobs(ctx context.Context, arg ListUserJobsParams) ([]ListUserJobsRow, error) {
-	rows, err := q.db.Query(ctx, listUserJobs,
-		arg.UserID,
-		arg.Limit,
-		arg.Offset,
-		arg.Filter,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListUserJobsRow{}
-	for rows.Next() {
-		var i ListUserJobsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.PublicSlug,
-			&i.Title,
-			&i.Company,
-			&i.CompanySlug,
-			&i.ClosedAt,
-			&i.WorkMode,
-			&i.Seniority,
-			&i.EmploymentType,
-			&i.Countries,
-			&i.Regions,
-			&i.Skills,
-			&i.Collections,
-			&i.PostedAt,
-			&i.CreatedAt,
-			&i.Blurb,
-			&i.LlmCountries,
-			&i.LlmRegions,
-			&i.ViewedAt,
-			&i.SavedAt,
-			&i.AppliedAt,
-			&i.Stage,
-			&i.Notes,
-			&i.EmailCount,
-			&i.HasPendingSuggestion,
-			&i.FollowedUpAt,
-			&i.CvOpenedAt,
-			&i.LastActivityAt,
-			&i.AutoApplyID,
-			&i.AutoApplyTailoredCvID,
-			&i.AutoApplyReviewDecision,
-			&i.AutoApplyBlockedAt,
-			&i.AutoApplyFailedAt,
-			&i.AutoApplyPreviewFailedAt,
-			&i.AutoApplyTailorFailedAt,
-			&i.AutoApplyHasPreview,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listViewedJobSlugs = `-- name: ListViewedJobSlugs :many
 SELECT jobs.public_slug
 FROM user_jobs uj
@@ -682,7 +422,9 @@ WITH prior AS (
      WHERE NOT EXISTS (SELECT 1 FROM prior WHERE prior.applied_at IS NOT NULL)
 )
 SELECT t.user_id, t.job_id, t.viewed_at, u.applied_at, t.saved_at,
-       u.stage, u.notes, t.dismissed_at, t.vote, u.followed_up_at
+       u.stage, u.notes, t.dismissed_at, t.vote, u.followed_up_at, u.id AS application_id,
+       -- No prior row (applied or only being prepared) = this call created the application.
+       NOT EXISTS (SELECT 1 FROM prior) AS created
   FROM touch t, upsert u
 `
 
@@ -694,16 +436,18 @@ type MarkJobAppliedParams struct {
 }
 
 type MarkJobAppliedRow struct {
-	UserID       int64              `json:"user_id"`
-	JobID        int64              `json:"job_id"`
-	ViewedAt     pgtype.Timestamptz `json:"viewed_at"`
-	AppliedAt    pgtype.Timestamptz `json:"applied_at"`
-	SavedAt      pgtype.Timestamptz `json:"saved_at"`
-	Stage        pgtype.Text        `json:"stage"`
-	Notes        pgtype.Text        `json:"notes"`
-	DismissedAt  pgtype.Timestamptz `json:"dismissed_at"`
-	Vote         pgtype.Int2        `json:"vote"`
-	FollowedUpAt pgtype.Timestamptz `json:"followed_up_at"`
+	UserID        int64              `json:"user_id"`
+	JobID         int64              `json:"job_id"`
+	ViewedAt      pgtype.Timestamptz `json:"viewed_at"`
+	AppliedAt     pgtype.Timestamptz `json:"applied_at"`
+	SavedAt       pgtype.Timestamptz `json:"saved_at"`
+	Stage         pgtype.Text        `json:"stage"`
+	Notes         pgtype.Text        `json:"notes"`
+	DismissedAt   pgtype.Timestamptz `json:"dismissed_at"`
+	Vote          pgtype.Int2        `json:"vote"`
+	FollowedUpAt  pgtype.Timestamptz `json:"followed_up_at"`
+	ApplicationID int64              `json:"application_id"`
+	Created       bool               `json:"created"`
 }
 
 // Mark a job as applied for a user. Idempotent and independent of a prior view:
@@ -752,57 +496,10 @@ func (q *Queries) MarkJobApplied(ctx context.Context, arg MarkJobAppliedParams) 
 		&i.DismissedAt,
 		&i.Vote,
 		&i.FollowedUpAt,
+		&i.ApplicationID,
+		&i.Created,
 	)
 	return i, err
-}
-
-const recordApplicationFollowUp = `-- name: RecordApplicationFollowUp :one
-WITH prior AS (
-    SELECT a.followed_up_at FROM applications a
-     WHERE a.user_id = $1 AND a.job_id = $2::bigint AND a.applied_at IS NOT NULL
-), upd AS (
-    UPDATE applications
-    SET followed_up_at = now()
-    WHERE applications.user_id = $1 AND applications.job_id = $2::bigint
-      AND applications.applied_at IS NOT NULL
-    RETURNING id, followed_up_at
-), event AS (
-    INSERT INTO application_events (user_id, application_id, job_id, company_slug, kind, occurred_at, source)
-    SELECT $1, u.id, $2::bigint, j.company_slug, 'follow_up_sent', u.followed_up_at, $3::text
-      FROM upd u JOIN jobs j ON j.id = $2::bigint
-     WHERE NOT EXISTS (
-         SELECT 1 FROM prior
-          WHERE prior.followed_up_at IS NOT NULL
-            AND prior.followed_up_at > now() - interval '1 hour'
-     )
-)
-SELECT followed_up_at FROM upd
-`
-
-type RecordApplicationFollowUpParams struct {
-	UserID      int64  `json:"user_id"`
-	JobID       int64  `json:"job_id"`
-	EventSource string `json:"event_source"`
-}
-
-// Record that the candidate chased a silent application. Owner-scoped: a foreign or untracked job
-// matches no row, so the handler 404s and nothing is written. Idempotent by design — a double click
-// just overwrites the timestamp with a later one rather than erroring.
-//
-// Only an application can be chased: a job merely viewed or saved has nobody to chase, which is why
-// applied_at must be set. This is NOT fed into the last-activity derivation above; see the column
-// comment in 0059 for why a chase must not clear the silence it was a response to.
-// The ledger records one `follow_up_sent` event per chase, which is what the single
-// column above cannot do: it holds the latest chase only, so the first is erased by the
-// second even though a second chase is the candidate's deliberate decision.
-// The column's own idempotence is the reason for the hour: a double submit arrives
-// seconds apart, a genuine second chase days apart, so any threshold between them is
-// safe. An hour is the smallest that sits comfortably above a retry.
-func (q *Queries) RecordApplicationFollowUp(ctx context.Context, arg RecordApplicationFollowUpParams) (pgtype.Timestamptz, error) {
-	row := q.db.QueryRow(ctx, recordApplicationFollowUp, arg.UserID, arg.JobID, arg.EventSource)
-	var followed_up_at pgtype.Timestamptz
-	err := row.Scan(&followed_up_at)
-	return followed_up_at, err
 }
 
 const recordJobView = `-- name: RecordJobView :one
@@ -839,7 +536,7 @@ type RecordJobViewRow struct {
 // Record (or refresh) a user's view of a job. Idempotent on (user_id, job_id):
 // the first view creates the row, a repeat view touches viewed_at. Returns the
 // row so the caller learns the current applied_at in the same round-trip. This
-// does NOT touch jobs.view_count — that materialized counter is maintained solely
+// does NOT count the view — a job's view_count is maintained solely
 // by the nginx-log aggregation worker (cmd/rollup-views), which counts all traffic
 // (anonymous + signed-in + API), so the signed-in beacon must not double-count.
 // The interaction shape the caller has always received is now assembled from two
@@ -885,80 +582,6 @@ func (q *Queries) RecountJobVotes(ctx context.Context, jobID int64) (RecountJobV
 	row := q.db.QueryRow(ctx, recountJobVotes, jobID)
 	var i RecountJobVotesRow
 	err := row.Scan(&i.UpvoteCount, &i.DownvoteCount)
-	return i, err
-}
-
-const redateApplication = `-- name: RedateApplication :one
-WITH app AS (
-    UPDATE applications ap
-       SET applied_at = $1::timestamptz
-     WHERE ap.user_id = $2
-       AND ap.job_id = $3::bigint
-       AND ap.applied_at IS NOT NULL
-    RETURNING ap.id, ap.user_id, ap.company_slug, ap.role_title, ap.job_id, ap.applied_at, ap.stage, ap.notes, ap.followed_up_at, ap.created_at
-), event AS (
-    UPDATE application_events e
-       SET occurred_at = $1::timestamptz
-      FROM app
-     WHERE e.application_id = app.id
-       AND e.kind = 'applied'
-)
-SELECT t.user_id, t.job_id, t.viewed_at, a.applied_at, t.saved_at,
-       a.stage, a.notes, t.dismissed_at, t.vote, a.followed_up_at
-  FROM app a
-  JOIN user_jobs t ON t.user_id = a.user_id AND t.job_id = a.job_id
-`
-
-type RedateApplicationParams struct {
-	At     pgtype.Timestamptz `json:"at"`
-	UserID int64              `json:"user_id"`
-	JobID  int64              `json:"job_id"`
-}
-
-type RedateApplicationRow struct {
-	UserID       int64              `json:"user_id"`
-	JobID        int64              `json:"job_id"`
-	ViewedAt     pgtype.Timestamptz `json:"viewed_at"`
-	AppliedAt    pgtype.Timestamptz `json:"applied_at"`
-	SavedAt      pgtype.Timestamptz `json:"saved_at"`
-	Stage        pgtype.Text        `json:"stage"`
-	Notes        pgtype.Text        `json:"notes"`
-	DismissedAt  pgtype.Timestamptz `json:"dismissed_at"`
-	Vote         pgtype.Int2        `json:"vote"`
-	FollowedUpAt pgtype.Timestamptz `json:"followed_up_at"`
-}
-
-// Correct when an application happened, in both places that record it.
-//
-// MarkJobApplied above accepts a date, but deliberately keeps one already stored: a later
-// recording is not a later application, and its `at` comes from employer mail, which is an
-// upper bound rather than the candidate's own word. When the candidate states the date, theirs
-// wins — that is this statement, and keeping it separate is what leaves MarkJobApplied's
-// predicate (the applied_count bump and the ledger insert, decided together) untouched.
-//
-// The `applied` event moves with the column because occurred_at IS the column, copied at write
-// time, and every aggregate reads the event. `recorded_at` stays put: when we learned of the
-// application is not what is being corrected. `applied_count` is not mentioned at all — the
-// application was already counted, and re-dating it is not a second one.
-//
-// Only an application that carries a date is re-dated. A row tracking a stage on a job never
-// applied to has nothing to correct, and setting applied_at here would assert an application
-// that was never made (0065).
-func (q *Queries) RedateApplication(ctx context.Context, arg RedateApplicationParams) (RedateApplicationRow, error) {
-	row := q.db.QueryRow(ctx, redateApplication, arg.At, arg.UserID, arg.JobID)
-	var i RedateApplicationRow
-	err := row.Scan(
-		&i.UserID,
-		&i.JobID,
-		&i.ViewedAt,
-		&i.AppliedAt,
-		&i.SavedAt,
-		&i.Stage,
-		&i.Notes,
-		&i.DismissedAt,
-		&i.Vote,
-		&i.FollowedUpAt,
-	)
 	return i, err
 }
 
@@ -1248,7 +871,7 @@ type UntrackJobRow struct {
 // job remains in the user's view history.
 // Taking a job off the board clears the process outright — this is the candidate
 // saying it is not a thing they are pursuing, which is a claim about their own
-// record and theirs alone to make. cmd/prune has no such standing, which is the
+// record and theirs alone to make. A catalogue clean-up has no such standing, which is the
 // whole distinction this change draws.
 func (q *Queries) UntrackJob(ctx context.Context, arg UntrackJobParams) (UntrackJobRow, error) {
 	row := q.db.QueryRow(ctx, untrackJob, arg.UserID, arg.JobID)

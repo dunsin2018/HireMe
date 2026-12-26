@@ -2,8 +2,17 @@
 // start" and "should the banner show". Pure classification and persistence live in
 // consent.ts (unit-tested); this module adds the $state runes on top, so it is
 // verified visually rather than in the plain-node vitest environment.
-import { browser } from '$app/environment';
-import { type ConsentChoice, needsBanner, readConsent, regionNeedsConsent, writeConsent } from './consent';
+import { browser } from '$app/env';
+import {
+  CONSENT_KEY,
+  clearGaCookies,
+  type ConsentChoice,
+  needsBanner,
+  readConsent,
+  regionNeedsConsent,
+  writeConsent,
+} from './consent';
+import { stopTrackers } from './analytics';
 
 function resolveTimezone(): string {
   try {
@@ -21,7 +30,21 @@ function resolveTimezone(): string {
 const regionRequired = browser ? regionNeedsConsent(resolveTimezone()) : false;
 
 let choice = $state<ConsentChoice | null>(browser ? readConsent() : null);
+// A refusal recorded before GA cookies were cleared on withdrawal still has them; drop them
+// on every load so they never reach the server's GA4 sign-up.
+if (choice === 'denied') clearGaCookies();
 let forcedOpen = $state(false);
+
+// A refusal in another tab must reach this one too: trackers here may have started under
+// the earlier grant (GA's ad signals included). The `storage` event fires in every other
+// tab of this origin when the choice is written.
+if (browser) {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== CONSENT_KEY || e.newValue !== 'denied') return;
+    choice = 'denied';
+    stopTrackers();
+  });
+}
 
 /** Whether non-essential trackers may run now. An explicit choice is authoritative
  *  for everyone: `denied` always blocks (so a rejection is honoured even outside the
@@ -30,6 +53,12 @@ let forcedOpen = $state(false);
 export function trackersAllowed(): boolean {
   if (choice === 'denied') return false;
   if (choice === 'granted') return true;
+  return !regionRequired;
+}
+
+/** Whether GA may report ad conversions to Google Ads: only for a visitor outside the
+ *  consent-required region, since the banner there asks about analytics alone. */
+export function adsMeasurementAllowed(): boolean {
   return !regionRequired;
 }
 
@@ -51,6 +80,7 @@ export function deny(): void {
   choice = 'denied';
   forcedOpen = false;
   writeConsent('denied');
+  clearGaCookies();
 }
 
 /** Re-open the banner so a previously recorded choice can be changed

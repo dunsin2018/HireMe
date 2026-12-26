@@ -1,9 +1,9 @@
 <script lang="ts">
-  import JobBoard from '$lib/components/JobBoard.svelte';
+  import JobBoard from '#lib/components/JobBoard.svelte';
   import type { PageData } from './$types';
   import { messages } from './messages';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { t } from '$lib/i18n/t';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { t } from '#lib/i18n/t.js';
 
   let { data }: { data: PageData } = $props();
 
@@ -15,4 +15,4 @@
 </svelte:head>
 
 <!-- Same board as /my/tracking, but opened on the given application's drawer. -->
-<JobBoard initialId={data.id} initial={data.board} />
+<JobBoard initialItem={data.initialItem} initialAutoApply={data.autoApply} initialId={data.id} initial={data.board} />

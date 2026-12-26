@@ -1,4 +1,4 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
   {
@@ -7,24 +7,18 @@ export const messages = defineMessages(
       degreePlaceholder: 'Degree',
       institutionPlaceholder: 'Institution',
       yearPlaceholder: 'Year',
-      add: 'Add education',
-      empty: 'Nothing here yet — add your education.',
+      add: 'Add',
+      newEntry: 'New entry',
     },
     languages: {
       heading: 'Languages',
       placeholder: 'English\nSpanish',
-      empty: 'Nothing here yet — add a language.',
     },
     certifications: {
       heading: 'Certifications',
       placeholder: 'AWS Certified Solutions Architect',
-      empty: 'Nothing here yet — add a certification.',
     },
-    edit: 'Edit',
     remove: 'Remove',
-    save: 'Save',
-    cancel: 'Cancel',
-    saveFailed: 'Could not save.',
   },
   {
     ru: {
@@ -33,24 +27,18 @@ export const messages = defineMessages(
         degreePlaceholder: 'Степень',
         institutionPlaceholder: 'Учебное заведение',
         yearPlaceholder: 'Год',
-        add: 'Добавить образование',
-        empty: 'Пока пусто — добавьте образование.',
+        add: 'Добавить',
+        newEntry: 'Новая запись',
       },
       languages: {
         heading: 'Языки',
         placeholder: 'Английский\nИспанский',
-        empty: 'Пока пусто — добавьте язык.',
       },
       certifications: {
         heading: 'Сертификаты',
         placeholder: 'AWS Certified Solutions Architect',
-        empty: 'Пока пусто — добавьте сертификат.',
       },
-      edit: 'Изменить',
       remove: 'Удалить',
-      save: 'Сохранить',
-      cancel: 'Отмена',
-      saveFailed: 'Не удалось сохранить.',
     },
   },
 );

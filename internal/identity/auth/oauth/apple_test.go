@@ -8,7 +8,6 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // testAppleRSAKey generates a throwaway RSA key pair and serves it as Apple's
@@ -84,7 +84,7 @@ func testAppleKeyPEM(t *testing.T) (string, *ecdsa.PrivateKey) {
 func TestAppleClientSecret_ClaimsAndHeader(t *testing.T) {
 	pemKey, key := testAppleKeyPEM(t)
 
-	secret, err := appleClientSecret("TEAM123456", "me.hireme.web", "KEY1234567", pemKey)
+	secret, err := appleClientSecret("TEAM123456", "me.HireMe.web", "KEY1234567", pemKey)
 	if err != nil {
 		t.Fatalf("appleClientSecret: %v", err)
 	}
@@ -105,8 +105,8 @@ func TestAppleClientSecret_ClaimsAndHeader(t *testing.T) {
 	if claims.Issuer != "TEAM123456" {
 		t.Errorf("iss = %q, want TEAM123456", claims.Issuer)
 	}
-	if claims.Subject != "me.hireme.web" {
-		t.Errorf("sub = %q, want me.hireme.web", claims.Subject)
+	if claims.Subject != "me.HireMe.web" {
+		t.Errorf("sub = %q, want me.HireMe.web", claims.Subject)
 	}
 	if len(claims.Audience) != 1 || claims.Audience[0] != "https://appleid.apple.com" {
 		t.Errorf("aud = %v, want [https://appleid.apple.com]", claims.Audience)
@@ -120,14 +120,14 @@ func TestAppleClientSecret_ClaimsAndHeader(t *testing.T) {
 }
 
 func TestAppleClientSecret_InvalidPEM(t *testing.T) {
-	if _, err := appleClientSecret("TEAM123456", "me.hireme.web", "KEY1234567", "not a pem"); err == nil {
+	if _, err := appleClientSecret("TEAM123456", "me.HireMe.web", "KEY1234567", "not a pem"); err == nil {
 		t.Error("want error for invalid PEM, got nil")
 	}
 }
 
 func TestApple_AuthCodeURL(t *testing.T) {
 	p := &appleProvider{
-		clientID:    "me.hireme.web",
+		clientID:    "me.HireMe.web",
 		redirectURL: "https://hiremetoday.ca/api/v1/auth/oauth/apple/callback",
 		authURL:     "https://appleid.apple.com/auth/authorize",
 	}
@@ -139,7 +139,7 @@ func TestApple_AuthCodeURL(t *testing.T) {
 	}
 	q := parsed.Query()
 	for key, want := range map[string]string{
-		"client_id":     "me.hireme.web",
+		"client_id":     "me.HireMe.web",
 		"redirect_uri":  "https://hiremetoday.ca/api/v1/auth/oauth/apple/callback",
 		"response_type": "code",
 		"response_mode": "form_post",
@@ -160,7 +160,7 @@ func TestVerifyAppleIDToken_Valid(t *testing.T) {
 	idToken := signAppleIDToken(t, key, "the-kid", appleIDTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   "apple-sub-1",
-			Audience:  jwt.ClaimStrings{"me.hireme.web"},
+			Audience:  jwt.ClaimStrings{"me.HireMe.web"},
 			Issuer:    "https://appleid.apple.com",
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
@@ -169,7 +169,7 @@ func TestVerifyAppleIDToken_Valid(t *testing.T) {
 		EmailVerified: true,
 	})
 
-	claims, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken)
+	claims, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken)
 	if err != nil {
 		t.Fatalf("verifyAppleIDToken: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestVerifyAppleIDToken_EmailVerifiedAsString(t *testing.T) {
 	idToken := signAppleIDToken(t, key, "the-kid", appleIDTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   "apple-sub-2",
-			Audience:  jwt.ClaimStrings{"me.hireme.web"},
+			Audience:  jwt.ClaimStrings{"me.HireMe.web"},
 			Issuer:    "https://appleid.apple.com",
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
@@ -202,7 +202,7 @@ func TestVerifyAppleIDToken_EmailVerifiedAsString(t *testing.T) {
 		EmailVerified: "true",
 	})
 
-	claims, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken)
+	claims, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken)
 	if err != nil {
 		t.Fatalf("verifyAppleIDToken: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestVerifyAppleIDToken_WrongSigningKeyRejected(t *testing.T) {
 		EmailVerified: true,
 	})
 
-	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken); err == nil {
+	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken); err == nil {
 		t.Error("want error for id_token signed by a key not in the JWKS, got nil")
 	}
 }
@@ -245,7 +245,7 @@ func TestVerifyAppleIDToken_UnknownKidRejected(t *testing.T) {
 		},
 	})
 
-	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken); err == nil {
+	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken); err == nil {
 		t.Error("want error for id_token whose kid is not in the JWKS, got nil")
 	}
 }
@@ -267,7 +267,7 @@ func TestVerifyAppleIDToken_WrongAudienceRejected(t *testing.T) {
 		EmailVerified: true,
 	})
 
-	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken); err == nil {
+	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken); err == nil {
 		t.Error("want error for id_token issued for a different audience, got nil")
 	}
 }
@@ -280,7 +280,7 @@ func TestVerifyAppleIDToken_WrongIssuerRejected(t *testing.T) {
 	idToken := signAppleIDToken(t, key, "the-kid", appleIDTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   "apple-sub-6",
-			Audience:  jwt.ClaimStrings{"me.hireme.web"},
+			Audience:  jwt.ClaimStrings{"me.HireMe.web"},
 			Issuer:    "https://not-apple.example.com",
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
@@ -289,7 +289,7 @@ func TestVerifyAppleIDToken_WrongIssuerRejected(t *testing.T) {
 		EmailVerified: true,
 	})
 
-	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.hireme.web", idToken); err == nil {
+	if _, err := verifyAppleIDToken(context.Background(), srv.Client(), srv.URL+"/auth/keys", "me.HireMe.web", idToken); err == nil {
 		t.Error("want error for id_token issued by a non-Apple issuer, got nil")
 	}
 }
@@ -329,7 +329,7 @@ func stubApple(t *testing.T, key *rsa.PrivateKey, kid string, idTokenClaims appl
 func appleForTest(t *testing.T, srv *httptest.Server) *appleProvider {
 	pemKey, _ := testAppleKeyPEM(t)
 	return &appleProvider{
-		clientID:      "me.hireme.web",
+		clientID:      "me.HireMe.web",
 		teamID:        "TEAM123456",
 		keyID:         "KEY1234567",
 		privateKeyPEM: pemKey,
@@ -345,7 +345,7 @@ func TestApple_FetchIdentity(t *testing.T) {
 	srv := stubApple(t, key, "the-kid", appleIDTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   "apple-sub-1",
-			Audience:  jwt.ClaimStrings{"me.hireme.web"},
+			Audience:  jwt.ClaimStrings{"me.HireMe.web"},
 			Issuer:    "https://appleid.apple.com",
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
@@ -369,7 +369,7 @@ func TestApple_FetchIdentityMissingSub(t *testing.T) {
 	now := time.Now()
 	srv := stubApple(t, key, "the-kid", appleIDTokenClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Audience:  jwt.ClaimStrings{"me.hireme.web"},
+			Audience:  jwt.ClaimStrings{"me.HireMe.web"},
 			Issuer:    "https://appleid.apple.com",
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),

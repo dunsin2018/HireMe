@@ -6,13 +6,10 @@
 // ingest-layer package never has to import the AI-enrichment layer just to
 // reference a canonical value.
 //
-// Keeping the vocabularies here as one definition prevents value fragmentation
-// (e.g. "senior" vs "Senior" vs "sr") across those layers. ISO-standard fields
-// (countries, salary_currency, posting_language) and the open skills field have
-// no bundled closed vocabulary here.
+// One definition prevents value fragmentation ("senior" vs "Senior" vs "sr").
+// ISO-standard fields (countries, salary_currency, posting_language) and the open
+// skills field have no closed vocabulary here.
 package vocab
-
-import "regexp"
 
 // Controlled vocabularies. Each is the ordered, canonical list of allowed
 // values for one enum field. They are exported so the enrichment prompt, the
@@ -30,7 +27,9 @@ var (
 		"global", "north_america", "latam", "eu", "uk",
 		"mena", "africa", "apac", "cis",
 	}
-	EmploymentTypeValues = []string{"full_time", "part_time", "contract", "internship", "fellowship"}
+	// EmploymentTypeValues: "freelance" is per-task gig work (paid per assignment, no
+	// hours, no tenure), set by a source that states it; "contract" is a fixed-term role.
+	EmploymentTypeValues = []string{"full_time", "part_time", "contract", "internship", "fellowship", "freelance"}
 	RelocationValues     = []string{"not_supported", "supported", "required"}
 	SalaryPeriodValues   = []string{"year", "month", "day", "hour"}
 	SeniorityValues      = []string{"intern", "junior", "middle", "senior", "lead", "staff", "principal", "c_level"}
@@ -41,10 +40,62 @@ var (
 	// as proof of the opposite is exactly the inference the dictionaries in this
 	// repo are forbidden to make. An unresolved posting means "no marker found",
 	// never "individual contributor" — see internal/dict/roletype.
-	RoleTypeValues       = []string{"people_manager"}
-	EnglishLevelValues   = []string{"none", "a1", "a2", "b1", "b2", "c1", "c2", "native"}
+	RoleTypeValues = []string{"people_manager"}
+	// SourceTypeValues classify where a posting was read: a multi-tenant ATS, one
+	// employer's own careers site (or a vacancy a verified employer published here),
+	// a multi-company aggregator, or a community channel. The classifier is
+	// sources.ProviderKind; a source it cannot place (a manual import, a pasted link)
+	// carries no value, so it is reachable only through the `source` facet.
+	SourceTypeValues = []string{"ats", "company", "aggregator", "social"}
+	// PerkValues are the benefits a posting's description states it offers — the
+	// `perks` facet, matched by internal/dict/perks from explicit text only. Absence
+	// means "not mentioned", never "not offered". Visa sponsorship and relocation are
+	// deliberately NOT here: both already have their own enrichment-backed controls
+	// (visa_sponsorship, relocation), and a dictionary reading of either is dominated by
+	// the denial ("visa sponsorship is not available"), which the model reads and a
+	// phrase list does not. Equity is not here either: it is its own compensation facet,
+	// and a perk chip beside it would answer the same question twice.
+	PerkValues = []string{
+		"generous_pto", "four_day_week", "401k_match", "parental_leave",
+		"retirement_plan", "tuition_reimbursement",
+		"unlimited_pto", "health_insurance", "mental_health",
+		"learning_budget", "home_office_stipend", "sabbatical", "sign_on_bonus",
+	}
+	// EngagementValues are the legal terms a posting states it engages its worker on —
+	// the `engagement` facet, matched by internal/dict/engagement from explicit text
+	// only. It answers "employee or own business, and on what tax footing", which
+	// employment_type (how long and how many hours) does not: a Polish B2B role is
+	// full_time, a UK Inside IR35 role is a contract taxed like a salary. Multi-valued,
+	// because a posting may offer more than one ("Inside or Outside IR35", "CLT ou PJ").
+	// Each value is one market's own term, grouped by market in the order below.
+	EngagementValues = []string{
+		"ir35_outside", "ir35_inside",
+		"w2", "1099", "c2c", "contract_to_hire",
+		"b2b", "uop", "umowa_zlecenie", "umowa_o_dzielo",
+		"clt", "pj",
+		"tk", "gph", "samozanyaty", "ip",
+		"freiberuflich", "arbeitnehmerueberlassung",
+		"zzp",
+		"auto_entrepreneur", "portage_salarial",
+		"autonomo", "monotributo",
+	}
+	EnglishLevelValues = []string{"none", "a1", "a2", "b1", "b2", "c1", "c2", "native"}
+	// EquityValues answer "does this job pay in equity?" — derived from the posting's
+	// text by internal/job/jobfacts.Equity. There is no "no equity" value: a posting the
+	// matcher reads nothing from is NOT STATED, which is the absence of a value, not a
+	// member of the vocabulary (the search filter names it EquityNotStated).
+	EquityValues         = []string{EquityWithSalary, EquityOnly}
 	EducationLevelValues = []string{"none", "bachelor", "master", "phd"}
-	CategoryValues       = []string{
+	// ClearanceLevelValues are the security-clearance levels a posting may state,
+	// written by internal/dict/location.ClearanceLevelsFromDescription. The US ladder
+	// in ascending order, then interim (a status stated beside a level) and other
+	// (a non-US scheme, or a clearance stated with no level). The location package
+	// argues the split with the measured numbers.
+	ClearanceLevelValues = []string{
+		ClearanceConfidential, ClearanceSecret, ClearanceTopSecret, ClearanceTSSCI,
+		ClearancePublicTrust, ClearanceInterim, ClearanceOther,
+	}
+	CategoryValues = []string{
 		// "software_engineering" is the generic bucket for a title the dictionary
 		// confirms is software/IT work (feeds is_tech via classify.IsTech's
 		// techTitleTerms) but that names no sub-discipline to resolve to — a bare
@@ -55,7 +106,15 @@ var (
 		// instead of leaving it unfilterable.
 		"software_engineering",
 		"backend", "frontend", "fullstack", "mobile", "devops", "sre",
-		"network_engineering",
+		"network_engineering", "system_administration", "telecommunications_engineering",
+		// "it_support" is the help desk and service desk: desktop, deskside and
+		// end-user support, the L1/L2/L3 tiers, the technical support engineer of a
+		// software product. It was split out of `support` in 2026-10, which held it
+		// beside customer service and the call centre — 143,798 open postings of
+		// which only ~15k were technical — so a candidate with years on a service
+		// desk found no filter that named their work. It is TECHNICAL (the desk runs
+		// an IT estate), while `support` stays the non-technical customer side.
+		"it_support",
 		"data_engineering", "data_science", "data_analytics", "ml_ai", "ai_engineering",
 		"qa", "security", "hardware", "embedded", "blockchain", "architecture",
 		// "creative" is media production — video, animation, art, audio and
@@ -66,11 +125,10 @@ var (
 		// design stay where they are.
 		// "industrial_engineering" is the engineering seat a factory, plant, utility
 		// or field-service organisation staffs — manufacturing, process, quality,
-		// maintenance, controls, commissioning, reliability, field service. It is a
-		// sibling of `engineering_design`, not a slice of it: draughting is drawing
-		// the thing, this is making and running it, and a Quality Engineer is not a
-		// draughtsman. Half the population it names is Russian (`Инженер`,
-		// `Инженер-технолог`, `Инженер ПТО`) and carried no English alias at all.
+		// maintenance, controls, commissioning, reliability, field service. A sibling
+		// of `engineering_design`, not a slice: draughting is drawing the thing, this is
+		// making and running it. Many of its titles are Russian (`Инженер`,
+		// `Инженер-технолог`, `Инженер ПТО`) with no English alias.
 		"design", "creative", "engineering_design", "industrial_engineering",
 		// "occupational_safety" is the health, safety and environment seat — the
 		// profession that spells itself HSE, EHS, HSSE, QHSE, HSEQ, SHE, SHEQ and
@@ -87,99 +145,79 @@ var (
 		// facet) and 1,454 sitting in `management` because the bare `manager`
 		// fall-through outranked a block that did not exist.
 		"occupational_safety",
-		"product", "project_management", "management",
+		// There is no "management": it was retired 2026-10. It held the titles whose
+		// only resolved word was "manager" — about 6% of the open catalogue, a Burger
+		// King Assistant Manager beside a Tax Manager — and said nothing about the work.
+		// A manager title now resolves the craft it manages, and whether it manages
+		// PEOPLE is the role_type facet (RoleTypeValues, internal/dict/roletype). An old
+		// link or saved search carrying category=management is translated to
+		// role_type=people_manager by the search filter (RetiredCategoryManagement).
+		"product", "project_management",
 		// The consumer industries a broad multi-industry ATS crawl carries in with the
-		// boards it wants. They are here to be FILTERABLE — a facet excludes as well as
-		// it selects, and 225k unfilterable postings are worse than four options no IT
-		// candidate will choose. Deliberately NOT members of NonTechCraftCategories:
-		// unlike the two engineering categories, these are exactly the non-technical
-		// business cmd/prune's rule exists to remove, and leaving them out is what
-		// keeps categorising them behaviour-neutral.
+		// boards it wants. They are FILTERABLE — a facet excludes as well as it
+		// selects — and, since the catalogue is broader than IT, a posting filed
+		// under one is kept at ingest and searchable under it.
 		"healthcare", "skilled_trades", "retail", "hospitality",
 		// The service sectors: moving goods, teaching, the front desk, and the
 		// personal and facility services. Same placement as the four above — non-
 		// technical, and deliberately NOT craft-protected.
 		"logistics", "education", "personal_services", "administration",
+		// Three families the broader-than-IT catalogue keeps meeting and had no seat
+		// for, each named after its SOC major group: community and social service
+		// (SOC 21), life, physical and social science (SOC 19 — the laboratory, not the
+		// research lab of a software company), and production (SOC 51 — the plant
+		// floor, distinct from the construction and repair trades). With no category a
+		// posting is refused at ingest and excluded from search, so a role nobody can
+		// file is a role the catalogue loses.
+		"social_services", "science", "manufacturing",
+		// The protective services, SOC major group 33: police, sheriffs, corrections,
+		// firefighters, security guards, lifeguards, crossing guards. Not information
+		// security — that is `security`, and the two must never share a facet.
+		"public_safety",
 		"marketing", "sales", "support",
-		// IT-company roles added by expand-role-taxonomy (4 technical, 6 business)
+		// IT-company roles: 4 technical, 6 business.
 		"business_analysis", "solutions_engineering", "developer_relations", "technical_writing",
 		"recruiting", "hr", "finance", "legal", "operations", "customer_success",
+		"learning_development", "instructional_design", "digital_learning", "learning_strategy",
 		"other",
 	}
 	// NonTechCategories are the CategoryValues for confidently non-technical roles: a
 	// member feeds `jobderive.deriveIsTech` to `is_tech = false`, and the enrichment
-	// enqueue gate (`internal/platform/db/queries/jobs.sql`'s EnqueueJobEnrichment /
-	// `enrichment.sql`'s EnqueuePendingJobs) reads `is_tech IS TRUE`, so a confirmed
-	// non-tech role never consumes LLM budget. That gate is stricter than this list
-	// alone: it ALSO excludes `is_tech IS NULL` — a category the title dictionary and
-	// description left unresolved in either direction — which used to enqueue by
-	// default (the reasoning then: "never silently skip a tech job the dictionary
-	// missed"). Measured at catalogue scale that unresolved bucket was ~65% of the
-	// open catalogue and enrichment returned nothing useful for ~91% of it (broad
-	// multi-industry ATS crawls), so the coverage it bought no longer justified the
-	// spend — see the enqueue queries' comments for the full reasoning. The back-office
-	// IT-company roles (recruiting/hr/finance/legal/operations/customer_success) join
-	// this set: surfaced as facets but kept out of the LLM enrich budget, like
-	// marketing/sales.
-	// `engineering_design` — mechanical, electrical, civil and architectural draughting
-	// — joins them for the same reason: it is engineering, but not the IT work this
-	// catalogue serves, so it is filterable without spending LLM or embedding budget on
-	// it. Note that two DELETE paths read TechCategories as a veto over the non-tech
-	// title dictionary; `classify.ConfirmedNonTech` and `prune`'s business rule spare
-	// this category explicitly, so membership here does not make its postings
-	// removable.
+	// enqueue gate (`EnqueueJobEnrichment` / `EnqueuePendingJobs`) reads
+	// `is_tech IS TRUE`, so a confirmed non-tech role never consumes LLM budget. The
+	// gate is stricter than this list: it ALSO excludes `is_tech IS NULL` (category left
+	// unresolved), which enriched almost nothing useful. The back-office roles
+	// (recruiting/hr/finance/legal/operations/customer_success) and `engineering_design`
+	// (draughting: engineering, but not the IT work this catalogue serves) join this
+	// set: filterable facets, kept out of the LLM and embedding budget.
 	NonTechCategories = []string{
-		"marketing", "sales", "support", "management",
+		"marketing", "sales", "support",
 		"recruiting", "hr", "finance", "legal", "operations", "customer_success",
+		"learning_development", "instructional_design", "digital_learning", "learning_strategy",
 		"engineering_design", "industrial_engineering", "occupational_safety",
 		"healthcare", "skilled_trades", "retail", "hospitality",
 		"logistics", "education", "personal_services", "administration",
+		"social_services", "science", "manufacturing", "public_safety",
 	}
-	// NonTechCraftCategories are the NonTechCategories members that are non-technical
-	// because the CRAFT sits outside IT — not because the posting is back-office or
-	// go-to-market work at a software employer. The distinction is not decorative:
-	// `cmd/prune`'s business rule deletes non-technical categories at a company with no
-	// technical history, and applied to these it would take out an engineering
-	// employer's entire catalogue the moment its board was retired. That rule
-	// SUBTRACTS this set.
-	//
-	// It lives here rather than in prune because it states what a category MEANS, and
-	// because the alternative has already been tried: the exception was one category
-	// named inline at the rule, which meant the second craft category could be added to
-	// the vocabulary — by someone with no reason to open cmd/prune — and become
-	// deletable in silence. A test asserts every member is also a NonTechCategories
-	// member, so the two cannot drift.
-	// `occupational_safety` is a member for the same reason, arrived at from the other
-	// direction: an oil & gas, mining or construction employer's HSE department is the
-	// whole non-technical staff it posts, so the business rule applied to it would take
-	// out that employer's catalogue the moment its board was retired.
-	NonTechCraftCategories = []string{"engineering_design", "industrial_engineering", "occupational_safety"}
 	// TechCategories are the CategoryValues for recognized technical roles: every
 	// category that is neither a NonTechCategories member nor the residual "other".
 	// It is the single source of truth for "is this a technical category?" that the
-	// is_tech derivation reads, so the tech/non-tech/other split stays in one place;
-	// a test asserts the three sets partition CategoryValues exactly. Product/design/
-	// project_management — and the IT-product-adjacent business_analysis/
-	// solutions_engineering/developer_relations/technical_writing — count as technical
-	// here (IT-industry roles), so they are enriched; the back-office roles are not.
-	// TechCategories are the categories a TECH COMPANY staffs, which is not the same
-	// question as "is this a technical craft" — and reading it as the second is a trap
-	// with a measurement attached. It carries `product`, `project_management`, `design`,
-	// `creative` and `business_analysis`, correct on a software employer's board and
-	// wrong anywhere the population is not software: an adapter that used it to decide
-	// whether to STORE a posting from a general-population job board took in 23 project
-	// managers (construction, manufacturing, HR payroll), 13 business analysts, 11
-	// product managers and 13 artists and designers out of 159 — plus 45 that came
-	// through the bare `analyst` alias under `data_analytics`, which on a finance board
-	// is VAT, credit control and valuation. Of the same 159, `classify.IsTech` accepted
-	// 17. See internal/ingest/sources/profession.go.
+	// is_tech derivation reads; a test asserts the three sets partition CategoryValues
+	// exactly. Product/design/project_management and the IT-product-adjacent business
+	// roles count as technical here, so they are enriched; the back-office roles are not.
 	//
-	// For "is the CRAFT technical", reach for `classify.IsTech` (strict, software-anchored,
-	// never guesses) and treat this list as the facet vocabulary it is.
+	// These are the categories a TECH COMPANY staffs, not "is this a technical craft":
+	// `product`, `project_management`, `design`, `creative` and `business_analysis` are
+	// wrong anywhere the population is not software, and the bare `analyst` alias under
+	// `data_analytics` is VAT and credit control on a finance board. Do not use it to
+	// decide whether to STORE a posting from a general job board (see
+	// internal/ingest/sources/profession.go). For "is the CRAFT technical", use
+	// `classify.IsTech` (strict, software-anchored) and treat this list as the facet
+	// vocabulary.
 	TechCategories = []string{
 		"software_engineering",
 		"backend", "frontend", "fullstack", "mobile", "devops", "sre",
-		"network_engineering",
+		"network_engineering", "system_administration", "telecommunications_engineering", "it_support",
 		"data_engineering", "data_science", "data_analytics", "ml_ai", "ai_engineering",
 		"qa", "security", "hardware", "embedded", "blockchain", "architecture",
 		"design", "creative", "product", "project_management",
@@ -273,86 +311,25 @@ var (
 		"ml_trainer_researcher", "fullstack_ai_engineer", "devops_infra_engineer",
 	}
 	// JobSearchStageValues is how far along the candidate says they are, asked once in
-	// onboarding (internal/candidate/survey). Ordered by commitment rather than by
-	// urgency: `exploring` sits last because someone who says the search is not a
-	// priority is the least engaged, not the earliest — the earliest is `not_started`,
-	// who has decided to start and has not yet.
+	// onboarding (internal/candidate/survey). Ordered by commitment, not urgency:
+	// `exploring` is last (least engaged); `not_started` has decided to start and has
+	// not yet.
 	//
-	// This is about the candidate, not about a posting, so unlike every vocabulary above
-	// it reaches no facet, no filter and no enrichment prompt. It lives here anyway for
-	// the reason the package exists: one definition, so the Go validator and the wizard's
-	// option list cannot drift into two spellings of the same answer.
+	// About the candidate, not a posting: it reaches no facet, filter or enrichment
+	// prompt. It lives here so the Go validator and the wizard's option list share one
+	// definition.
 	JobSearchStageValues = []string{"not_started", "searching", "employed_looking", "exploring"}
-	// JobChallengeValues is the single biggest thing the candidate says is in their way.
-	// Single-valued by design — see the column comment in migration 0134.
+	// JobChallengeValues are the things a candidate says are in their way. Several may be
+	// picked, except JobChallengeJustStarting, which stands alone.
 	//
-	// `other` is load-bearing, not filler: it is the ONLY value a free-text note may
-	// accompany, so the survey can collect an unanticipated answer without letting a note
-	// contradict a coded one. TestJobChallengeHasOther locks it.
+	// `english` is worded "Language requirements" since migration 0207; earlier answers
+	// mean English only.
+	//
+	// `other` is the ONLY value a free-text note may accompany, so a note cannot
+	// contradict a coded answer. TestJobChallengeHasOther locks it.
 	JobChallengeValues = []string{
 		"english", "recruiter_contact", "working_abroad", "technical_interviews",
-		JobChallengeOther,
+		"job_fit", "remote_flexible", "visa_sponsorship", "first_job",
+		JobChallengeJustStarting, JobChallengeOther,
 	}
 )
-
-// JobChallengeOther is the JobChallengeValues member that admits a written note. Named
-// rather than spelled inline because two places depend on the exact string — the survey's
-// note gate and the vocabulary itself — and a literal in both is a silent drift waiting
-// to happen.
-const JobChallengeOther = "other"
-
-// currencyRE matches a well-formed ISO 4217 currency code.
-var currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
-
-// IsCurrencyCode reports whether s is a well-formed ISO 4217 code. Shape only: this
-// package documents salary_currency as a deliberately open ISO-standard field, with no
-// closed dictionary to check membership against, so format is the only guarantee
-// available — and callers must not read a true here as "this currency exists".
-//
-// It lives here rather than beside its first caller because it now has two, in blocks
-// that cannot import each other (internal/ingest/screeninganswers holds the desired
-// salary, internal/candidate/survey the current income). The alternative was a second
-// regexp literal, which is how this repository ended up with four disagreeing copies of
-// the legal-form vocabulary.
-func IsCurrencyCode(s string) bool { return currencyRE.MatchString(s) }
-
-// MaxExperienceYears is the largest years-of-experience figure believed to be a
-// statement about the CANDIDATE. It lives here rather than beside any one parser
-// because THREE independent producers write this facet and each could exceed it on
-// its own: a source adapter's structured field, the description parse in
-// internal/job/jobfacts, and the enrichment model in internal/ai/enrich.
-//
-// The failure it bounds is not hallucination. "N years of experience" in a posting can
-// describe the candidate, the employer, or the product, and the three are syntactically
-// identical — only the subject separates them, and no producer is told whose number to
-// take. Measured on prod 2026-09-05: a KLA listing reading "With over 40 years of
-// semiconductor process control experience, chipmakers around the world rely on KLA"
-// stored 40 (the COMPANY's age), and seven smartrecruiters postings stored 84 from a
-// structured field whose descriptions contain no such number at all.
-//
-// A figure past this is DROPPED, never clamped: a clamp would state a requirement the
-// posting never made, while an absent field correctly says "not stated".
-//
-// 25 is where the evidence puts the line, and both sides of it were checked against
-// prod rather than guessed.
-//
-// At and below it, postings really do say this about the candidate: "18+ years of
-// progressively responsible experience", "Minimum of 25 years progressively senior
-// experience" (a Programme Director), "25+ years of investment management experience"
-// (a Senior Portfolio Manager).
-//
-// At and above 30, they do not. Every sampled row at exactly 30 — and there are 19,145
-// of them — is the EMPLOYER's age: "for the past 30 years our long-term commitment to
-// team members has been unsurpassed", "With over 30 years of expertise across Private
-// Equity", "maintained an A+ rating ... for over 30 years". Two of those postings are a
-// Dining Room Server and a Driver.
-//
-// The round-number shape of the whole tail says the same thing: 30 (19,145), 40
-// (12,043), 50 (9,437), 35 (3,194), 45 (2,446). Careers are not round; anniversaries
-// are.
-//
-// An earlier draft of this constant said 30 and cited the same 25-year postings as its
-// reason for being generous. That was measured on the enrichment BLOB, which holds the
-// model's value — 29 rows. The served facet is the COLUMN, written by two other
-// producers, and it carried 28,864. Measure the field a reader actually sees.
-const MaxExperienceYears = 25

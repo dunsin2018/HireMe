@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,19 +9,21 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/userprofile"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/userprofile"
 )
 
 // fakeStructuredResume is a structuredResumeReader returning a canned structured résumé,
 // so the profile read can be exercised without a database or an LLM.
 type fakeStructuredResume struct {
-	ret resumeextract.Structured
-	ok  bool
-	err error
+	ret   resumeextract.Structured
+	ok    bool
+	err   error
+	owned *resume.Owned
 	// provisional is identity-only contacts when the stamp is stale; provisionalOK is
 	// whether StructureForSeed should compose them in place of a current extract.
 	provisional   resumeextract.Structured
@@ -31,6 +32,9 @@ type fakeStructuredResume struct {
 	// values model a caller for whom nothing was derived.
 	geo   resume.Geography
 	geoOK bool
+	// written, when set, receives the Owned block SetCandidateOwned was given; setErr makes that write fail.
+	written *resume.Owned
+	setErr  error
 }
 
 func (f fakeStructuredResume) Structured(context.Context, int64) (resumeextract.Structured, bool, error) {
@@ -45,6 +49,9 @@ func (f fakeStructuredResume) CandidateOwned(context.Context, int64) (resume.Own
 	if f.err != nil {
 		return resume.Owned{}, f.err
 	}
+	if f.owned != nil {
+		return *f.owned, nil
+	}
 	if f.ok {
 		return resume.OwnedFromStructured(f.ret), nil
 	}
@@ -52,6 +59,19 @@ func (f fakeStructuredResume) CandidateOwned(context.Context, int64) (resume.Own
 		return resume.OwnedFromStructured(f.provisional), nil
 	}
 	return resume.Owned{}, nil
+}
+
+// SetCandidateOwned applies the real limits and, when a test supplied written, records the
+// block there (the fake is passed by value, so the record is a pointer the test holds).
+func (f fakeStructuredResume) SetCandidateOwned(_ context.Context, _ int64, o resume.Owned) (resume.Owned, error) {
+	if f.setErr != nil {
+		return resume.Owned{}, f.setErr
+	}
+	o.Sanitize()
+	if f.written != nil {
+		*f.written = o
+	}
+	return o, nil
 }
 
 func (f fakeStructuredResume) StructureForSeed(context.Context, int64) (resumeextract.Structured, bool, error) {
@@ -85,7 +105,7 @@ func profileAppWithResume(t *testing.T, repo *fakeProfileRepo, cv structuredResu
 	}
 	h := &profileHandlers{userProfile: userprofile.New(repo), resume: cv}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/me/profile", auth.RequireAuth(iss, testVersions), h.GetProfile)
+	app.Get("/api/v1/me/profile", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{profileHandlers: h}))
 	return app, token
 }
 
@@ -147,6 +167,18 @@ func TestGetProfile_CVBlockCarriesTheResumeWithoutContacts(t *testing.T) {
 		if _, ok := cv[key]; !ok {
 			t.Errorf("cv block is missing the professional field %q", key)
 		}
+	}
+}
+
+func TestGetProfile_CVBlockCarriesExplicitZeroYears(t *testing.T) {
+	app, token := profileAppWithResume(t, savedProfile(), fakeStructuredResume{
+		owned: &resume.Owned{TotalYearsSet: true},
+	})
+	resp := doProfile(t, app, http.MethodGet, "", token)
+	defer resp.Body.Close()
+	cv, _ := profileCV(t, resp)
+	if got := string(cv["total_years"]); got != "0" {
+		t.Fatalf("profile CV total_years = %q, want 0", got)
 	}
 }
 
@@ -236,7 +268,7 @@ func TestProfileRead_DerivedLocationNullWhenNothingResolved(t *testing.T) {
 // profileDerived reads the response's derived_location block, nil when the key is null.
 func profileDerived(t *testing.T, app *fiber.App, token string) *derivedLocation {
 	t.Helper()
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/profile", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/profile", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {

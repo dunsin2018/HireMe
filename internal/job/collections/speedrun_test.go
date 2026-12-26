@@ -21,7 +21,7 @@ const speedrunPageFixture = `{
   "page": 0,
   "page_size": 100,
   "total_pages": 9,
-  "source": "hireme"
+  "source": "HireMe"
 }`
 
 func TestParseSpeedrunPage_ReadsNamesTiersAndPageCount(t *testing.T) {
@@ -152,8 +152,8 @@ func TestFetchSpeedrunDirectory_NamesItselfInTheUserAgent(t *testing.T) {
 	if _, err := fetchSpeedrunDirectory(context.Background(), srv.Client(), srv.URL); err != nil {
 		t.Fatalf("fetchSpeedrunDirectory: %v", err)
 	}
-	if !strings.Contains(got, "hireme") {
-		t.Errorf("User-Agent = %q, want it to name hireme", got)
+	if !strings.Contains(got, "HireMe") {
+		t.Errorf("User-Agent = %q, want it to name HireMeToday", got)
 	}
 	if strings.Contains(got, "Go-http-client") {
 		t.Errorf("User-Agent = %q — the default client is what the directory blocks", got)

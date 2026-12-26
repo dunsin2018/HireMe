@@ -179,8 +179,11 @@ directly but cannot sort, and that is what let the sitemap stop asking Postgres 
 number millions of rows on every render. Separately, a **freshest-first job
 sub-sitemap** SHALL list open jobs ordered by creation time, newest first, bounded to
 a fixed recent window, and SHALL be listed in the index **ahead of** the paged
-chunks. Both draw on the same findable scope, so a job appears in both, which the
-sitemap protocol permits.
+chunks. The paged chunks carry the whole findable catalogue, technical or not, except
+postings classified likely-evergreen; the
+freshest-first file draws on its technical part only, because with the catalogue open
+beyond IT its fixed window would otherwise hold a couple of hours of non-technical
+intake. A job may appear in both, which the sitemap protocol permits.
 
 The freshest-first file exists because a crawler's budget is finite and arbitrary
 order spends it on postings the crawler already holds. Measured on prod over
@@ -219,8 +222,9 @@ optional field.
 
 - **WHEN** the freshest-first job sub-sitemap is requested at its first offset
 - **THEN** the response is a valid `<urlset>` of open-job (`/jobs/:slug`) URLs whose
-  entries are in non-increasing order of the job's CREATION time — the newest job in
-  the catalogue first — each carrying a `<lastmod>` when the index holds one
+  entries are in non-increasing order of the job's CREATION time — the newest eligible
+  technical job first — each carrying a `<lastmod>` when the index holds one, and no
+  non-technical job appears
 
 #### Scenario: the freshest-first sub-sitemap is listed before the paged chunks
 
@@ -238,7 +242,8 @@ optional field.
 
 - **WHEN** the index's paged job sub-sitemaps are followed in sequence by their
   offsets
-- **THEN** every findable open job appears, each entry is a `/jobs/:slug` URL carrying
+- **THEN** every findable open job not classified likely-evergreen appears, technical
+  or not, each entry is a `/jobs/:slug` URL carrying
   a `<lastmod>` when the index holds one, no closed job appears, and no sub-sitemap
   exceeds the per-file limit
 
@@ -262,9 +267,12 @@ for each curated collection, so the collection's job feed and its curated copy a
 in the initial HTML. The page SHALL emit collection-specific document metadata: a
 `<title>` and `<meta name="description">` distinct from the generic `/jobs` list,
 a `<link rel="canonical">` pointing at its own `/collections/:slug` URL (never the
-bare `/jobs`), and a single visible `<h1>` naming the collection. The page SHALL
-render the collection's open jobs by pinning the collection's facet params (e.g.
-`collections=<slug>`, or `work_mode`/`regions`/`countries` for an attribute
+bare `/jobs`), and a single visible `<h1>` naming the collection. The `<title>`,
+`<h1>`, and Open Graph title SHALL include the collection's live, exact open-job
+count (e.g. `"1,234 React Jobs · freehire"`), sourced from the same job-list
+response already fetched to render the feed — no separate count request. The page
+SHALL render the collection's open jobs by pinning the collection's facet params
+(e.g. `collections=<slug>`, or `work_mode`/`regions`/`countries` for an attribute
 collection) as a fixed scope the visitor can further filter but cannot remove. An
 unrecognised slug SHALL return a 404 (not a 200 empty or unfiltered page). Each
 collection landing page SHALL be enumerated in the sitemap.
@@ -272,15 +280,24 @@ collection landing page SHALL be enumerated in the sitemap.
 #### Scenario: A collection has its own canonical landing page
 
 - **WHEN** `GET /collections/:slug` is requested for a known collection
-- **THEN** the HTML `<head>` contains a collection-specific `<title>`, a
-  `<meta name="description">`, and a `<link rel="canonical">` whose URL is that
-  same `/collections/:slug` (not `/jobs`)
+- **THEN** the HTML `<head>` contains a collection-specific `<title>` that
+  includes the collection's live open-job count, a `<meta name="description">`,
+  and a `<link rel="canonical">` whose URL is that same `/collections/:slug`
+  (not `/jobs`)
 
 #### Scenario: The landing page shows the collection's jobs in the initial HTML
 
 - **WHEN** `GET /collections/:slug` is requested for a known collection with open jobs
 - **THEN** the returned HTML body contains a single `<h1>` naming the collection
-  and the first page of that collection's job rows (not an empty shell)
+  and its live open-job count, and the first page of that collection's job rows
+  (not an empty shell)
+
+#### Scenario: The title count matches the rendered total exactly
+
+- **WHEN** `GET /collections/:slug` is requested for a known collection whose
+  job-list response reports `meta.total` open jobs
+- **THEN** the `<title>`, `<h1>`, and Open Graph title all display that same
+  exact number, not a rounded or cached figure
 
 #### Scenario: An unknown collection slug is a 404
 

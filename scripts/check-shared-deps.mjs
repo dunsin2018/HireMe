@@ -3,14 +3,14 @@
 // package whose TYPES cross the boundary between them.
 //
 // `design-system/` is consumed as a symlink, not a copy — pnpm's `link:../design-system`
-// from `web/`, npm's `file:../design-system` from `extension/`. Each package therefore
+// from `web/`, pnpm's `file:../design-system` from `extension/`. Each package therefore
 // installs its own `node_modules`, and a package depended on by both ends up on disk twice.
 // For a value that costs a few kilobytes. For a TYPE it costs correctness: TypeScript
 // identifies a type by where it was declared, so `LucideIcon` from the design system's copy
 // and `LucideIcon` from the consumer's copy are two unrelated types that happen to share a
 // name, and a component prop typed with one rejects a value typed with the other.
 //
-// Found the hard way (hireme#2835, #2836): Dependabot raised `@lucide/svelte` in
+// Found the hard way (freehire#2835, #2836): Dependabot raised `@lucide/svelte` in
 // `design-system/` alone, 1.45 widened the `name` prop to admit `null`, and `svelte-check`
 // reported eight errors in `web/` about a type being unassignable to itself. Dependabot
 // cannot prevent this — it reads three package.json files as three unrelated projects and

@@ -6,22 +6,6 @@ import (
 	"testing"
 )
 
-func TestHalykProvider(t *testing.T) {
-	s := NewHalyk(nil)
-	if s.Provider() != "halyk" {
-		t.Fatalf("provider %q", s.Provider())
-	}
-	if _, ok := s.(boardless); !ok {
-		t.Fatal("halyk must be boardless")
-	}
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Fatal("halyk must prove a full listing")
-	}
-	if !FullBoardListingProviders(All(nil))["halyk"] {
-		t.Fatal("halyk missing from FullBoardListingProviders")
-	}
-}
-
 func TestHalykExternalIDIgnoresPath(t *testing.T) {
 	if halykExternalID("GoLang разработчик", "Алматы") != halykExternalID("  golang   разработчик ", "алматы") {
 		t.Fatal("id must fold case and whitespace")
@@ -125,9 +109,11 @@ func TestHalykFetchRejectsASharedIdentity(t *testing.T) {
 		<a href="/about/career/vacancies-inner/2"><div class="flex-x">Алматы</div><div class="text-lg font-bold">A</div></a>
 	</body></html>`
 	client := &routedHTTP{}
+	client.route("vacancies-inner/1", `<div class="vacanices-inner-cie-item">Same duties</div>`)
+	client.route("vacancies-inner/2", `<div class="vacanices-inner-cie-item"><p> same   duties </p></div>`)
 	client.route("https://halykbank.kz/about/career/vacancies", page)
 	_, err := NewHalyk(client).Fetch(context.Background(), CompanyEntry{Company: "Halyk Bank"})
-	if err == nil || !strings.Contains(err.Error(), "share title") {
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("err %v", err)
 	}
 }

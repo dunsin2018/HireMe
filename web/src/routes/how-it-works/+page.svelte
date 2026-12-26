@@ -1,9 +1,9 @@
 <script lang="ts">
   import { page } from '$app/state';
-  import Seo from '$lib/components/Seo.svelte';
-  import HowItWorksLandingView from '$lib/components/HowItWorksLandingView.svelte';
-  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '$lib/seo';
-  import { PIPELINE_FAQ } from '$lib/pipelineFaq';
+  import Seo from '#lib/components/Seo.svelte';
+  import HowItWorksLandingView from '#lib/components/HowItWorksLandingView.svelte';
+  import { breadcrumbJsonLd, faqPageJsonLd, jsonLdScript } from '#lib/seo.js';
+  import { PIPELINE_FAQ } from '#lib/pipelineFaq.js';
   import type { PageData } from './$types';
 
   const { data }: { data: PageData } = $props();
@@ -14,16 +14,16 @@
     jsonLdScript([
       faqPageJsonLd(PIPELINE_FAQ),
       breadcrumbJsonLd([
-        { name: 'HireMe', url: `${origin}/` },
+        { name: 'HireMeToday', url: `${origin}/` },
         { name: 'How it works', url: canonical },
       ]),
-    ])
+    ]),
   );
 </script>
 
 <Seo
-  title="How hireme works — from a job board to your search results | hireme"
-  description="How a posting becomes searchable on hireme: crawled straight from the source, tagged, checked for duplicates across every board, and rebuilt into the live search index — five steps, no person touching a listing."
+  title="How HireMeToday works — from a job board to your search results | HireMeToday"
+  description="How a posting becomes searchable on HireMeToday: crawled straight from the source, tagged, checked for duplicates across every board, and rebuilt into the live search index — five steps, no person touching a listing."
   {canonical}
 />
 

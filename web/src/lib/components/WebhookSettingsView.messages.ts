@@ -1,14 +1,14 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
   {
-    headTitle: 'Webhook — hireme',
+    headTitle: 'Webhook — HireMeToday',
     signInPrompt: 'Sign in to configure a webhook.',
     heading: 'Webhook',
     description:
       'Get an HTTP POST whenever one of your saved searches finds a new match — alongside or instead of email/Telegram. Turn it on for a saved search from its alert settings once a destination is configured here.',
     urlLabel: 'URL',
-    urlPlaceholder: 'https://example.com/hireme-hook',
+    urlPlaceholder: 'https://example.com/HireMe-hook',
     saving: 'Saving…',
     save: 'Save',
     create: 'Create webhook',
@@ -16,6 +16,10 @@ export const messages = defineMessages(
     saveFailed: 'Could not save the webhook. Please try again.',
     updateFailed: 'Could not update the webhook. Please try again.',
     deleteFailed: 'Could not delete the webhook. Please try again.',
+    testFailed: 'The URL did not accept the test delivery:',
+    testPassed: 'Test delivery accepted.',
+    test: 'Test',
+    testing: 'Testing…',
     enabledPrefix: 'Enabled',
     disabled: 'Disabled',
     createdPrefix: 'created',
@@ -25,18 +29,22 @@ export const messages = defineMessages(
     enable: 'Enable',
     delete: 'Delete',
     deleteDialogTitle: 'Delete webhook?',
-    deleteDialogDescription:
-      'Saved searches subscribed to this channel stop delivering immediately.',
+    deleteDialogDescription: 'Saved searches subscribed to this channel stop delivering immediately.',
+    firstSaveHint:
+      'Saving sends a signed webhook.test delivery to the URL. Your endpoint does not know the secret yet, so answer that event with a 2xx without checking the signature and without acting on it, then configure the secret shown here.',
+    secretLabel: 'Signing secret',
+    secretHint:
+      'Every delivery is signed: X-HireMe-Signature is v1= plus the hex HMAC-SHA256 of the X-HireMe-Timestamp header, a dot and the raw body, keyed with this secret.',
   },
   {
     ru: {
-      headTitle: 'Вебхук — hireme',
+      headTitle: 'Вебхук — HireMeToday',
       signInPrompt: 'Войдите, чтобы настроить вебхук.',
       heading: 'Вебхук',
       description:
         'Получайте HTTP POST при каждом новом совпадении по сохранённому поиску — вместе с email/Telegram или вместо них. Включите его для сохранённого поиска в настройках алерта, когда здесь будет настроен адрес.',
       urlLabel: 'URL',
-      urlPlaceholder: 'https://example.com/hireme-hook',
+      urlPlaceholder: 'https://example.com/HireMe-hook',
       saving: 'Сохраняем…',
       save: 'Сохранить',
       create: 'Создать вебхук',
@@ -44,6 +52,10 @@ export const messages = defineMessages(
       saveFailed: 'Не удалось сохранить вебхук. Попробуйте ещё раз.',
       updateFailed: 'Не удалось обновить вебхук. Попробуйте ещё раз.',
       deleteFailed: 'Не удалось удалить вебхук. Попробуйте ещё раз.',
+      testFailed: 'Адрес не принял тестовый запрос:',
+      testPassed: 'Тестовый запрос доставлен.',
+      test: 'Проверить',
+      testing: 'Проверяем…',
       enabledPrefix: 'Включён',
       disabled: 'Отключён',
       createdPrefix: 'создан',
@@ -53,8 +65,12 @@ export const messages = defineMessages(
       enable: 'Включить',
       delete: 'Удалить',
       deleteDialogTitle: 'Удалить вебхук?',
-      deleteDialogDescription:
-        'Сохранённые поиски, подписанные на этот канал, сразу перестанут получать уведомления.',
+      deleteDialogDescription: 'Сохранённые поиски, подписанные на этот канал, сразу перестанут получать уведомления.',
+      firstSaveHint:
+        'При сохранении на адрес придёт подписанное событие webhook.test. Секрет вашему обработчику ещё неизвестен: ответьте на это событие 2xx без проверки подписи и ничего по нему не делайте, затем настройте секрет, который появится здесь.',
+      secretLabel: 'Секрет подписи',
+      secretHint:
+        'Каждая доставка подписана: X-HireMe-Signature — это v1= и hex HMAC-SHA256 от заголовка X-HireMe-Timestamp, точки и тела запроса с этим секретом.',
     },
   },
 );

@@ -12,7 +12,7 @@ package cvsection
 import (
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // skillsHeaders and otherHeaders are the section headings we recognize (EN + RU),
@@ -51,7 +51,7 @@ func Parse(cvText string) (declared, body, all []string) {
 			bodyLines = append(bodyLines, line)
 		}
 	}
-	declared = skilltag.Parse(strings.Join(skillsLines, "\n"), skilltag.WithResumeAcronyms())
+	declared = skilltag.Parse(strings.Join(skillsLines, "\n"), skilltag.WithResumeAcronyms(), skilltag.WithSkillList())
 	body = skilltag.Parse(strings.Join(bodyLines, "\n"), skilltag.WithResumeAcronyms())
 	return declared, body, union(declared, body)
 }

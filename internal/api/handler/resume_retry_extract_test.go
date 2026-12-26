@@ -10,8 +10,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/resume"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/candidate/resume"
+	"github.com/strelov1/freehire/internal/identity/auth"
 )
 
 // retryResumeExtractApp mirrors resumeStorageApp, plus the retry route.
@@ -25,13 +25,13 @@ func retryResumeExtractApp(t *testing.T, store *resume.Store) (*fiber.App, strin
 	h := &resumeHandlers{resume: store}
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	g := auth.RequireAuth(iss, testVersions)
-	app.Post("/me/resume/retry-extract", g, h.RetryResumeExtract)
+	app.Post("/api/v1/me/resume/retry-extract", g, newContract(contractHandlers{resumeHandlers: h}))
 	return app, token
 }
 
 func retryReq(t *testing.T, app *fiber.App, token string) int {
 	t.Helper()
-	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPost, "/me/resume/retry-extract", nil)
+	req := httptest.NewRequestWithContext(context.Background(), fiber.MethodPost, "/api/v1/me/resume/retry-extract", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestRetryResumeExtract_MarksPendingBeforeBackgroundDerivationStarts(t *test
 	for {
 		repo.mu.Lock()
 		done := repo.extractDetail == "extractor unavailable"
-		history := append([]string(nil), repo.statusHistory...)
+		history := append([]resume.ExtractState(nil), repo.statusHistory...)
 		repo.mu.Unlock()
 		if done {
 			if len(history) == 0 || history[0] != resume.ExtractStatusPending {

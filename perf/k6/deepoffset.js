@@ -12,7 +12,7 @@
 // offsets is exactly what exhausted the pool.
 //
 //   # Resolve the IDLE colour FIRST. API ports: blue :8081, green :8082.
-//   readlink /opt/hireme/src/hire-current   # -> hire-green  =>  idle API is :8081
+//   readlink /opt/freehire/src/hire-current   # -> hire-green  =>  idle API is :8081
 //
 //   FORCE_DEEP_OFFSET=1 PERF_BASE_URL=http://127.0.0.1:8081 k6 run perf/k6/deepoffset.js
 //

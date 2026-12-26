@@ -1,9 +1,8 @@
 import { GITHUB_URL } from './github.svelte';
 
-// External profile links shared by every surface that shows them
-// (Footer, the /signin brand panel) — one place so the URLs can't drift
-// the way jobs.company_slug_aliases exists precisely because a fact like
-// this once lived in more than one place and disagreed.
+// HireMeToday is a fork of HireMeToday (see README). The only external profile linked
+// is the upstream repository, as fork credit. Upstream's LinkedIn, Telegram
+// and Discord are not HireMeToday's and must not be linked as if they were.
 export const SOCIAL_LINKS: { provider: string; label: string; href: string }[] = [
-  { provider: 'github', label: 'GitHub', href: GITHUB_URL },
+  { provider: 'github', label: 'GitHub (upstream HireMeToday)', href: GITHUB_URL },
 ];

@@ -14,11 +14,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/job/jobderive"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/job/jobderive"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // cheapPosting is a plain board posting. The package's integration tests share one database and
@@ -46,10 +46,16 @@ func cheapPosting(externalID, title string) job.Job {
 func backdateStamps(t *testing.T, pool *pgxpool.Pool, externalID string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(),
-		`UPDATE jobs SET last_seen_at = now() - interval '10 days', updated_at = now() - interval '10 days'
+		`UPDATE jobs SET updated_at = now() - interval '10 days'
 		 WHERE source = 'lever' AND external_id = $1`, externalID,
 	); err != nil {
-		t.Fatalf("back-date stamps for %s: %v", externalID, err)
+		t.Fatalf("back-date updated_at for %s: %v", externalID, err)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE job_activity a SET last_seen_at = now() - interval '10 days' FROM jobs j
+		 WHERE a.job_id = j.id AND j.source = 'lever' AND j.external_id = $1`, externalID,
+	); err != nil {
+		t.Fatalf("back-date activity for %s: %v", externalID, err)
 	}
 }
 
@@ -153,10 +159,16 @@ func TestSave_ClosedPostingReopensOnUnchangedRecrawl(t *testing.T) {
 	}
 	backdateStamps(t, pool, "acme:cheap-2")
 	if _, err := pool.Exec(ctx,
-		`UPDATE jobs SET closed_at = now(), closed_reason = 'unseen', liveness_strikes = 2
+		`UPDATE jobs SET closed_at = now(), closed_reason = 'unseen'
 		 WHERE source = 'lever' AND external_id = 'acme:cheap-2'`,
 	); err != nil {
 		t.Fatalf("close setup: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE job_activity a SET liveness_strikes = 2 FROM jobs j
+		 WHERE a.job_id = j.id AND j.source = 'lever' AND j.external_id = 'acme:cheap-2'`,
+	); err != nil {
+		t.Fatalf("strike setup: %v", err)
 	}
 	before := loadJob(t, pool, "acme:cheap-2")
 
@@ -231,11 +243,31 @@ func TestTouch_CountsAsACheapWrite(t *testing.T) {
 	if err := store.Save(ctx, cheapPosting("acme:cheap-4", "Site Engineer")); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if err := store.Touch(ctx, "lever", "acme:cheap-4"); err != nil {
+	if _, err := store.Touch(ctx, "lever", "acme:cheap-4", nil); err != nil {
 		t.Fatalf("Touch: %v", err)
 	}
 
 	if got, want := tally.summary(), "lever cheap=1/2 (50%)"; got != want {
 		t.Errorf("tally = %q, want %q — the touch is a cheap write and must be counted", got, want)
+	}
+}
+
+// A posting from a blocklisted company is dropped without a write, and counted.
+func TestSave_BlockedCompanyIsNotWritten(t *testing.T) {
+	pool := testdb.Pool(t)
+	ctx := context.Background()
+	tally := newWriteTally()
+	store := newDBStore(pool, 1, newCrawledSet(), tally, defaultSeenPolicy())
+	store.blocked = newCompanyBlocklist([]db.ListIngestCompanyBlocklistRow{{CompanySlug: "acme"}})
+
+	if err := store.Save(ctx, cheapPosting("acme:blocked-1", "Backend Engineer")); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE external_id = 'acme:blocked-1'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("jobs written = %d (err %v), want 0", n, err)
+	}
+	if got, want := tally.summary(), "lever blocked=1"; got != want {
+		t.Errorf("tally = %q, want %q", got, want)
 	}
 }

@@ -2,37 +2,34 @@ package oauth
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"time"
 
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/endpoints"
 
-	"github.com/dunsin2018/HireMe/internal/platform/config"
-	"github.com/dunsin2018/HireMe/internal/platform/safehttp"
+	"github.com/strelov1/freehire/internal/platform/config"
+	"github.com/strelov1/freehire/internal/platform/safehttp"
 )
 
-// maxUserinfoBytes caps an identity-provider JSON response. Userinfo payloads are
-// small; a multi-MB body is a misbehaving or hostile endpoint, not a real payload.
+// maxUserinfoBytes caps an identity-provider JSON response.
 const maxUserinfoBytes = 1 << 20 // 1 MiB
 
 // userinfoTimeout bounds the OAuth token-exchange and userinfo round-trips.
 const userinfoTimeout = 15 * time.Second
 
-// oidcProvider covers every provider that exposes a standard OIDC userinfo
-// endpoint (Google, LinkedIn): exchange the code, then one GET for
-// sub/email/email_verified.
+// oidcProvider covers providers with a standard OIDC userinfo endpoint (Google, LinkedIn).
 type oidcProvider struct {
 	name        string
 	cfg         *oauth2.Config
 	userinfoURL string
 }
 
-// NewGoogle returns the Google provider ("Sign in with Google" via OIDC).
+// NewGoogle returns the Google provider.
 func NewGoogle(creds config.OAuthCredentials, redirectURL string) Provider {
 	return &oidcProvider{
 		name: "google",
@@ -47,8 +44,9 @@ func NewGoogle(creds config.OAuthCredentials, redirectURL string) Provider {
 	}
 }
 
-// NewLinkedIn returns the LinkedIn provider ("Sign In with LinkedIn using
-// OpenID Connect" — the product must be enabled on the LinkedIn app).
+// NewLinkedIn returns the LinkedIn provider; "Sign In with LinkedIn using OpenID Connect"
+// must be enabled on the LinkedIn app. The profile scope adds the member's photo, which a
+// new account takes as its headshot.
 func NewLinkedIn(creds config.OAuthCredentials, redirectURL string) Provider {
 	return &oidcProvider{
 		name: "linkedin",
@@ -57,7 +55,7 @@ func NewLinkedIn(creds config.OAuthCredentials, redirectURL string) Provider {
 			ClientSecret: creds.ClientSecret,
 			Endpoint:     endpoints.LinkedIn,
 			RedirectURL:  redirectURL,
-			Scopes:       []string{"openid", "email"},
+			Scopes:       []string{"openid", "profile", "email"},
 		},
 		userinfoURL: "https://api.linkedin.com/v2/userinfo",
 	}
@@ -80,6 +78,7 @@ func (p *oidcProvider) FetchIdentity(ctx context.Context, code string) (Identity
 		Sub           string `json:"sub"`
 		Email         string `json:"email"`
 		EmailVerified bool   `json:"email_verified"`
+		Picture       string `json:"picture"`
 	}
 	if err := getJSON(ctx, p.cfg.Client(ctx, tok), p.userinfoURL, &ui); err != nil {
 		return Identity{}, fmt.Errorf("%s: userinfo: %w", p.name, err)
@@ -87,7 +86,7 @@ func (p *oidcProvider) FetchIdentity(ctx context.Context, code string) (Identity
 	if ui.Sub == "" {
 		return Identity{}, fmt.Errorf("%s: userinfo has no sub", p.name)
 	}
-	return Identity{ProviderUserID: ui.Sub, Email: ui.Email, EmailVerified: ui.EmailVerified}, nil
+	return Identity{ProviderUserID: ui.Sub, Email: ui.Email, EmailVerified: ui.EmailVerified, Picture: ui.Picture}, nil
 }
 
 // getJSON GETs url with the token-bearing client and decodes the JSON body.

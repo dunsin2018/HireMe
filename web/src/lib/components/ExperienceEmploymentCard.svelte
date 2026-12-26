@@ -4,21 +4,17 @@
    * form, and its achievements collapsed behind a count by default — expanding is local,
    * in-place state, never a route change (specs/experience-bank).
    */
+  import { tick } from 'svelte';
   import { ChevronRight, Trash2, Pencil } from '@lucide/svelte';
-  import { Button, Chip, EntityLogo, FormField, Input } from '$lib/ui';
-  import CompanyPicker from '$lib/components/CompanyPicker.svelte';
-  import ExperienceAchievementRow from '$lib/components/ExperienceAchievementRow.svelte';
-  import SkillIcon from '$lib/components/SkillIcon.svelte';
-  import PeriodDateInput from '$lib/components/PeriodDateInput.svelte';
-  import { companyLogoUrl } from '$lib/logo';
-  import { sortNeedsAttentionFirst } from '$lib/experienceBank';
-  import { formatPeriodRange } from '$lib/periodDate';
-  import type {
-    ExperienceAtom,
-    ExperienceEmployment,
-    ExperienceEmploymentWithAtoms,
-    PeriodDate,
-  } from '$lib/types';
+  import { Button, Chip, EntityLogo, FormField, Input } from '#lib/ui/index.js';
+  import CompanyPicker from '#lib/components/CompanyPicker.svelte';
+  import ExperienceAchievementRow from '#lib/components/ExperienceAchievementRow.svelte';
+  import SkillIcon from '#lib/components/SkillIcon.svelte';
+  import PeriodDateInput from '#lib/components/PeriodDateInput.svelte';
+  import { companyLogoUrl } from '#lib/logo.js';
+  import { sortNeedsAttentionFirst } from '#lib/experienceBank.js';
+  import { formatPeriodRange } from '#lib/periodDate.js';
+  import type { ExperienceAtom, ExperienceEmployment, ExperienceEmploymentWithAtoms, PeriodDate } from '#lib/types.js';
 
   let {
     employment,
@@ -43,12 +39,7 @@
     scrollToAtomId?: string;
     onToggleSelect: (id: string) => void;
     onConfirmAtom: (atom: ExperienceAtom) => void;
-    onSaveAtomEdit: (
-      atom: ExperienceAtom,
-      claim: string,
-      context: string,
-      metricsRaw: string,
-    ) => Promise<boolean>;
+    onSaveAtomEdit: (atom: ExperienceAtom, claim: string, context: string, metricsRaw: string) => Promise<boolean>;
     onSavePromote: (atom: ExperienceAtom, name: string, link: string) => Promise<boolean>;
     onRemoveAtom: (atom: ExperienceAtom) => void;
     onSaveEmployment: (employment: ExperienceEmployment, body: Partial<ExperienceEmployment>) => Promise<boolean>;
@@ -56,14 +47,18 @@
   } = $props();
 
   const placeLabel = $derived(
-    employment.kind === 'project'
-      ? employment.name || employment.role
-      : employment.role || employment.company,
+    employment.kind === 'project' ? employment.name || employment.role : employment.role || employment.company,
   );
   const placeSecondary = $derived.by(() => {
     if (employment.kind === 'project') return employment.link;
     return employment.role && employment.company ? employment.company : '';
   });
+
+  const metaLine = $derived(
+    [placeSecondary, employment.location, formatPeriodRange(employment.start, employment.end, employment.current)]
+      .filter(Boolean)
+      .join(' · '),
+  );
 
   let expanded = $state(false);
 
@@ -87,10 +82,7 @@
   let empCurrent = $state(false);
 
   function startEdit() {
-    empName =
-      employment.kind === 'project'
-        ? employment.name || ''
-        : employment.company || employment.role || '';
+    empName = employment.kind === 'project' ? employment.name || '' : employment.company || employment.role || '';
     empRole = employment.role || '';
     empLocation = employment.location || '';
     empSummary = employment.summary || '';
@@ -100,6 +92,21 @@
     empEnd = employment.end;
     empCurrent = employment.current ?? false;
     isEditing = true;
+    void focusIn('input, textarea');
+  }
+
+  let cardEl = $state<HTMLDivElement>();
+
+  // The form replaces the header's buttons and the header replaces the form, so the
+  // focused element leaves the page both ways: focus follows it in, and back to Edit.
+  async function focusIn(selector: string) {
+    await tick();
+    cardEl?.querySelector<HTMLElement>(`header ${selector}`)?.focus();
+  }
+
+  function closeEdit() {
+    isEditing = false;
+    void focusIn('[data-row-action="edit"]');
   }
 
   function parseStack(raw: string): string[] | undefined {
@@ -129,14 +136,12 @@
       body.end = empCurrent ? undefined : empEnd;
       body.current = empCurrent;
     }
-    if (await onSaveEmployment(employment, body)) {
-      isEditing = false;
-    }
+    if (await onSaveEmployment(employment, body)) closeEdit();
   }
 </script>
 
-<div class="flex flex-col gap-2">
-  <section class="flex gap-3">
+<div bind:this={cardEl} data-employment-id={employment.id}>
+  <section class="flex items-start gap-3">
     {#if employment.kind === 'job' && !isEditing}
       <EntityLogo
         name={employment.company || placeLabel || 'Unknown company'}
@@ -147,7 +152,7 @@
       />
     {/if}
     <div class="flex min-w-0 flex-1 flex-col gap-2">
-      <header class="flex flex-wrap items-baseline gap-x-2">
+      <header class="flex items-start gap-2">
         {#if isEditing}
           <div class="flex w-full flex-col gap-2">
             {#if employment.kind === 'job'}
@@ -184,9 +189,9 @@
               </FormField>
             {/if}
             <div class="flex gap-2">
-              <PeriodDateInput bind:value={empStart} placeholder="Start" />
+              <PeriodDateInput bind:value={empStart} placeholder="Start" label="Employment start" />
               {#if !(employment.kind === 'job' && empCurrent)}
-                <PeriodDateInput bind:value={empEnd} placeholder="End" />
+                <PeriodDateInput bind:value={empEnd} placeholder="End" label="Employment end" />
               {/if}
             </div>
             {#if employment.kind === 'job'}
@@ -200,10 +205,9 @@
                 <textarea
                   {id}
                   aria-describedby={describedBy}
-                  class="w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  class="w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   rows="2"
-                  bind:value={empSummary}
-                ></textarea>
+                  bind:value={empSummary}></textarea>
               {/snippet}
             </FormField>
             <FormField label="Stack" hint="Comma-separated, optional">
@@ -212,16 +216,25 @@
               {/snippet}
             </FormField>
             <div class="flex gap-2">
-              <Button size="sm" disabled={busy} onclick={saveEdit}>Save</Button>
-              <Button size="sm" variant="ghost" onclick={() => (isEditing = false)}>Cancel</Button>
+              <Button size="sm" variant="primary" disabled={busy} onclick={saveEdit}>Save</Button>
+              <Button size="sm" variant="ghost" onclick={closeEdit}>Cancel</Button>
             </div>
           </div>
         {:else}
-          <h3 class="w-full text-base font-semibold text-foreground">
-            {placeLabel}
-          </h3>
-          <div class="ml-auto flex gap-1">
-            <Button size="sm" variant="ghost" onclick={startEdit}>
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <h3
+              data-row-heading
+              tabindex="-1"
+              class="text-base font-semibold leading-snug text-foreground focus:outline-none"
+            >
+              {placeLabel}
+            </h3>
+            {#if metaLine}
+              <p class="text-sm text-muted-foreground">{metaLine}</p>
+            {/if}
+          </div>
+          <div class="-my-1 flex shrink-0 gap-1">
+            <Button size="sm" variant="ghost" data-row-action="edit" onclick={startEdit}>
               <Pencil class="size-3.5" />
               Edit
             </Button>
@@ -238,19 +251,7 @@
         {/if}
       </header>
 
-      {#if !isEditing && (placeSecondary || employment.location || employment.start || employment.end || employment.current)}
-        <p class="-mt-1 text-sm text-muted-foreground">
-          {#if placeSecondary}{placeSecondary}{/if}
-          {#if employment.location}· {employment.location}{/if}
-          {#if employment.start || employment.end || employment.current}
-            <span class="text-xs">
-              · {formatPeriodRange(employment.start, employment.end, employment.current)}
-            </span>
-          {/if}
-        </p>
-      {/if}
-
-      {#if employment.summary}
+      {#if employment.summary && employment.summary !== placeLabel}
         <p class="text-sm text-foreground">{employment.summary}</p>
       {/if}
       {#if employment.stack?.length}
@@ -262,44 +263,43 @@
           {/each}
         </div>
       {/if}
+      {#if employment.atoms.length === 0}
+        <p class="text-sm text-muted-foreground">
+          {#if employment.kind === 'project'}
+            Nothing recorded for this project yet — the assistant can help you fill it in.
+          {:else}
+            Nothing recorded for this role yet — the assistant can help you fill it in.
+          {/if}
+        </p>
+      {:else}
+        <button
+          type="button"
+          class="-ml-0.5 flex items-center gap-1 self-start text-sm text-muted-foreground transition-colors hover:text-foreground"
+          onclick={() => (expanded = !expanded)}
+          aria-expanded={expanded}
+        >
+          <ChevronRight class="size-3.5 transition-transform {expanded ? 'rotate-90' : ''}" />
+          {employment.atoms.length} achievement{employment.atoms.length === 1 ? '' : 's'}
+        </button>
+        {#if expanded}
+          <ul class="flex flex-col gap-1.5">
+            {#each sortNeedsAttentionFirst(employment.atoms) as atom (atom.id)}
+              <ExperienceAchievementRow
+                {atom}
+                selected={selectedIds.includes(atom.id)}
+                {busy}
+                {turnActive}
+                {scrollToAtomId}
+                {onToggleSelect}
+                onConfirm={onConfirmAtom}
+                onSaveEdit={onSaveAtomEdit}
+                {onSavePromote}
+                onRemove={onRemoveAtom}
+              />
+            {/each}
+          </ul>
+        {/if}
+      {/if}
     </div>
   </section>
-
-  {#if employment.atoms.length === 0}
-    <p class="text-sm text-muted-foreground">
-      {#if employment.kind === 'project'}
-        Nothing recorded for this project yet — the assistant can help you fill it in.
-      {:else}
-        Nothing recorded for this role yet — the assistant can help you fill it in.
-      {/if}
-    </p>
-  {:else}
-    <button
-      type="button"
-      class="flex items-center gap-1 self-start text-sm text-muted-foreground transition-colors hover:text-foreground"
-      onclick={() => (expanded = !expanded)}
-      aria-expanded={expanded}
-    >
-      <ChevronRight class="size-3.5 transition-transform {expanded ? 'rotate-90' : ''}" />
-      {employment.atoms.length} achievement{employment.atoms.length === 1 ? '' : 's'}
-    </button>
-    {#if expanded}
-      <ul class="flex flex-col gap-1.5">
-        {#each sortNeedsAttentionFirst(employment.atoms) as atom (atom.id)}
-          <ExperienceAchievementRow
-            {atom}
-            selected={selectedIds.includes(atom.id)}
-            {busy}
-            {turnActive}
-            {scrollToAtomId}
-            {onToggleSelect}
-            onConfirm={onConfirmAtom}
-            onSaveEdit={onSaveAtomEdit}
-            {onSavePromote}
-            onRemove={onRemoveAtom}
-          />
-        {/each}
-      </ul>
-    {/if}
-  {/if}
 </div>

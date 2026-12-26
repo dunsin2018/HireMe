@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/search/search"
+	"github.com/strelov1/freehire/internal/search/search"
 )
 
 // The first production build failed here, and nothing in the unit suite could have

@@ -2,39 +2,25 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { replaceState } from '$app/navigation';
-  import { resolve } from '$app/paths';
-  import { api } from '$lib/api';
-  import type {
-    GmailStatus,
-    MailboxStatus,
-    InboxSource,
-    InboxMessage,
-    EmailBody,
-  } from '$lib/api';
-  import type { EmailLinking } from '$lib/types';
-  import { statusLabel, statusLabels } from '$lib/emailStatus';
-  import StatusChip from '$lib/components/StatusChip.svelte';
-  import { inboxLinkState, type LastUnlinked } from '$lib/inboxLink';
-  import { Paginator } from '$lib/paginated.svelte';
+  import { api } from '#lib/api.js';
+  import type { GmailStatus, MailboxStatus, InboxSource, InboxMessage, EmailBody } from '#lib/api.js';
+  import type { EmailLinking } from '#lib/types.js';
+  import type { LastUnlinked } from '#lib/inboxLink.js';
+  import { Paginator } from '#lib/paginated.svelte.js';
   import InboxSettings from './InboxSettings.svelte';
-  import ApplicationLinkPicker from './ApplicationLinkPicker.svelte';
   import InfiniteScroll from './InfiniteScroll.svelte';
-  import {
-    Mail,
-    Search,
-    RefreshCw,
-    ChevronLeft,
-    CheckCheck,
-    Trash2,
-    Inbox,
-    Settings,
-  } from '@lucide/svelte';
-  import { TabStrip, tabStripId } from '$lib/ui';
-  import { locale } from '$lib/i18n/currentLocale.svelte';
-  import { timeAgo, errorMessage, must } from '$lib/utils';
-  import { avatarInitials, avatarColor } from '$lib/avatar';
+  import { Mail, ChevronLeft, Inbox, Settings, X } from '@lucide/svelte';
+  import { Alert, TabStrip, tabStripId } from '#lib/ui/index.js';
+  import { ActionError } from '#lib/actionError.svelte.js';
+  import States from './States.svelte';
+  import { announce } from '#lib/announce.svelte.js';
+  import { locale } from '#lib/i18n/currentLocale.svelte.js';
+  import { errorMessage, must } from '#lib/utils.js';
   import { messages } from './InboxView.messages';
-  import { format, plural, t } from '$lib/i18n/t';
+  import InboxToolbar from './InboxToolbar.svelte';
+  import InboxMessageRow from './InboxMessageRow.svelte';
+  import InboxReadingPane from './InboxReadingPane.svelte';
+  import { format, plural, t } from '#lib/i18n/t.js';
 
   const PAGE_SIZE = 7;
 
@@ -43,7 +29,8 @@
   let gmail = $state<GmailStatus | null>(null);
   let mailbox = $state<MailboxStatus | null>(null);
   let loading = $state(true);
-  let error = $state<string | null>(null);
+  let loadError = $state<string | null>(null);
+  const actionError = new ActionError();
 
   // Account switcher: '' = all sources, 'gmail' | 'hosted' = one account.
   let source = $state<InboxSource>('');
@@ -61,8 +48,6 @@
   // a misclassification nobody can find.
   let includeOther = $state(false);
   let hidden = $state(0);
-  // The dropdown offers only signals with a human label (drops 'other' → blank).
-  const LABEL_OPTIONS = $derived(Object.entries(statusLabels(locale())).filter(([, l]) => l !== ''));
   const filterActive = $derived(unread || label !== '' || search !== '');
 
   // The mail list pages over the inbox endpoint with the shared Paginator; the
@@ -70,7 +55,7 @@
   // call time, so a filter change just re-fetches the first page.
   const pager = new Paginator<InboxMessage>(
     async (limit, offset) => {
-      const page = await api.getInbox({
+      const result = await api.getInbox({
         q: search,
         limit,
         offset,
@@ -79,8 +64,8 @@
         status: label,
         includeOther,
       });
-      hidden = page.hidden;
-      return page;
+      hidden = result.hidden;
+      return result;
     },
     { limit: PAGE_SIZE },
   );
@@ -153,7 +138,8 @@
 
   async function load() {
     loading = true;
-    error = null;
+    loadError = null;
+    actionError.clear();
     try {
       const [gmailStatus, mailboxStatus, pushed] = await Promise.all([
         api.gmailStatus(),
@@ -167,7 +153,7 @@
       if (hasAnySource) await fetchFirstPage(s.errors.loadInbox);
       else tab = 'settings'; // nothing to read yet — land on setup
     } catch (e) {
-      error = errorMessage(e, s.errors.loadInbox);
+      loadError = errorMessage(e, s.errors.loadInbox);
     } finally {
       loading = false;
     }
@@ -195,7 +181,7 @@
     try {
       await fetchFirstPage(s.errors.loadInbox);
     } catch (e) {
-      error = errorMessage(e, s.errors.loadInbox);
+      actionError.fail(e, s.errors.loadInbox);
     }
   }
 
@@ -203,11 +189,11 @@
   async function refreshInbox() {
     if (refreshing) return;
     refreshing = true;
-    error = null;
+    actionError.clear();
     try {
       await fetchFirstPage(s.errors.refresh);
     } catch (e) {
-      error = errorMessage(e, s.errors.refresh);
+      actionError.fail(e, s.errors.refresh);
     } finally {
       refreshing = false;
     }
@@ -219,7 +205,7 @@
   // the list overflows its pane or the mailbox is exhausted.
   async function loadMore() {
     await pager.loadMore();
-    if (pager.loadMoreError) error = s.errors.loadMore;
+    if (pager.loadMoreError) actionError.fail(null, s.errors.loadMore);
   }
 
   function onSearchInput() {
@@ -244,7 +230,7 @@
   async function markAllRead() {
     if (markingAll) return;
     markingAll = true;
-    error = null;
+    actionError.clear();
     try {
       await api.markAllRead(source, label, search);
       if (unread) {
@@ -254,8 +240,9 @@
         if (selected) selected = { ...selected, read: true };
       }
     } catch (e) {
-      error = errorMessage(e, s.errors.markAllRead);
       await reloadList();
+      // After the reload, which would otherwise replace this message with its own.
+      actionError.fail(e, s.errors.markAllRead);
     } finally {
       markingAll = false;
     }
@@ -275,10 +262,11 @@
     try {
       await api.deleteEmail(id);
       lastDeleted = { id, subject };
+      announce(format(s.deletedToast, { subject: subject || s.noSubject }));
     } catch (e) {
       pager.items = prev; // put the row back
       pager.total += 1;
-      error = errorMessage(e, s.errors.deleteMessage);
+      actionError.fail(e, s.errors.deleteMessage);
     }
   }
 
@@ -291,7 +279,7 @@
       await api.restoreEmail(id);
       await reloadList();
     } catch (e) {
-      error = errorMessage(e, s.errors.restore);
+      actionError.fail(e, s.errors.restore);
     }
   }
 
@@ -309,16 +297,17 @@
     selected = null;
     bodyLoading = true;
     try {
-      selected = await api.getEmail(id);
+      const message = await api.getEmail(id);
+      if (selectedId === id) selected = message;
       // Reflect the just-opened message as read in the list without a refetch.
       pager.items = pager.items.map((m) => (m.id === id ? { ...m, read: true } : m));
       // An email with no link and no suggestion can be linked by hand — make sure
       // the picker has the caller's applications ready.
-      if (!selected.linked_slug && !selected.suggested_slug) void ensureTrackedApps();
+      if (!message.linked_slug && !message.suggested_slug) void ensureTrackedApps();
     } catch (e) {
-      error = errorMessage(e, s.errors.loadMessage);
+      if (selectedId === id) actionError.fail(e, s.errors.loadMessage);
     } finally {
-      bodyLoading = false;
+      if (selectedId === id || selectedId === null) bodyLoading = false;
     }
   }
 
@@ -366,7 +355,7 @@
     try {
       applyLinkUpdate(await api.confirmEmailLink(selected.id));
     } catch (e) {
-      error = errorMessage(e, s.errors.link);
+      actionError.fail(e, s.errors.link);
     }
   }
 
@@ -377,7 +366,7 @@
       // Dismissing the suggestion drops the email into the manual picker — load its data.
       void ensureTrackedApps();
     } catch (e) {
-      error = errorMessage(e, s.errors.dismiss);
+      actionError.fail(e, s.errors.dismiss);
     }
   }
 
@@ -392,7 +381,7 @@
       // The row now also offers the picker (to link elsewhere) — make sure it has data.
       void ensureTrackedApps();
     } catch (e) {
-      error = errorMessage(e, s.errors.unlink);
+      actionError.fail(e, s.errors.unlink);
     }
   }
 
@@ -403,7 +392,7 @@
       applyLinkUpdate(await api.linkEmail(selected.id, slug));
       lastUnlinked = null;
     } catch (e) {
-      error = errorMessage(e, s.errors.link);
+      actionError.fail(e, s.errors.link);
     }
   }
 
@@ -441,118 +430,63 @@
 
 {#if loading}
   <p class="py-12 text-center text-sm text-muted-foreground">{s.loading}</p>
-{:else if error}
-  <p class="text-sm text-destructive">{error}</p>
+{:else if loadError}
+  <States state="error" message={loadError} onRetry={load} />
 {:else}
   <div class="flex flex-col gap-4">
-    <TabStrip
-      tabs={TABS}
-      active={tab}
-      onSelect={(id) => (tab = id)}
-      label={s.tabStripLabel}
-      panelId={PANEL_ID}
-    />
+    <TabStrip tabs={TABS} active={tab} onSelect={(id) => (tab = id)} label={s.tabStripLabel} panelId={PANEL_ID} />
 
-    <div
-      id={PANEL_ID}
-      role="tabpanel"
-      aria-labelledby={tabStripId(PANEL_ID, tab)}
-      class="flex flex-col gap-4"
-    >
+    <div id={PANEL_ID} role="tabpanel" aria-labelledby={tabStripId(PANEL_ID, tab)} class="flex flex-col gap-4">
+      {#if actionError.message}
+        <Alert variant="destructive" live={false} class="items-center py-2">
+          <span class="flex-1">{actionError.message}</span>
+          <button
+            type="button"
+            onclick={() => actionError.clear()}
+            aria-label={s.dismissError}
+            class="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"
+          >
+            <X class="h-4 w-4" aria-hidden="true" />
+          </button>
+        </Alert>
+      {/if}
+
       {#if tab === 'settings'}
-        <InboxSettings {gmail} bind:mailbox onSourceChanged={onSourceChanged} onError={(m) => (error = m)} />
+        <InboxSettings {gmail} bind:mailbox {onSourceChanged} onError={(m) => actionError.fail(null, m)} />
       {:else if !hasAnySource}
         <p class="py-8 text-center text-sm text-muted-foreground">
           {s.noSource.lead}
-          <button type="button" class="font-medium text-primary hover:underline" onclick={() => (tab = 'settings')}>{s.noSource.link}</button>.
+          <button type="button" class="font-medium text-primary hover:underline" onclick={() => (tab = 'settings')}
+            >{s.noSource.link}</button
+          >.
         </p>
       {:else}
-        <!-- Toolbar: account switcher + label filter + search on the left; a compact
-             icon cluster (unread filter, mark-all-read, refresh) on the right. -->
-        <div class="flex flex-wrap items-center gap-2">
-          {#if presentSources.length > 1}
-            <div class="flex gap-1 rounded-lg border border-border p-1 text-sm">
-              {#each sourceOptions as opt (opt.value)}
-                <button
-                  type="button"
-                  onclick={() => setSource(opt.value as InboxSource)}
-                  class="rounded px-3 py-1 transition-colors {source === opt.value
-                    ? 'bg-secondary font-medium text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'}"
-                >
-                  {opt.label}
-                </button>
-              {/each}
-            </div>
-          {/if}
-
-          <select
-            bind:value={label}
-            onchange={reloadList}
-            aria-label={s.filterByLabelAria}
-            class="rounded-lg border border-border bg-background py-2 pl-3 pr-8 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-ring/40 {label
-              ? 'font-medium text-foreground'
-              : 'text-muted-foreground'}"
-          >
-            <option value="">{s.allLabels}</option>
-            {#each LABEL_OPTIONS as [value, text] (value)}
-              <option {value}>{text}</option>
-            {/each}
-          </select>
-
-          <div class="relative min-w-[11rem] flex-1">
-            <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="search"
-              placeholder={s.searchPlaceholder}
-              bind:value={search}
-              oninput={onSearchInput}
-              class="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand-ring/40"
-            />
-          </div>
-
-          <!-- Compact icon actions, grouped: unread toggle · mark all read · refresh. -->
-          <div class="flex items-center gap-1">
-            <button
-              type="button"
-              onclick={toggleUnread}
-              aria-pressed={unread}
-              title={s.unreadOnly}
-              aria-label={s.unreadOnly}
-              class="rounded-lg border p-2 transition-colors {unread
-                ? 'border-brand-ring bg-brand-muted/60 text-foreground'
-                : 'border-border text-muted-foreground hover:text-foreground'}"
-            >
-              <Mail class="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onclick={markAllRead}
-              disabled={markingAll}
-              title={s.markAllRead}
-              aria-label={s.markAllRead}
-              class="rounded-lg border border-border p-2 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-            >
-              <CheckCheck class="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onclick={refreshInbox}
-              disabled={refreshing}
-              title={s.refresh}
-              aria-label={s.refresh}
-              class="rounded-lg border border-border p-2 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
-            >
-              <RefreshCw class="h-4 w-4 {refreshing ? 'animate-spin' : ''}" />
-            </button>
-          </div>
-        </div>
+        <InboxToolbar
+          {sourceOptions}
+          showSources={presentSources.length > 1}
+          {source}
+          onSetSource={setSource}
+          bind:label
+          onLabelChange={reloadList}
+          bind:search
+          {onSearchInput}
+          {unread}
+          onToggleUnread={toggleUnread}
+          onMarkAllRead={markAllRead}
+          {markingAll}
+          onRefresh={refreshInbox}
+          {refreshing}
+        />
 
         {#if lastDeleted}
-          <div class="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          <div
+            class="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+          >
             {format(s.deletedToast, { subject: lastDeleted.subject || s.noSubject })}
             <span aria-hidden="true">·</span>
-            <button type="button" onclick={undoDelete} class="font-medium text-brand-strong hover:underline">{s.undo}</button>
+            <button type="button" onclick={undoDelete} class="font-medium text-brand-strong hover:underline"
+              >{s.undo}</button
+            >
           </div>
         {/if}
 
@@ -597,64 +531,18 @@
                internally, and the list infinite-loads in place. On md+ side by side; below
                md a master-detail (open a message → the reading pane replaces the list). -->
           <div class="grid h-[calc(100dvh-12rem)] min-h-[26rem] gap-5 md:grid-cols-[minmax(0,19rem)_1fr]">
-            <div
-              class="min-h-0 flex-col gap-1 overflow-y-auto pr-1 {selectedId === null ? 'flex' : 'hidden md:flex'}"
-            >
+            <div class="min-h-0 flex-col gap-1 overflow-y-auto pr-1 {selectedId === null ? 'flex' : 'hidden md:flex'}">
               <ul class="flex flex-col gap-1">
                 {#each pager.items as m, i (m.id)}
                   <li class="row-in" style="animation-delay: {Math.min(i, 14) * 15}ms">
-                    <button
-                      type="button"
-                      onclick={() => openMessage(m.id)}
-                      aria-current={selectedId === m.id}
-                      class="flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors {selectedId === m.id
-                        ? 'border-brand-ring bg-brand-muted/60'
-                        : 'border-transparent hover:border-border hover:bg-accent'}"
-                    >
-                      <div
-                        class="mt-0.5 flex h-9 w-9 shrink-0 select-none items-center justify-center rounded-full text-xs font-semibold text-white"
-                        style="background-color: {avatarColor(m.from_addr || m.from_name)}"
-                      >
-                        {avatarInitials(m.from_name, m.from_addr)}
-                      </div>
-                      <div class="min-w-0 flex-1">
-                        <div class="flex items-baseline gap-2">
-                          {#if !m.read}
-                            <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" aria-label={s.unreadDotAria}></span>
-                          {/if}
-                          <span class="min-w-0 flex-1 truncate text-sm {m.read ? 'font-medium text-foreground/90' : 'font-semibold text-foreground'}">
-                            {m.from_name || m.from_addr}
-                          </span>
-                          <span class="shrink-0 text-[11px] text-muted-foreground">{timeAgo(m.received_at, locale())}</span>
-                        </div>
-                        <div class="mt-0.5 truncate text-sm {m.read ? 'text-muted-foreground' : 'text-foreground'}">
-                          {m.subject || s.noSubject}
-                        </div>
-                        {#if m.snippet}
-                          <div class="mt-0.5 truncate text-xs text-muted-foreground/80">{m.snippet}</div>
-                        {/if}
-                        {#if statusLabel(m.status_signal, locale()) || m.linked_slug}
-                          <div class="mt-1 flex items-center gap-1">
-                            <StatusChip signal={m.status_signal} class="text-[10px] leading-4" />
-                            {#if m.linked_slug}
-                              <span class="truncate text-[10px] text-muted-foreground/70">· {m.linked_company}</span>
-                            {:else if m.suggested_slug}
-                              <span class="text-[10px] text-brand-strong">· {s.suggestedTag}</span>
-                            {/if}
-                          </div>
-                        {/if}
-                      </div>
-                    </button>
+                    <InboxMessageRow {m} selected={selectedId === m.id} onOpen={() => openMessage(m.id)} />
                   </li>
                 {/each}
               </ul>
 
               {#if pager.hasMore}
                 <!-- Scroll-to-bottom auto-load (inside the list's own scroll pane). -->
-                <InfiniteScroll
-                  onLoad={loadMore}
-                  enabled={!pager.loadingMore && !pager.loadMoreError && !reloading}
-                />
+                <InfiniteScroll onLoad={loadMore} enabled={!pager.loadingMore && !pager.loadMoreError && !reloading} />
               {/if}
               {#if pager.loadingMore}
                 <p class="py-3 text-center text-xs text-muted-foreground">{s.loading}</p>
@@ -669,7 +557,8 @@
                 onclick={backToList}
                 class="mb-3 -ml-1 flex shrink-0 items-center gap-1 rounded-md px-1 py-1 text-sm text-muted-foreground hover:text-foreground md:hidden"
               >
-                <ChevronLeft class="h-4 w-4" /> {s.tabs.inbox}
+                <ChevronLeft class="h-4 w-4" />
+                {s.tabs.inbox}
               </button>
               {#if bodyLoading}
                 <p class="py-16 text-center text-sm text-muted-foreground">{s.loading}</p>
@@ -679,93 +568,19 @@
                   <p class="text-sm text-muted-foreground">{s.selectMessage}</p>
                 </div>
               {:else}
-                {@const msg = selected}
-                <div class="flex shrink-0 items-start gap-3">
-                  <div
-                    class="flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-full text-sm font-semibold text-white"
-                    style="background-color: {avatarColor(msg.from_addr || msg.from_name)}"
-                  >
-                    {avatarInitials(msg.from_name, msg.from_addr)}
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <h2 class="text-base font-semibold leading-snug tracking-tight">{msg.subject || s.noSubject}</h2>
-                    <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                      <span class="font-medium text-foreground/80">{msg.from_name || msg.from_addr}</span>
-                      {#if msg.from_name}
-                        <span aria-hidden="true">·</span>
-                        <span class="truncate">{msg.from_addr}</span>
-                      {/if}
-                      <span class="ml-auto shrink-0">{timeAgo(msg.received_at, locale())}</span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onclick={deleteSelected}
-                    title={s.deleteTitle}
-                    aria-label={s.deleteMessageAria}
-                    class="shrink-0 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    <Trash2 class="h-4 w-4" />
-                  </button>
-                </div>
-
-                {@const linkState = inboxLinkState(msg, lastUnlinked)}
-                <div class="mt-3 flex shrink-0 flex-wrap items-center gap-2">
-                  <StatusChip signal={msg.status_signal} />
-                  {#if linkState === 'linked' && msg.linked_slug}
-                    <a
-                      href={resolve('/my/tracking/[id]', { id: msg.linked_slug })}
-                      class="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-brand-ring hover:text-foreground"
-                    >
-                      {format(s.linkedTo, { company: msg.linked_company || s.linkedFallback })} ↗
-                    </a>
-                    <button type="button" onclick={unlink} class="text-xs text-muted-foreground hover:text-destructive">{s.unlink}</button>
-                  {:else if linkState === 'suggested'}
-                    <span class="inline-flex items-center gap-2 rounded-full border border-brand-ring/50 bg-brand-muted/40 px-2.5 py-0.5 text-xs">
-                      {s.looksLike} <span class="font-medium">{msg.suggested_company || s.suggestedFallback}</span>
-                      <button type="button" onclick={confirmLink} class="font-medium text-brand-strong hover:underline">{s.link}</button>
-                      <span aria-hidden="true">·</span>
-                      <button type="button" onclick={rejectLink} class="text-muted-foreground hover:text-foreground">{s.notThis}</button>
-                    </span>
-                  {:else}
-                    {#if linkState === 'undo'}
-                      <span class="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                        {s.unlinked}
-                        <span aria-hidden="true">·</span>
-                        <button type="button" onclick={undoUnlink} class="font-medium text-brand-strong hover:underline">{s.undo}</button>
-                      </span>
-                    {/if}
-                    <ApplicationLinkPicker applications={trackedApps} loading={trackedLoading} onpick={linkTo} />
-                  {/if}
-                </div>
-
-                {#if msg.source === 'gmail'}
-                  <div class="mt-2 flex shrink-0 justify-end">
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- external Gmail deep-link, not an internal route -->
-                    <a
-                      href={gmailUrl(msg.external_id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="text-xs font-medium text-brand-strong hover:underline"
-                    ><!-- eslint-enable svelte/no-navigation-without-resolve -->
-                      {s.openInGmail} ↗
-                    </a>
-                  </div>
-                {/if}
-
-                <hr class="my-4 shrink-0 border-border" />
-
-                {#if msg.body_html}
-                  <!-- Untrusted sender HTML isolated in a sandboxed iframe (no scripts/forms/navigation). -->
-                  <iframe
-                    title={s.messageBodyTitle}
-                    sandbox=""
-                    srcdoc={msg.body_html}
-                    class="min-h-0 w-full flex-1 rounded-md border border-border bg-white"
-                  ></iframe>
-                {:else}
-                  <pre class="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap font-sans text-sm leading-relaxed">{msg.body_text}</pre>
-                {/if}
+                <InboxReadingPane
+                  msg={selected}
+                  {lastUnlinked}
+                  {trackedApps}
+                  {trackedLoading}
+                  gmailUrl={gmailUrl(selected.external_id)}
+                  ondelete={deleteSelected}
+                  onunlink={unlink}
+                  onconfirm={confirmLink}
+                  onreject={rejectLink}
+                  onundo={undoUnlink}
+                  onpick={linkTo}
+                />
               {/if}
             </div>
           </div>

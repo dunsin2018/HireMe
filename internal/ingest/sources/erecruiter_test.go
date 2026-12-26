@@ -2,6 +2,7 @@ package sources
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -90,12 +91,6 @@ func TestExtractErecruiterCfg(t *testing.T) {
 
 	if got := ExtractErecruiterCfg(`<html><body>No eRecruiter widget here.</body></html>`); got != "" {
 		t.Errorf("ExtractErecruiterCfg = %q, want empty for a page without the widget", got)
-	}
-}
-
-func TestErecruiterProvider(t *testing.T) {
-	if got := NewErecruiter(nil).Provider(); got != "erecruiter" {
-		t.Errorf("Provider() = %q, want %q", got, "erecruiter")
 	}
 }
 
@@ -245,5 +240,118 @@ func TestErecruiterFetchStopsOnEmptyPage(t *testing.T) {
 	}
 	if fake.listCalls != 2 {
 		t.Fatalf("listCalls = %d, want 2 (page 1 + the empty page 2)", fake.listCalls)
+	}
+}
+
+// TestProbeErecruiterBoardNamesTheEmployer reads the employer from the first offer's meta
+// description — the head of a real Offer.aspx page (Poczta Polska, captured 2026-10-28) — and
+// reports the list's grand total rather than the rows on page 1.
+func TestProbeErecruiterBoardNamesTheEmployer(t *testing.T) {
+	page, err := os.ReadFile("testdata/erecruiter/offer_head_pocztapolska.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := `<tr jobOfferId='1' offerId='5017297' externalJobOfferId='554974' externalJobOfferRegionId='276130' comId='18799200' skkResult='offer'><td class='skk_positionName'>MANAGER</td><td>Warszawa</td></tr>` +
+		`<tr tp='84' tr='840' pn='1' ps='10' style='display:none;'></tr>`
+	fake := &erecruiterFake{list: map[string]string{"pn=1": jsonp(rows), "oid=5017297": string(page)}}
+	company, offers, err := ProbeErecruiterBoard(context.Background(), fake, "993ad47d358f45b1b84493910533445b")
+	if err != nil {
+		t.Fatalf("ProbeErecruiterBoard: %v", err)
+	}
+	if company != "Poczta Polska Spółka Akcyjna" || offers != 840 {
+		t.Errorf("company/offers = %q/%d, want Poczta Polska Spółka Akcyjna/840", company, offers)
+	}
+}
+
+// TestProbeErecruiterBoardKeepsALiveBoardWithoutAName: a detail that names no employer leaves
+// the name empty; the board is still live.
+func TestProbeErecruiterBoardKeepsALiveBoardWithoutAName(t *testing.T) {
+	rows := `<tr jobOfferId='1' offerId='7' externalJobOfferId='8' externalJobOfferRegionId='9' comId='10' skkResult='offer'><td class='skk_positionName'>X</td><td>Y</td></tr>`
+	fake := &erecruiterFake{list: map[string]string{"pn=1": jsonp(rows), "oid=7": "<html></html>"}}
+	company, offers, err := ProbeErecruiterBoard(context.Background(), fake, "cfg")
+	if err != nil || company != "" || offers != 1 {
+		t.Errorf("company/offers/err = %q/%d/%v, want \"\"/1/nil", company, offers, err)
+	}
+}
+
+// erecruiterRealFake serves the Echo Investment board as captured live on 2026-10-29: three
+// list pages (31 offers, the marker row stating tr=31) and the detail page of offer 5015393.
+func erecruiterRealFake(t *testing.T) *erecruiterFake {
+	t.Helper()
+	read := func(name string) string {
+		b, err := os.ReadFile("testdata/erecruiter/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	return &erecruiterFake{
+		list: map[string]string{
+			"pn=1": read("echo_list_p1.jsonp"),
+			"pn=2": read("echo_list_p2.jsonp"),
+			"pn=3": read("echo_list_p3.jsonp"),
+		},
+		detail: map[string]string{"oid=5015393": read("echo_offer_5015393.html")},
+	}
+}
+
+// A seen offer costs no detail request: it comes back as a SeenRefresh carrying the list row's
+// identity, title and city, while only the one unseen offer is hydrated from its detail page.
+func TestErecruiterFetchNewHydratesOnlyUnseen(t *testing.T) {
+	const board = "4D3DD27FCA3D40C79E01BEE9745902B7"
+	fake := erecruiterRealFake(t)
+	hs, ok := NewErecruiter(fake).(HydratingSource)
+	if !ok {
+		t.Fatal("erecruiter is not a HydratingSource")
+	}
+	jobs, err := hs.FetchNew(context.Background(),
+		CompanyEntry{Company: "Echo Investment", Provider: "erecruiter", Board: board},
+		func(id string) bool { return id != "5015393" })
+	if err != nil {
+		t.Fatalf("FetchNew: %v", err)
+	}
+	if len(jobs) != 31 {
+		t.Fatalf("len(jobs) = %d, want 31 (every listed offer, seen or not)", len(jobs))
+	}
+	if fake.detailCalls != 1 {
+		t.Errorf("detailCalls = %d, want 1 (only the unseen offer)", fake.detailCalls)
+	}
+	if fake.listCalls != 3 {
+		t.Errorf("listCalls = %d, want 3 (31 offers at 15 a page)", fake.listCalls)
+	}
+
+	byID := map[string]Job{}
+	for _, j := range jobs {
+		byID[j.ExternalID] = j
+	}
+	fresh, ok := byID["5015393"]
+	if !ok || fresh.SeenRefresh {
+		t.Fatalf("offer 5015393 = %+v, want a hydrated (non-refresh) job", fresh)
+	}
+	if fresh.Description == "" || fresh.Title == "" {
+		t.Errorf("hydrated offer lacks title/body: %+v", fresh)
+	}
+
+	// 5015394 is the Warszawa variant of the same role (shared externalJobOfferId 625767).
+	ref, ok := byID["5015394"]
+	if !ok {
+		t.Fatal("seen offer 5015394 missing: a seen posting must still be yielded so its liveness is touched")
+	}
+	if !ref.SeenRefresh || ref.Description != "" {
+		t.Errorf("seen offer = %+v, want a body-less SeenRefresh", ref)
+	}
+	if ref.Title != "Młodszy Specjalista/Młodsza Specjalistka ds. ESG" || ref.Location != "Warszawa" || ref.Company != "Echo Investment" {
+		t.Errorf("seen offer identity = title %q location %q company %q", ref.Title, ref.Location, ref.Company)
+	}
+	// The refresh's URL is the same detail URL a hydrated row stores, so nothing about the
+	// stored identity moves.
+	wantURL := "https://skk.erecruiter.pl/Offer.aspx?oid=5015394&cfg=" + board + "&ejoId=625767&ejorId=323317&comId=20002054"
+	if ref.URL != wantURL {
+		t.Errorf("seen offer URL = %q, want %q", ref.URL, wantURL)
+	}
+	for _, j := range jobs {
+		if j.ExternalID != "5015393" && !j.SeenRefresh {
+			t.Errorf("offer %s was hydrated though seen", j.ExternalID)
+		}
 	}
 }

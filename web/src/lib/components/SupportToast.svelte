@@ -2,15 +2,14 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { Star, X } from '@lucide/svelte';
-  import { githubStars, formatStars, GITHUB_URL } from '$lib/github.svelte';
-  import { bannerVisible } from '$lib/consent.svelte';
-  import { cn } from '$lib/ui';
-  import {
-    ownsMobileStickyCta,
-    readDismissed,
-    suppressesToast,
-    writeDismissed,
-  } from '$lib/supportToast';
+  import { githubStars, formatStars, GITHUB_URL } from '#lib/github.svelte.js';
+  import { bannerVisible } from '#lib/consent.svelte.js';
+  import { currentUser } from '#lib/auth.svelte.js';
+  import { cliBannerPending } from '#lib/cliBanner.svelte.js';
+  import { messagingDock } from '#lib/messagingDock.svelte.js';
+  import { dockToastOffsetClass } from '#lib/messagingDock.js';
+  import { cn, ProviderIcon } from '#lib/ui/index.js';
+  import { ownsMobileStickyCta, readDismissed, suppressesToast, writeDismissed } from '#lib/supportToast.js';
 
   // A floating ask for a GitHub star, self-gating so the layout mounts it unconditionally.
   //
@@ -33,8 +32,18 @@
     if (!answered) void githubStars.load();
   });
 
+  // The buddies messaging dock shares this corner too: the toast rises above its bars,
+  // and steps aside entirely while a conversation list or chat is unfolded there.
+  const dockCorner = $derived(messagingDock.cornerOn(page.url.pathname));
+
   const visible = $derived(
-    mounted && !answered && !bannerVisible() && !suppressesToast(page.url.pathname),
+    mounted &&
+      !answered &&
+      !bannerVisible() &&
+      // One ask at a time: the MCP strip asks first.
+      !cliBannerPending(currentUser()?.agent_connected ?? false) &&
+      !suppressesToast(page.url.pathname) &&
+      dockCorner !== 'open',
   );
 
   const count = $derived(githubStars.count);
@@ -52,14 +61,16 @@
     role="complementary"
     aria-label="Support hiremetoday.ca"
     class={cn(
-      'fixed inset-x-4 bottom-4 z-30 rounded-lg border border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur sm:inset-x-auto sm:right-4 sm:max-w-md',
+      'fixed inset-x-4 bottom-safe z-30 rounded-lg border border-border bg-background/95 px-4 py-3 shadow-lg backdrop-blur sm:inset-x-auto sm:right-4 sm:max-w-md',
       // The job page anchors its Apply button to the same corner on the same layer below
       // `lg`. A promo never covers a page's own primary action, so here the toast waits
       // for the width at which that bar is gone.
       ownsMobileStickyCta(page.url.pathname) && 'hidden lg:block',
+      dockCorner === 'bars' && dockToastOffsetClass(messagingDock.windows),
     )}
   >
     <div class="flex items-start gap-3">
+      <ProviderIcon provider="github" class="size-8 shrink-0 text-foreground" />
       <!-- Two lines, not one wrapping paragraph. At phone width the single
            paragraph broke after "find", leaving "it." alone on the second line;
            stacking the sentences makes the break a layout decision instead of a
@@ -87,12 +98,12 @@
       target="_blank"
       rel="noreferrer"
       onclick={dismiss}
-      class="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-brand underline-offset-4 hover:underline"
+      class="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background transition-opacity hover:opacity-90"
     >
       <Star class="size-4" aria-hidden="true" />
       Star on GitHub
       {#if count != null}
-        <span class="tabular-nums text-muted-foreground">{formatStars(count)}</span>
+        <span class="tabular-nums opacity-70">{formatStars(count)}</span>
       {/if}
     </a>
     <!-- eslint-enable svelte/no-navigation-without-resolve -->

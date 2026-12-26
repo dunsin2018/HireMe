@@ -95,14 +95,14 @@ func TestCandidate(t *testing.T) {
 }
 
 func TestIsReserved(t *testing.T) {
-	reserved := []string{"admin", "support", "postmaster", "noreply", "hireme", "official", "staff", "moderator"}
+	reserved := []string{"admin", "support", "postmaster", "noreply", "HireMe", "official", "staff", "moderator"}
 	for _, s := range reserved {
 		if !IsReserved(s) {
 			t.Errorf("IsReserved(%q) = false, want true", s)
 		}
 	}
 
-	notReserved := []string{"ivan", "ivan-petrov", "hireme-fan"}
+	notReserved := []string{"ivan", "ivan-petrov", "HireMe-fan"}
 	for _, s := range notReserved {
 		if IsReserved(s) {
 			t.Errorf("IsReserved(%q) = true, want false", s)

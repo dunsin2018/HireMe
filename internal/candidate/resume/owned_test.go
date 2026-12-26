@@ -2,14 +2,14 @@ package resume
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
-	"github.com/dunsin2018/HireMe/internal/candidate/resumeextract"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/resumeextract"
 )
 
 // clipEducation (via Owned.Sanitize) always reallocates a fresh *PeriodDate, even for an
@@ -215,7 +215,7 @@ func TestOwnedEmptyVsIdentityEmpty(t *testing.T) {
 // Headline in CvSummaryCard) must see that clear stick, not the field silently reappear
 // from whatever the CV extract says. Before the *Set flags, ApplyBody's own non-empty
 // check made "" indistinguishable from "never touched" — this is the regression test for
-// that bug (hireme#2026 review).
+// that bug (HireMe#2026 review).
 func TestApplyBody_OwnedEmptyOverridesExtract(t *testing.T) {
 	st := resumeextract.Structured{Headline: "From CV", Summary: "From CV summary", Languages: []string{"French"}}
 	owned := Owned{HeadlineSet: true, SummarySet: true, LanguagesSet: true} // cleared, not untouched
@@ -251,7 +251,7 @@ func TestFillEmptyDoesNotRefillAnExplicitClear(t *testing.T) {
 }
 
 // Round-tripped through the store exactly as PutResumeContacts does: Sanitize runs on
-// write (SetCandidateOwned) and again on read (decodeOwned via CandidateOwned), and an
+// write (SetCandidateOwned) and again on read (DecodeOwned via CandidateOwned), and an
 // explicit clear must survive both without a non-empty value to re-derive Set from.
 func TestSetCandidateOwned_ExplicitClearSurvivesTheStore(t *testing.T) {
 	repo := newFakeRepo()
@@ -400,5 +400,25 @@ func TestEmpty_TotalYearsCounts(t *testing.T) {
 	}
 	if !(Owned{}).Empty() {
 		t.Error("a blank Owned did not read as Empty")
+	}
+}
+
+func TestApplyTotalYears(t *testing.T) {
+	now := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+	extract := func() resumeextract.Structured {
+		return resumeextract.Structured{
+			TotalYears: 2,
+			Experience: []resumeextract.Experience{{Start: &perioddate.PeriodDate{Year: 2023, Month: 5}, Current: true}},
+		}
+	}
+	st := extract()
+	Owned{}.ApplyTotalYears(&st, now)
+	if st.TotalYears != 3 {
+		t.Fatalf("unowned years = %d, want 3 (caught up with the dated role)", st.TotalYears)
+	}
+	st = extract()
+	Owned{TotalYears: 1, TotalYearsSet: true}.ApplyTotalYears(&st, now)
+	if st.TotalYears != 1 {
+		t.Fatalf("owned years = %d, want the candidate's own 1", st.TotalYears)
 	}
 }

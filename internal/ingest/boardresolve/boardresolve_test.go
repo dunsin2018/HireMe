@@ -3,6 +3,7 @@ package boardresolve
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -47,6 +48,24 @@ func TestResolveDetectsPeopleForceApplyUrl(t *testing.T) {
 	}
 }
 
+// An IdealTraits posting link names the employer's slug but not the business id its board is,
+// so the link alone is unrecognised; the posting page links the employer's career site, which
+// carries the id. The page is a real one, recorded for the sources adapter's tests.
+func TestResolveIdealTraitsPostingThroughItsCareerSiteLink(t *testing.T) {
+	page, err := os.ReadFile("../sources/testdata/idealtraits/job_367535.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, board, canon, ok := resolver(string(page), nil).Resolve(context.Background(),
+		"https://app.idealtraits.com/career/Comma-Insurance/367535CPG")
+	if !ok || src != "idealtraits" || board != "1162292" {
+		t.Errorf("(%q,%q,%v), want (idealtraits, 1162292, true)", src, board, ok)
+	}
+	if canon != "https://app.idealtraits.com/career/Comma-Insurance/367535CPG" {
+		t.Errorf("canonical = %q, want the pasted link", canon)
+	}
+}
+
 func TestResolveDetectsDirectAshbyLinkOnPage(t *testing.T) {
 	html := `<a href="https://jobs.ashbyhq.com/acme/uuid">Apply</a>`
 	src, board, _, ok := resolver(html, nil).Resolve(context.Background(), "https://acme.io/careers")
@@ -64,8 +83,9 @@ func TestResolveDetectsWorkdayLinkOnPage(t *testing.T) {
 }
 
 func TestResolveRejectsUnsupportedAts(t *testing.T) {
-	// Taleo isn't in the recognizer — a page exposing only a Taleo link resolves nothing.
-	html := `<a href="https://acme.taleo.net/careersection/x/jobdetail.ftl?job=123">Apply</a>`
+	// Eightfold's board needs a tenant domain no careers link spells out — a page exposing only
+	// such a link resolves nothing.
+	html := `<a href="https://acme.eightfold.ai/careers">Apply</a>`
 	if _, _, _, ok := resolver(html, nil).Resolve(context.Background(), "https://acme.com/jobs"); ok {
 		t.Error("ok=true for an unsupported ATS, want false")
 	}

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import ModerationView from '$lib/components/ModerationView.svelte';
+  import ModerationView from '#lib/components/ModerationView.svelte';
 </script>
 
 <svelte:head>
-  <title>Moderation — hireme</title>
+  <title>Moderation — HireMeToday</title>
   <!-- Moderator-only page: keep it out of search results. -->
   <meta name="robots" content="noindex" />
 </svelte:head>

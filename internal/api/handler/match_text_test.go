@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // textMatch derives job skills from the posting text (the same skilltag pass

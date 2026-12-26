@@ -2,13 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/platform/json"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // micro1 adapts the micro1 job board (jobs.micro1.ai), a boardless single-company source.
@@ -50,7 +50,7 @@ func NewMicro1(c micro1HTTP, referral string) Source {
 func (micro1) Provider() string { return "micro1" }
 
 // micro1 is single-company, so its config entries carry no board.
-func (micro1) boardless() {}
+func (micro1) Boardless() {}
 
 // Fetch enumerates the sitemap, keeps the canonical /post/<uuid> URLs, and fetches each
 // posting's detail concurrently.
@@ -126,7 +126,7 @@ func (m micro1) detail(ctx context.Context, ce CompanyEntry, jobURL string) (Job
 }
 
 // micro1WorkMode maps micro1's structured location_type enum ("remote"/"hybrid"/"onsite")
-// to hireme's WorkMode, returning "" for any other value (e.g. a null type) so the pipeline
+// to HireMeToday's WorkMode, returning "" for any other value (e.g. a null type) so the pipeline
 // falls back to parsing the location text — structured signal only, never a heuristic.
 func micro1WorkMode(locationType string) string {
 	switch mode := strings.ToLower(strings.TrimSpace(locationType)); mode {
@@ -140,15 +140,12 @@ func micro1WorkMode(locationType string) string {
 // micro1Skills canonicalizes micro1's required_skills through the shared skilltag dictionary,
 // so the Skills facet carries canonical names rather than the platform's raw spellings.
 //
-// Parse, not Canonicalize, and deliberately: unlike the other aggregators' structured skill
-// lists, micro1's own entries are not always atomic names — a live-captured entry reads
-// "Basics C++", a qualifier word ahead of the actual technology (confirmed in
-// TestMicro1Detail's fixture) — so an entry must still be MINED, not merely matched whole.
-// Joining into one blob keeps that substring-mining ability; the corroboration rule's
-// downside (a lone ambiguous entry needs a second strong term) is the accepted trade-off
-// for it here, same as it always was.
+// Parse, not Canonicalize, deliberately: micro1's entries are not always atomic names ("Basics
+// C++", a qualifier ahead of the technology), so an entry must be MINED, not matched whole.
+// Joining into one blob keeps that ability; the cost is that a lone ambiguous entry needs a
+// second strong term (corroboration rule).
 func micro1Skills(skills []string) []string {
-	return skilltag.Parse(strings.Join(skills, " "))
+	return skilltag.Parse(strings.Join(skills, "\n"), skilltag.WithSkillList())
 }
 
 // micro1PostPattern captures the posting UUID from a canonical board posting URL
@@ -173,12 +170,11 @@ func micro1PostID(u string) string {
 var micro1ReferralCodePattern = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// micro1ReferralHost is the host micro1's own share links point a referred candidate at. It is
-// NOT the board host the sitemap enumerates, but the two share one posting-id space: a posting
-// id taken from jobs.micro1.ai/post/<uuid> renders the same vacancy at req.micro1.ai/post/<uuid>
-// (verified live across several of our own stored ids). The referral host is the one micro1
-// hands out, so it is the one we hand on.
-const micro1ReferralHost = "https://req.micro1.ai/post/"
+// micro1ReferralHost is the host micro1's share button points a referred candidate at: the
+// board host the sitemap enumerates, so the link is the canonical posting with the code added.
+// It used to be req.micro1.ai, which now 302s to company.micro1.ai/register — micro1's sign-up
+// page for hiring companies, where a candidate has nothing to apply to and no referral lands.
+const micro1ReferralHost = "https://jobs.micro1.ai/post/"
 
 // applyURL rewrites a canonical board posting URL into micro1's own referral share link, so a
 // candidate who applies is attributed to the configured referrer. micro1 sets no attribution
@@ -186,9 +182,8 @@ const micro1ReferralHost = "https://req.micro1.ai/post/"
 // the query — so the code has to still be in the URL at the moment the candidate applies, which
 // is exactly what carrying it on the stored outbound link achieves.
 //
-// The utm_* triple mirrors what micro1's share button emits verbatim rather than being invented
-// here: they are micro1's own campaign tags, and a link that differs from the one they generate
-// is a link whose attribution we would be guessing at.
+// The utm_* triple mirrors what micro1's share button emits verbatim: they are micro1's own
+// campaign tags, and a differing link would leave attribution to guesswork.
 //
 // An unset code (or a URL that is not a canonical posting) leaves the board URL alone.
 func (m micro1) applyURL(jobURL string) string {
@@ -200,7 +195,7 @@ func (m micro1) applyURL(jobURL string) string {
 		"referralCode": {m.referral},
 		"utm_source":   {"referral"},
 		"utm_medium":   {"share"},
-		"utm_campaign": {"data_referral"},
+		"utm_campaign": {"job_referral"},
 	}
 	return micro1ReferralHost + id + "?" + q.Encode()
 }

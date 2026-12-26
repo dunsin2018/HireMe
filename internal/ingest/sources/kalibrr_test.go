@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // kalibrrFakeHTTP serves the trimmed real search responses (2026-10-15) by the country the
@@ -150,21 +151,5 @@ func TestKalibrrFailsAnUntrustworthyBoard(t *testing.T) {
 				t.Fatalf("got %d jobs and no error", len(jobs))
 			}
 		})
-	}
-}
-
-func TestKalibrrIsAFullBoardListingAggregator(t *testing.T) {
-	src := NewKalibrr(nil)
-	if _, ok := src.(aggregator); !ok {
-		t.Error("kalibrr is not an aggregator")
-	}
-	if _, ok := src.(boardless); ok {
-		t.Error("kalibrr's board is a country market, it is not boardless")
-	}
-	if _, ok := src.(fullBoardListing); !ok {
-		t.Error("kalibrr does not claim fullBoardListing")
-	}
-	if _, ok := Taxonomy()["kalibrr"]; !ok {
-		t.Error("kalibrr is not registered")
 	}
 }

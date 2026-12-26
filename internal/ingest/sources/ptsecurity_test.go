@@ -2,11 +2,12 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // The fixtures are real ptsecurity.com pages captured 2026-10-14, trimmed to what the adapter
@@ -32,16 +33,6 @@ func ptsecurityListingPage(data string) string {
 func jsString(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 	return `"` + r.Replace(s) + `"`
-}
-
-func TestPtsecurityProviderAndBoardless(t *testing.T) {
-	s := NewPtsecurity(nil)
-	if got := s.Provider(); got != "ptsecurity" {
-		t.Errorf("Provider() = %q, want ptsecurity", got)
-	}
-	if _, ok := s.(boardless); !ok {
-		t.Error("ptsecurity should implement the boardless marker")
-	}
 }
 
 func TestPtsecurityFetchMapsListingAndDetail(t *testing.T) {

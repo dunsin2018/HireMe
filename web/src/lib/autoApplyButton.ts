@@ -9,38 +9,39 @@
 // whether a base CV exists is not plan-shaped and isn't worth a second client-side fetch
 // just to pre-empt one specific 409.
 
-// The ATS providers auto-apply can queue an attempt against at all — kept as a Set (not a
-// backend-fetched list) because the frontend only needs to decide hidden-vs-not; whether a
-// given attempt can actually SUBMIT (Greenhouse today) is the backend's own concern, not
-// this button's. Mirrors autoApplyEnqueueSources in internal/api/handler/auto_apply_enqueue.go.
-const autoApplyProviders = new Set(['greenhouse', 'ashby', 'workable', 'lever', 'recruitee']);
-
 export type AutoApplyButtonState =
-  | { kind: 'hidden' } // not Pro, or an ATS auto-apply cannot queue an attempt against at all
+  | { kind: 'hidden' } // not Pro, a closed posting, or an ATS auto-apply cannot queue against
   | { kind: 'idle' } // no attempt yet — the button is clickable
   | { kind: 'queued' } // a live, undecided attempt already exists
   | { kind: 'declined' } // the candidate's own prior decision, permanent
   | { kind: 'applied' } // a completed auto-apply already submitted this job for real
-  | { kind: 'failed' }; // cmd/auto-apply gave up on this attempt (dead-lettered or parked)
+  | { kind: 'failed' }; // the attempt stopped until the candidate acts (a question to answer, or a retry)
 
-/** Decides the auto-apply button's state from the job's source, the caller's own
- *  auto_apply_status (undefined/null for no attempt or an anonymous caller), whether they
- *  already applied, and whether they are on the Pro plan (or above). `isPro` is checked
+/** Decides the auto-apply button's state from whether the job's ATS is one auto-apply can
+ *  queue against (the job response's own `auto_apply_available`, which the API computes from
+ *  the same provider set the enqueue checks — so a newly covered ATS needs no change here),
+ *  the caller's own auto_apply_status (undefined/null for no attempt or an anonymous caller),
+ *  whether they already applied, and whether they are on the Pro plan (or above). `isPro` is checked
  *  first and wins over everything else, including a standing attempt from before a lapsed
  *  subscription: a non-Pro caller sees no auto-apply state for this job at all, not a
  *  frozen queued/failed/declined badge they can no longer act on.
  *  `alreadyApplied` wins over `status`: a completed submission deletes the queue row that
  *  `status` reads (cmd/auto-apply/store.go's Submit), so the two never disagree in
  *  practice, but checking `alreadyApplied` first is what stops a re-click from starting a
- *  genuine second ATS submission if they ever did. */
+ *  genuine second ATS submission if they ever did.
+ *  `closed` (the posting's `closed_at` is set) hides the button outright, second only to
+ *  the plan: the employer has stopped taking applications, so there is nothing to start
+ *  and no standing attempt worth reporting beside a notice saying exactly that. */
 export function autoApplyButtonState(
-  source: string,
+  available: boolean,
   status: string | null | undefined,
   alreadyApplied: boolean,
-  isPro: boolean
+  isPro: boolean,
+  closed: boolean,
 ): AutoApplyButtonState {
   if (!isPro) return { kind: 'hidden' };
-  if (!autoApplyProviders.has(source)) return { kind: 'hidden' };
+  if (closed) return { kind: 'hidden' };
+  if (!available) return { kind: 'hidden' };
   if (alreadyApplied) return { kind: 'applied' };
   if (status === 'queued') return { kind: 'queued' };
   if (status === 'declined') return { kind: 'declined' };
@@ -66,10 +67,15 @@ export type JobCtaPlan = {
     /** Renders the `Pro` marker naming the plan the action requires. */
     pro: boolean;
     disabled: boolean;
+    /** Opens the attempt's chat on the tracking board instead of starting an attempt: a
+     *  stopped attempt is finished there, by answering its open questions. */
+    chat?: boolean;
   } | null;
   /** The link out to the posting's own site, an outline button in every state. Reads
-   *  `Show origin` while auto-apply is doing the applying — the word is the demotion. */
-  external: { label: 'Apply' | 'Show origin' };
+   *  `Apply on company site` while auto-apply is doing the applying — the word is the
+   *  demotion, and it still says what the link does. It used to read `Show origin`, which
+   *  named neither the action nor the destination. */
+  external: { label: 'Apply' | 'Apply on company site' };
 };
 
 /** A rendered-but-unpressable auto-apply button: it reports where the attempt stands, leads
@@ -81,14 +87,14 @@ const quiet = (label: string): NonNullable<JobCtaPlan['autoApply']> => ({
   disabled: true,
 });
 
-const showOrigin = { label: 'Show origin' } as const;
+const applyOnSite = { label: 'Apply on company site' } as const;
 const apply = { label: 'Apply' } as const;
 
 /** Ranks the two apply controls for a posting.
  *
  *  `declined` and `failed` give the external link its own word BACK: auto-apply is not going
  *  to act in either state, so applying by hand is the reader's only way forward and calling
- *  that link `Show origin` would name it as the second-best route to a door that is now the
+ *  that link `Apply on company site` would name it as the second-best route to a door that is now the
  *  only one. The rule is "relabel while an attempt stands or can be started", not "relabel
  *  whenever the auto-apply button exists" — the two read the same until you reach those two
  *  states.
@@ -114,15 +120,18 @@ export function jobCtaPlan(state: AutoApplyButtonState): JobCtaPlan {
     case 'idle':
       return {
         autoApply: { label: 'Auto-apply', leads: true, pro: true, disabled: false },
-        external: showOrigin,
+        external: applyOnSite,
       };
     case 'queued':
-      return { autoApply: quiet('Auto-apply queued'), external: showOrigin };
+      return { autoApply: quiet('Auto-apply queued'), external: applyOnSite };
     case 'applied':
       return { autoApply: quiet('Already applied'), external: apply };
     case 'declined':
       return { autoApply: quiet('Auto-apply declined'), external: apply };
     case 'failed':
-      return { autoApply: quiet("Auto-apply couldn't complete"), external: apply };
+      return {
+        autoApply: { label: 'Finish in chat', leads: false, pro: false, disabled: false, chat: true },
+        external: apply,
+      };
   }
 }

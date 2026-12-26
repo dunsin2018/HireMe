@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ecosystem-title ecosystem-desc">
-      <title id="ecosystem-title">Three contribution channels feeding hireme's catalogue and its derived signals</title>
+      <title id="ecosystem-title">Three contribution channels feeding HireMeToday's catalogue and its derived signals</title>
       <desc id="ecosystem-desc">Contributors, source platforms, and signed-in users all feed the catalogue; the catalogue's derived signals fan out into the ghost-job signal, the silence ladder, facets and analytics, and CV-tailoring evidence.</desc>
       <defs>
         <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;display=swap');</style>
@@ -57,12 +57,12 @@
       <text x="130" y="524" fill="#141414" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Signed-in users</text>
       <text x="130" y="540" fill="#505050" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">apps · mailbox · reports</text>
 
-      <!-- CORE: hireme (focal) -->
+      <!-- CORE: HireMeToday (focal) -->
       <rect x="400" y="304" width="160" height="64" rx="6" fill="#fdfefc"/>
       <rect x="400" y="304" width="160" height="64" rx="6" fill="rgba(91,111,0,0.08)" stroke="#5b6f00" stroke-width="1.2"/>
       <rect x="408" y="310" width="28" height="12" rx="2" fill="transparent" stroke="rgba(91,111,0,0.5)" stroke-width="0.8"/>
       <text x="422" y="319" fill="#5b6f00" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
-      <text x="480" y="340" fill="#141414" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">hireme</text>
+      <text x="480" y="340" fill="#141414" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">HireMeToday</text>
       <text x="480" y="356" fill="#505050" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">catalogue + signals</text>
 
       <!-- SIGNALS: Derived signals -->

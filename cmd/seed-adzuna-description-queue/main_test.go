@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 type fakeJobStore struct {
@@ -56,8 +56,7 @@ func TestSeedAllQueuesOnlyEligibleRows(t *testing.T) {
 }
 
 func TestSeedAllStopsOnAShortPageWithoutAnExtraQuery(t *testing.T) {
-	// A page smaller than the batch size is itself the exhaustion signal (mirrors
-	// cmd/backfill-echojobs), so a second, empty page is never queried.
+	// A page smaller than the batch size is itself the exhaustion signal, so a second, empty page is never queried.
 	store := &fakeJobStore{pages: [][]db.Job{
 		{{ID: 1, Source: "adzuna", URL: "https://www.adzuna.co.uk/jobs/details/1"}},
 	}}

@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/job/liveness"
+	"github.com/strelov1/freehire/internal/job/liveness"
 )
 
 func TestCheckEchoJobsLiveOnLivePosting(t *testing.T) {

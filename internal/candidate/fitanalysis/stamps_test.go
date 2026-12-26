@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
 )
 
 func TestStampsFresh(t *testing.T) {
@@ -40,7 +40,7 @@ func TestStampsFresh(t *testing.T) {
 			t.Error("want stale when LLM_MODEL changed since the analysis")
 		}
 	})
-	// hireme#1837: switching the profile language must re-run the free-text
+	// HireMe#1837: switching the profile language must re-run the free-text
 	// commentary rather than leave it in the language it was originally analyzed in.
 	t.Run("profile language changed → stale", func(t *testing.T) {
 		if live(&now, txt("hash-1"), "model-a", "ru").Fresh(stored) {

@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/cvmatch"
+	"github.com/strelov1/freehire/internal/candidate/cvmatch"
 )
 
 func fullInput() cvmatch.Input {

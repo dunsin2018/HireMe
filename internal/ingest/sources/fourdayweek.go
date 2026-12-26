@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // fourDayWeek adapts 4dayweek.io, a curated board of roles offering a shortened work week.
@@ -12,13 +12,9 @@ import (
 // many employers, so it stays in the source facet and takes each posting's company from the
 // feed.
 //
-// It reads /api/v2/jobs, which robots.txt explicitly ALLOWS ("Allow: /api/v2") — the /api/jobs
-// this adapter used until 2026-09 is under that same file's "Disallow: /api/", and the crawl
-// began failing when the site started enforcing it. The move is therefore a correction, not a
-// workaround, and it is a better feed besides: v2 carries the DESCRIPTION and the canonical URL
-// inline, so the per-posting HTML fetch this adapter used to make is gone — with it the ~24k
-// extra requests per crawl and the whole "is this posting Pro-locked?" problem, since the API
-// serves the body directly.
+// It reads /api/v2/jobs, which robots.txt allows ("Allow: /api/v2"); the older /api/jobs is
+// under "Disallow: /api/" and is enforced. v2 carries the description and the canonical URL
+// inline, so there is no per-posting HTML fetch.
 type fourDayWeek struct {
 	http fourDayWeekHTTP
 }
@@ -37,7 +33,7 @@ const (
 	// this is the fallback for a posting that omits it.
 	fourDayWeekJobURL = "https://4dayweek.io/job/%s"
 	// fourDayWeekMaxPages bounds pagination so a feed that never reports has_more=false cannot
-	// loop forever. The catalogue is ~21k postings at 100/page, so this leaves ample headroom.
+	// loop forever.
 	fourDayWeekMaxPages = 400
 )
 
@@ -47,10 +43,10 @@ func NewFourDayWeek(c fourDayWeekHTTP) Source { return fourDayWeek{http: c} }
 func (fourDayWeek) Provider() string { return "4dayweek" }
 
 // 4dayweek needs no board id (one API), so its config carries no board.
-func (fourDayWeek) boardless() {}
+func (fourDayWeek) Boardless() {}
 
 // 4dayweek aggregates postings from many companies, so it stays in the source facet.
-func (fourDayWeek) aggregator() {}
+func (fourDayWeek) Aggregator() {}
 
 // fourDayWeekLocation is one location entry; the primary (or first) supplies the display string.
 type fourDayWeekLocation struct {
@@ -119,7 +115,7 @@ func (s fourDayWeek) crawl(ctx context.Context) ([]fourDayWeekPosting, error) {
 
 // toJob maps a posting to a Job, returning ok=false for an unusable posting (no native id,
 // which would collide on the dedup key, no slug to build the URL, or no company, which would
-// break the slug). The platform's structured facets map straight into hireme's vocabularies;
+// break the slug). The platform's structured facets map straight into HireMeToday's vocabularies;
 // values it does not state (or that have no clean equivalent) are left empty for the pipeline's
 // dictionaries to decide.
 func (p fourDayWeekPosting) toJob() (Job, bool) {
@@ -177,7 +173,7 @@ func (p fourDayWeekPosting) location() string {
 }
 
 // fourDayWeekWorkMode passes through the platform's structured work_arrangement when it is one
-// of hireme's work modes, else empty so the location heuristic decides.
+// of HireMeToday's work modes, else empty so the location heuristic decides.
 func fourDayWeekWorkMode(wa string) string {
 	switch wa {
 	case "remote", "hybrid", "onsite":

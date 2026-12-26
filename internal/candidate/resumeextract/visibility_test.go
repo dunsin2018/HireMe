@@ -1,12 +1,12 @@
 package resumeextract
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/candidate/perioddate"
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // noEndedExperience is a work history where no entry reads as current — every entry has

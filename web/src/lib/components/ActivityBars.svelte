@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { buildActivityChart, pickTickIndices } from '$lib/activityChart';
-  import { formatCount } from '$lib/utils';
-  import type { ActivityPoint } from '$lib/types';
+  import { buildActivityChart, pickTickIndices } from '#lib/activityChart.js';
+  import { chartTipPosition, nextChartIndex } from '#lib/chartKeys.js';
+  import { formatCount } from '#lib/utils.js';
+  import type { ActivityPoint } from '#lib/types.js';
 
   // A grouped bar chart of catalogue flow: per period, a green "added" bar and a
   // red "removed" bar. Hand-built SVG scaled to its container width — no charting
@@ -25,6 +26,27 @@
   let tipY = $state(0);
 
   const hoveredBar = $derived(hovered === null ? null : (model.bars[hovered] ?? null));
+
+  let chartEl = $state<HTMLDivElement | null>(null);
+  let valuesEl = $state<HTMLUListElement | null>(null);
+
+  function showBar(i: number) {
+    const bar = model.bars[i];
+    if (!bar) return;
+    hovered = i;
+    if (!chartEl) return;
+    const tip = chartTipPosition(chartEl, bar.centerX / model.width);
+    tipX = tip.x;
+    tipY = tip.y;
+  }
+
+  function onValueKey(e: KeyboardEvent) {
+    const i = nextChartIndex(e.key, hovered, model.bars.length);
+    if (i === null) return;
+    e.preventDefault();
+    showBar(i);
+    valuesEl?.querySelectorAll('button')[i]?.focus();
+  }
 
   function onMove(e: PointerEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -64,19 +86,13 @@
       class="relative"
       role="img"
       aria-label="Vacancies added versus removed per period"
+      bind:this={chartEl}
       onpointermove={onMove}
       onpointerleave={() => (hovered = null)}
     >
       <svg viewBox="0 0 {model.width} {model.height + 22}" class="w-full">
         <!-- y-axis max reference line + label -->
-        <line
-          x1={pad}
-          y1={topY}
-          x2={model.width - pad}
-          y2={topY}
-          class="stroke-border"
-          stroke-dasharray="2 3"
-        />
+        <line x1={pad} y1={topY} x2={model.width - pad} y2={topY} class="stroke-border" stroke-dasharray="2 3" />
         <text x={pad} y={topY - 4} class="fill-muted-foreground" font-size="11">
           {formatCount(model.max)}
         </text>
@@ -93,20 +109,8 @@
         {/if}
 
         {#each model.bars as bar (bar.period)}
-          <rect
-            x={bar.addedX}
-            y={bar.addedY}
-            width={model.barW}
-            height={bar.addedH}
-            class="fill-emerald-500"
-          />
-          <rect
-            x={bar.removedX}
-            y={bar.removedY}
-            width={model.barW}
-            height={bar.removedH}
-            class="fill-rose-500"
-          />
+          <rect x={bar.addedX} y={bar.addedY} width={model.barW} height={bar.addedH} class="fill-success" />
+          <rect x={bar.removedX} y={bar.removedY} width={model.barW} height={bar.removedH} class="fill-rose-500" />
         {/each}
 
         <!-- baseline -->
@@ -143,7 +147,7 @@
         >
           <div class="mb-1 font-medium text-foreground">{fullDate(hoveredBar.period)}</div>
           <div class="flex items-center gap-1.5 text-muted-foreground">
-            <span class="inline-block h-2 w-2 rounded-sm bg-emerald-500"></span>
+            <span class="inline-block h-2 w-2 rounded-sm bg-success"></span>
             Added <span class="ml-auto font-medium text-foreground">{hoveredBar.added.toLocaleString()}</span>
           </div>
           <div class="flex items-center gap-1.5 text-muted-foreground">
@@ -153,10 +157,24 @@
         </div>
       {/if}
     </div>
+    <ul class="sr-only" bind:this={valuesEl}>
+      {#each model.bars as bar, i (bar.period)}
+        <li>
+          <button
+            type="button"
+            tabindex={i === (hovered ?? 0) ? 0 : -1}
+            onfocus={() => showBar(i)}
+            onkeydown={onValueKey}
+          >
+            {fullDate(bar.period)}: {bar.added.toLocaleString()} added, {bar.removed.toLocaleString()} removed
+          </button>
+        </li>
+      {/each}
+    </ul>
 
     <figcaption class="flex items-center justify-center gap-6 text-xs text-muted-foreground">
       <span class="flex items-center gap-1.5">
-        <span class="inline-block h-2.5 w-2.5 rounded-sm bg-emerald-500"></span>
+        <span class="inline-block h-2.5 w-2.5 rounded-sm bg-success"></span>
         Added
       </span>
       <span class="flex items-center gap-1.5">

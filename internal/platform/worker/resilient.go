@@ -7,18 +7,19 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
 // PageReader is the narrow slice of DB access ResilientPage needs: a wide keyset
 // batch (the fast path), an id-only projection of the same window (the degrade
 // path, which never detoasts so it cannot fault on corruption), and a single-row
 // fetch to isolate the readable rows from the corrupted one. Build one with
-// NewFullScanReader (the whole table) or NewLiveScanReader (only the rows that can
-// still reach the catalogue); tests supply a fake.
+// NewFullScanReader (the whole table), NewLiveScanReader (only the rows that can
+// still reach the catalogue) or NewIndexableScanReader (only the rows a search
+// document can come from); tests supply a fake.
 type PageReader interface {
 	Batch(ctx context.Context, afterID int64, batchSize int32) ([]db.Job, error)
 	IDs(ctx context.Context, afterID int64, batchSize int32) ([]int64, error)
@@ -64,26 +65,53 @@ type liveScanReader struct {
 // NewLiveScanReader adapts a job store to a PageReader over the rows that can still
 // surface: open postings, plus ones closed at or after closedSince.
 //
-// The cutoff is a parameter rather than a constant because the right value depends on
-// what is being re-derived, and the caller is the one that knows. A closed posting is
-// not permanently out of reach — ingest reopens it without rewriting its facets (see
-// the ListLiveJobsByIDAfter comment) — so a reader that stopped at `closed_at IS NULL`
-// would leave stale rows to drift back into the catalogue unannounced.
+// The cutoff is a parameter because the right value depends on what is being re-derived.
+// A closed posting can be reopened by ingest without rewriting its facets (see the
+// ListLiveJobsByIDAfter comment), so stopping at `closed_at IS NULL` would leave stale
+// rows to drift back into the catalogue.
 func NewLiveScanReader(q LiveScanQueries, closedSince time.Time) PageReader {
 	return liveScanReader{q: q, closedSince: closedSince}
 }
 
 func (r liveScanReader) Batch(ctx context.Context, afterID int64, bs int32) ([]db.Job, error) {
 	return r.q.ListLiveJobsByIDAfter(ctx, db.ListLiveJobsByIDAfterParams{
-		AfterID: afterID, BatchSize: bs, ClosedSince: pgtype.Timestamptz{Time: r.closedSince, Valid: true},
+		AfterID: afterID, BatchSize: bs, ClosedSince: pgconv.Instant(r.closedSince),
 	})
 }
 func (r liveScanReader) IDs(ctx context.Context, afterID int64, bs int32) ([]int64, error) {
 	return r.q.ListLiveJobIDsAfter(ctx, db.ListLiveJobIDsAfterParams{
-		AfterID: afterID, BatchSize: bs, ClosedSince: pgtype.Timestamptz{Time: r.closedSince, Valid: true},
+		AfterID: afterID, BatchSize: bs, ClosedSince: pgconv.Instant(r.closedSince),
 	})
 }
 func (r liveScanReader) Row(ctx context.Context, id int64) (db.Job, error) {
+	return r.q.GetJob(ctx, id)
+}
+
+// IndexableScanQueries is the subset a reader over the rows a search document can come
+// from calls — the same three reads as FullScanQueries, narrowed to open, canonical,
+// public postings.
+type IndexableScanQueries interface {
+	ListIndexableJobsByIDAfter(context.Context, db.ListIndexableJobsByIDAfterParams) ([]db.Job, error)
+	ListIndexableJobIDsAfter(context.Context, db.ListIndexableJobIDsAfterParams) ([]int64, error)
+	GetJob(context.Context, int64) (db.Job, error)
+}
+
+type indexableScanReader struct{ q IndexableScanQueries }
+
+// NewIndexableScanReader adapts a job store to a PageReader over the open, canonical,
+// public rows only — what a full search rebuild reads (see ListIndexableJobsByIDAfter
+// for why it no longer walks the whole table). Row is the unfiltered GetJob, as in the
+// other readers, so a row that closed between the degrade path's id list and its fetch
+// still arrives; the caller's own indexability test is what drops it.
+func NewIndexableScanReader(q IndexableScanQueries) PageReader { return indexableScanReader{q} }
+
+func (r indexableScanReader) Batch(ctx context.Context, afterID int64, bs int32) ([]db.Job, error) {
+	return r.q.ListIndexableJobsByIDAfter(ctx, db.ListIndexableJobsByIDAfterParams{AfterID: afterID, BatchSize: bs})
+}
+func (r indexableScanReader) IDs(ctx context.Context, afterID int64, bs int32) ([]int64, error) {
+	return r.q.ListIndexableJobIDsAfter(ctx, db.ListIndexableJobIDsAfterParams{AfterID: afterID, BatchSize: bs})
+}
+func (r indexableScanReader) Row(ctx context.Context, id int64) (db.Job, error) {
 	return r.q.GetJob(ctx, id)
 }
 

@@ -7,9 +7,9 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/identity/accounts"
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/ingest/submission"
+	"github.com/strelov1/freehire/internal/identity/accounts"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/ingest/submission"
 )
 
 // submissionError maps the submission sentinels onto HTTP statuses; assert each mapping
@@ -70,4 +70,9 @@ func TestToUserResponse_IncludesOnboardingCompletedAt(t *testing.T) {
 	if got.OnboardingCompletedAt == nil || !got.OnboardingCompletedAt.Equal(done) {
 		t.Errorf("onboarding_completed_at = %v, want %v", got.OnboardingCompletedAt, done)
 	}
+}
+
+// submissionsContract is the generated server a test mounts its submission routes on.
+func submissionsContract(h *submissionHandlers) fiber.Handler {
+	return newContract(contractHandlers{submissionHandlers: h})
 }

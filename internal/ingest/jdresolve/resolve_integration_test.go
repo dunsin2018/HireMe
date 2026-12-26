@@ -15,13 +15,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/jdresolve"
-	"github.com/dunsin2018/HireMe/internal/ingest/linkimport"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/jobhash"
-	"github.com/dunsin2018/HireMe/internal/job/privatejob"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/ingest/jdresolve"
+	"github.com/strelov1/freehire/internal/ingest/linkimport"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/jobhash"
+	"github.com/strelov1/freehire/internal/job/privatejob"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 // pageClient is a test linksource.Client serving one canned HTML body for any URL —

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailnotify"
+	"github.com/strelov1/freehire/internal/engage/emailnotify"
 )
 
 // sentMail is one delivery the fake transport captured.

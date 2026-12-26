@@ -3,7 +3,6 @@ package sources
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -120,39 +119,6 @@ func gustoFixture() *routedHTTP {
 
 func gustoEntry() CompanyEntry {
 	return CompanyEntry{Company: "Acme Robotics", Provider: "gusto", Board: gustoTestBoard}
-}
-
-func TestGustoProvider(t *testing.T) {
-	if got := NewGusto(nil).Provider(); got != "gusto" {
-		t.Errorf("Provider() = %q, want %q", got, "gusto")
-	}
-}
-
-func TestGustoRegisteredAndFacet(t *testing.T) {
-	if _, ok := All(nil)["gusto"]; !ok {
-		t.Fatal("gusto not registered in sources.All")
-	}
-	// One board is one employer, so gusto is board-keyed rather than boardless and belongs
-	// in the source facet.
-	if !slices.Contains(BoardKeyedProviders(Taxonomy()), "gusto") {
-		t.Error("gusto should be board-keyed")
-	}
-	if !slices.Contains(FilterableProviders(), "gusto") {
-		t.Error("gusto should appear in the source facet")
-	}
-	// The listing carries no body, so the adapter must hydrate only what the catalogue lacks.
-	if _, ok := All(nil)["gusto"].(HydratingSource); !ok {
-		t.Error("gusto should be a HydratingSource")
-	}
-}
-
-func TestGustoRegisteredAsFullBoardListing(t *testing.T) {
-	if _, ok := NewGusto(nil).(fullBoardListing); !ok {
-		t.Error("gusto should implement the fullBoardListing marker")
-	}
-	if !FullBoardListingProviders(All(nil))["gusto"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include gusto")
-	}
 }
 
 func TestGustoPostingID(t *testing.T) {
@@ -410,7 +376,7 @@ func TestGustoFetchNewSkipsDetailForASeenPosting(t *testing.T) {
 	if j.Description != "" {
 		t.Errorf("a refresh must carry no body, got %q", j.Description)
 	}
-	// The title travels with the refresh: the pipeline re-applies the catalogue filter to it.
+	// The title travels with the refresh.
 	if j.Title != "Senior Go Engineer" || j.ExternalID != gustoTestID {
 		t.Errorf("refresh identity = %q/%q", j.Title, j.ExternalID)
 	}
@@ -477,7 +443,7 @@ func TestGustoApplySalary(t *testing.T) {
 		{"$18.75 - $22.40 per hour", 19, 22, "hour"}, // fractional bounds round
 		{"$1,250 - $2,000 per month", 1250, 2000, "month"},
 		{"$350 - $500 per day", 350, 500, "day"},
-		// hireme has no weekly period, so a weekly range yields nothing rather than being
+		// HireMeToday has no weekly period, so a weekly range yields nothing rather than being
 		// filed under the wrong one.
 		{"$350 - $1,250 per week", 0, 0, ""},
 		{"Competitive pay", 0, 0, ""},

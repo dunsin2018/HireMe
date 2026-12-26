@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/engage/linkedinauth"
+	"github.com/strelov1/freehire/internal/engage/linkedinauth"
 )
 
 var renderNow = time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
@@ -21,9 +21,9 @@ func TestRenderPublishesTheDocumentedSeries(t *testing.T) {
 	}, renderNow)
 
 	for _, want := range []string{
-		`hireme_social_token_expires_in_seconds{channel="linkedin"} 2592000`,
-		`hireme_social_token_grant_expires_in_seconds{channel="linkedin"} 25920000`,
-		`hireme_social_token_renewable{channel="linkedin"} 1`,
+		`freehire_social_token_expires_in_seconds{channel="linkedin"} 2592000`,
+		`freehire_social_token_grant_expires_in_seconds{channel="linkedin"} 25920000`,
+		`freehire_social_token_renewable{channel="linkedin"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing series %q in:\n%s", want, out)
@@ -42,10 +42,10 @@ func TestRenderPublishesTheDocumentedSeries(t *testing.T) {
 func TestRenderMarksAnAbsentCredentialNegative(t *testing.T) {
 	out := render(linkedinauth.Outcome{State: linkedinauth.StateMissing}, renderNow)
 
-	if !strings.Contains(out, `hireme_social_token_expires_in_seconds{channel="linkedin"} -1`) {
+	if !strings.Contains(out, `freehire_social_token_expires_in_seconds{channel="linkedin"} -1`) {
 		t.Errorf("an absent credential is not marked negative:\n%s", out)
 	}
-	if !strings.Contains(out, `hireme_social_token_renewable{channel="linkedin"} 0`) {
+	if !strings.Contains(out, `freehire_social_token_renewable{channel="linkedin"} 0`) {
 		t.Errorf("an absent credential is not marked unrenewable:\n%s", out)
 	}
 }
@@ -58,10 +58,10 @@ func TestRenderMarksAnUnrenewableCredential(t *testing.T) {
 		ExpiresAt: renderNow.Add(10 * 24 * time.Hour),
 	}, renderNow)
 
-	if !strings.Contains(out, `hireme_social_token_renewable{channel="linkedin"} 0`) {
+	if !strings.Contains(out, `freehire_social_token_renewable{channel="linkedin"} 0`) {
 		t.Errorf("a token with no refresh reported itself renewable:\n%s", out)
 	}
-	if !strings.Contains(out, `hireme_social_token_grant_expires_in_seconds{channel="linkedin"} -1`) {
+	if !strings.Contains(out, `freehire_social_token_grant_expires_in_seconds{channel="linkedin"} -1`) {
 		t.Errorf("a missing grant expiry is not marked negative:\n%s", out)
 	}
 }

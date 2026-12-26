@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/modroot"
+	"github.com/strelov1/freehire/internal/platform/modroot"
 )
 
 // A writer that builds a job document and pushes it WITHOUT widening its geography does not

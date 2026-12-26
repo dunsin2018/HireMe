@@ -4,13 +4,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func TestTextfileNameCannotBeOverwrittenByTheRunMetricsFile(t *testing.T) {
 	origArgs := os.Args
 	defer func() { os.Args = origArgs }()
-	os.Args = []string{"/opt/hireme/src/hire-current/queue-metrics"}
+	os.Args = []string{"/opt/HireMe/src/hire-current/queue-metrics"}
 
 	// worker.Main writes the run-outcome metrics AFTER run() returns, into a file
 	// named after the binary. Publishing this worker's payload under that same name

@@ -8,27 +8,17 @@
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 630;
 
-// The HireMe brand mark (an "H" whose right stem rises into an upward arrow),
-// inlined as a base64 data-URI so satori embeds it with no network fetch (satori
-// cannot fetch remote images). Coloured #0a0a0a to match the footer wordmark
-// beside it.
+// The HireMeToday brand mark (a circle with a diamond cut-out), inlined as a base64
+// data-URI so satori embeds it with no network fetch (satori cannot fetch remote
+// images). Coloured #0a0a0a to match the footer wordmark beside it.
 const MARK_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">' +
-  '<g fill="#0a0a0a">' +
-  '<rect x="172" y="168" width="44" height="176"/>' +
-  '<rect x="296" y="128" width="44" height="216"/>' +
-  '<rect x="172" y="234" width="168" height="40"/>' +
-  '<path d="M296 128 L340 128 L318 82 Z"/>' +
-  '</g>' +
+  '<path fill-rule="evenodd" clip-rule="evenodd" d="M256 56C366.457 56 456 145.543 456 256C456 366.457 366.457 456 256 456C145.543 456 56 366.457 56 256C56 145.543 145.543 56 256 56ZM256 166L346 256L256 346L166 256L256 166Z" fill="#0a0a0a"/>' +
   '</svg>';
 export const MARK_DATA_URI = `data:image/svg+xml;base64,${Buffer.from(MARK_SVG).toString('base64')}`;
 
 export function esc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /** One or two uppercase initials from a name, for the logo fallback tile. */
@@ -47,12 +37,7 @@ function monogram(name: string): string {
  *  `shape` carries the same distinction the design system's Avatar makes: a rounded
  *  `tile` is an entity's mark, a `circle` is a person. A card about a person that
  *  squares them off reads as a company logo. */
-export function logoBox(
-  logo: string | null,
-  name: string,
-  size: number,
-  shape: 'tile' | 'circle' = 'tile',
-): string {
+export function logoBox(logo: string | null, name: string, size: number, shape: 'tile' | 'circle' = 'tile'): string {
   const radius = shape === 'circle' ? '50%' : `${Math.round(size / 5)}px`;
   if (logo) {
     // satori reads image dimensions from style, not the width/height HTML attributes.
@@ -78,14 +63,14 @@ export function chipMarkup(chip: Chip): string {
   return `<div style="${style}">${esc(chip.text)}</div>`;
 }
 
-/** The shared bottom row: the hireme mark + wordmark on the left, the site
+/** The shared bottom row: the HireMeToday mark + wordmark on the left, the site
  *  domain on the right. Every card closes with this. */
 export function brandFooter(): string {
   return `
   <div style="display:flex;align-items:center;justify-content:space-between">
     <div style="display:flex;align-items:center;gap:14px">
       <img src="${MARK_DATA_URI}" style="width:34px;height:34px" />
-      <div style="display:flex;font-size:30px;font-weight:700;letter-spacing:-0.03em">HireMe</div>
+      <div style="display:flex;font-size:30px;font-weight:700;letter-spacing:-0.03em">HireMeToday</div>
     </div>
     <div style="display:flex;font-size:22px;color:#a3a3a3">hiremetoday.ca</div>
   </div>`;

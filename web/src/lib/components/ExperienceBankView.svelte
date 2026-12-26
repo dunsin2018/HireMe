@@ -12,39 +12,80 @@
    * (`selected`) stays here rather than in a card, so it survives any card's expand/collapse
    * and can span achievements from different employments (see specs/experience-bank).
    */
-  import { onDestroy } from 'svelte';
-  import { Briefcase, FolderKanban, Plus, Sparkles } from '@lucide/svelte';
+  import { onDestroy, tick } from 'svelte';
+  import { Bot, Briefcase, FolderKanban, Plus, X } from '@lucide/svelte';
   import type { Component } from 'svelte';
-  import { api, isPlanRefusal } from '$lib/api';
-  import { currentUser } from '$lib/auth.svelte';
-  import { Button, ConfirmDialog, FormField, Input } from '$lib/ui';
-  import CompanyPicker from '$lib/components/CompanyPicker.svelte';
-  import ExperienceAssistantPanel from '$lib/components/ExperienceAssistantPanel.svelte';
-  import ExperienceEmploymentCard from '$lib/components/ExperienceEmploymentCard.svelte';
-  import ExperienceAchievementRow from '$lib/components/ExperienceAchievementRow.svelte';
-  import States from '$lib/components/States.svelte';
-  import PlanLimitLink from '$lib/components/PlanLimitLink.svelte';
-  import PeriodDateInput from '$lib/components/PeriodDateInput.svelte';
-  import { profileKickoff } from '$lib/assistant/presets';
-  import { findFirstUnconfirmed, isUnconfirmed, sortNeedsAttentionFirst } from '$lib/experienceBank';
-  import { nextResumePollDelayMs, type CvParseState } from '$lib/onboardingResumeWait';
+  import { api } from '#lib/api.js';
+  import { Alert, Button, ConfirmDialog } from '#lib/ui/index.js';
+  import { ActionError } from '#lib/actionError.svelte.js';
+  import { announce } from '#lib/announce.svelte.js';
+  import ExperienceAssistantPanel from '#lib/components/ExperienceAssistantPanel.svelte';
+  import ExperienceEmploymentCard from '#lib/components/ExperienceEmploymentCard.svelte';
+  import ExperienceAchievementRow from '#lib/components/ExperienceAchievementRow.svelte';
+  import States from '#lib/components/States.svelte';
+  import ExperienceBankIntro from './ExperienceBankIntro.svelte';
+  import CvParseBanner from './CvParseBanner.svelte';
+  import UnconfirmedNotice from './UnconfirmedNotice.svelte';
+  import NewJobForm from './NewJobForm.svelte';
+  import NewProjectForm from './NewProjectForm.svelte';
+  import { InterviewDock } from './interviewDock.svelte';
+  import { findFirstUnconfirmed, isUnconfirmed, sortNeedsAttentionFirst } from '#lib/experienceBank.js';
+  import { experienceBankStore } from '#lib/experienceBank.svelte.js';
+  import { ResumeParseStatus } from './resumeParseStatus.svelte';
+  import { atomRemovalFocus, employmentRemovalFocus } from './removalFocus';
   import type {
     ExperienceAtom,
     ExperienceBank,
     ExperienceEmployment,
     ExperienceEmploymentWithAtoms,
     PeriodDate,
-  } from '$lib/types';
-  import { must } from '$lib/utils';
+  } from '#lib/types.js';
+  import { errorMessage, must } from '#lib/utils.js';
 
   /** Host-supplied: profile reseeds the base CV, tailor resets the open tailored copy.
    *  The bank itself never talks to the CV store. */
   let { onBankMutated }: { onBankMutated?: () => void } = $props();
 
   let bank = $state<ExperienceBank | null>(null);
+
+  /** Every read goes through here so the shared store gets it too, and the profile's
+   *  completeness dot follows edits and assistant turns alike. The token makes the
+   *  store drop a read that started before a sign-out. */
+  async function readBank(): Promise<ExperienceBank> {
+    const token = experienceBankStore.readToken();
+    const next = await api.getExperience();
+    experienceBankStore.accept(next, token);
+    return next;
+  }
   let loading = $state(true);
-  let error = $state('');
+  let loadError = $state('');
+  const actionError = new ActionError();
   let busy = $state(false);
+
+  /** A mutation landed: say so, and clear a failure the candidate has now moved past. */
+  function succeed(message: string) {
+    actionError.clear();
+    announce(message);
+  }
+
+  /** One write to the bank, holding `busy` while it runs: then the bank reloads, the host
+   *  hears of it and `done` is announced; a failure shows `failed`. Returns whether it
+   *  succeeded, for the callers whose row leaves its form only then. */
+  async function mutate(write: () => Promise<unknown>, done: string, failed: string): Promise<boolean> {
+    busy = true;
+    try {
+      await write();
+      await reloadAfterMutation();
+      onBankMutated?.();
+      succeed(done);
+      return true;
+    } catch (e) {
+      actionError.fail(e, failed);
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
   /** Selected achievement ids for merge / tailor. Order is click order. */
   let selected = $state<string[]>([]);
   // Deliberately separate from the job form below: "Add project" and "Add experience" are
@@ -73,34 +114,49 @@
     bannerTarget = findFirstUnconfirmed(bank);
   }
 
-  // The interviewer, docked beside the bank. `launch.id` is a remount token, not a
-  // session id: aiming the chat at a different set of achievements means a new
-  // conversation, and a mounted chat cannot be re-aimed (see the panel).
-  let panelOpen = $state(false);
-  let launch = $state({ id: 0, kickoff: profileKickoff([]) });
-  // A turn in flight would be abandoned mid-answer by a relaunch, so the entries close
-  // while one is running.
-  let turnActive = $state(false);
-
-  function launchInterview(ids: string[]) {
-    if (turnActive) return;
-    launch = { id: launch.id + 1, kickoff: profileKickoff(ids) };
-    panelOpen = true;
-  }
+  // The interviewer, docked beside the bank (see InterviewDock).
+  const dock = new InterviewDock();
 
   /** A read the candidate asked for. Clears the selection, which their action consumed. */
   async function load() {
     loading = true;
-    error = '';
+    loadError = '';
+    actionError.clear();
     try {
-      bank = await api.getExperience();
+      bank = await readBank();
       selected = [];
     } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not load your experience.';
+      loadError = errorMessage(e, 'Could not load your experience.');
     } finally {
       loading = false;
     }
   }
+
+  /**
+   * The re-read after one of the candidate's own edits. Unlike `load` it never swaps the
+   * list for a spinner: that unmounted every card, which closed any other editor still open
+   * and left focus on a button that no longer existed. Throws, so the mutation that called
+   * it reports the failure.
+   */
+  async function reloadAfterMutation() {
+    const next = await readBank();
+    bank = next;
+    const alive = new Set([...next.employments.flatMap((e) => e.atoms), ...next.unplaced].map((a) => a.id));
+    selected = selected.filter((id) => alive.has(id));
+  }
+
+  /**
+   * Where focus goes once a removal's confirmation dialog has closed. The dialog's own
+   * focus restore aims at the Remove button that opened it, which the removal just took
+   * out of the page; and nothing behind a modal dialog can take focus while it is open.
+   */
+  let afterDialog: (() => void) | null = null;
+  $effect(() => {
+    if (confirmRemoveOpen || confirmRemoveEmploymentOpen) return;
+    const run = afterDialog;
+    afterDialog = null;
+    if (run) void tick().then(run);
+  });
 
   /**
    * A read the CONVERSATION caused. Deliberately different from `load`: it never blanks the
@@ -111,12 +167,7 @@
    */
   async function refreshBank() {
     try {
-      const next = await api.getExperience();
-      bank = next;
-      const alive = new Set(
-        [...next.employments.flatMap((e) => e.atoms), ...next.unplaced].map((a) => a.id),
-      );
-      selected = selected.filter((id) => alive.has(id));
+      await reloadAfterMutation();
     } catch {
       // The transcript beside it already says what happened; a failed background refetch
       // must not replace a list that is merely stale with an error.
@@ -125,96 +176,14 @@
 
   $effect(() => {
     void load();
-    void loadResumeStatus();
+    void resumeParse.load();
   });
 
-  /** Whether the candidate's résumé failed to parse — the bank's own answer to the question
-   *  an empty-looking bank raises, surfaced here (and in Tailor's Experience tab, which
-   *  mounts this same component) rather than only once, during onboarding. */
-  let resumeParse = $state<CvParseState>('idle');
-  const isFree = $derived((currentUser()?.tier ?? 'free') === 'free');
-  // Supersedes an in-flight wait the same way onboarding's own `waitToken` does: a newer
-  // retry, or the component going away, must stop a stale poll from overwriting a fresher
-  // state.
-  let resumeWaitToken = 0;
+  // Whether the résumé failed to parse, and the retry (see ResumeParseStatus).
+  const resumeParse = new ResumeParseStatus(() => refreshBank());
+  onDestroy(resumeParse.stop);
 
-  onDestroy(() => {
-    resumeWaitToken++;
-  });
-
-  /** The bank's reading of the server's `parse_status`. A skipped-for-plan extraction keeps
-   *  its own state: telling a free candidate we "couldn't read" their CV is false. */
-  function parseState(status: string | undefined): CvParseState {
-    if (status === 'failed') return 'failed';
-    if (status === 'requires_plan') return 'requires_plan';
-    return 'idle';
-  }
-
-  async function loadResumeStatus() {
-    try {
-      const resume = await api.getResume();
-      if (!resume.enabled || !resume.present) {
-        resumeParse = 'idle';
-        return;
-      }
-      resumeParse = parseState(resume.parse_status);
-    } catch {
-      // A failed status read is not evidence of a failed parse — leave whatever state was
-      // already shown rather than flashing a banner that was never confirmed.
-    }
-  }
-
-  /** Re-derives the structured résumé from what is already stored (no re-upload), then polls
-   *  the same way onboarding's `waitForResumeStructure` does — the backoff table it uses
-   *  (`nextResumePollDelayMs`) is shared; what happens with each state is not, since this
-   *  reloads the bank instead of filling wizard fields. */
-  async function retryResumeExtraction() {
-    const token = ++resumeWaitToken;
-    resumeParse = 'waiting';
-    try {
-      await api.retryResumeExtract();
-    } catch (e) {
-      if (token !== resumeWaitToken) return;
-      resumeParse = isPlanRefusal(e) ? 'requires_plan' : 'failed';
-      return;
-    }
-    for (let attempt = 0; ; attempt++) {
-      if (token !== resumeWaitToken) return;
-      const delay = nextResumePollDelayMs(attempt);
-      if (delay === null) {
-        // Giving up is not the same as failing (see onboardingResumeWait.ts's own doc
-        // comment): the retry may still land after we stop asking. Showing 'failed' here
-        // would claim an outcome we never actually confirmed; the next time this view loads,
-        // loadResumeStatus() reads whatever the server eventually settled on.
-        resumeParse = 'idle';
-        return;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- the wait between reads is the point
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      if (token !== resumeWaitToken) return;
-      let status: string | undefined;
-      try {
-        // oxlint-disable-next-line no-await-in-loop -- a backoff poll is sequential by design
-        const resume = await api.getResume();
-        status = resume.parse_status;
-      } catch {
-        continue; // treated as still pending, same as onboarding's own read failure
-      }
-      if (token !== resumeWaitToken) return;
-      if (status === 'pending') continue;
-      if (status === 'failed' || status === 'requires_plan') {
-        resumeParse = parseState(status);
-        return;
-      }
-      resumeParse = 'idle';
-      await refreshBank();
-      return;
-    }
-  }
-
-  const allAtoms = $derived(
-    bank ? [...bank.employments.flatMap((e) => e.atoms), ...bank.unplaced] : [],
-  );
+  const allAtoms = $derived(bank ? [...bank.employments.flatMap((e) => e.atoms), ...bank.unplaced] : []);
   const jobs = $derived(bank?.employments.filter((e) => e.kind === 'job') ?? []);
   const projects = $derived(bank?.employments.filter((e) => e.kind === 'project') ?? []);
   const atomById = $derived(new Map(allAtoms.map((a) => [a.id, a])));
@@ -249,18 +218,7 @@
     body: Partial<ExperienceEmployment>,
   ): Promise<boolean> {
     if (busy) return false;
-    busy = true;
-    try {
-      await api.updateExperienceEmployment(employment.id, body);
-      await load();
-      onBankMutated?.();
-      return true;
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not update.';
-      return false;
-    } finally {
-      busy = false;
-    }
+    return mutate(() => api.updateExperienceEmployment(employment.id, body), 'Saved', 'Could not update.');
   }
 
   let removeEmploymentTarget = $state<ExperienceEmployment | null>(null);
@@ -275,56 +233,44 @@
   async function removeEmployment() {
     const employment = removeEmploymentTarget;
     if (!employment) return;
-    busy = true;
-    try {
-      await api.deleteExperienceEmployment(employment.id);
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not remove that entry.';
-    } finally {
-      busy = false;
-    }
+    const refocus = employmentRemovalFocus(employment);
+    if (await mutate(() => api.deleteExperienceEmployment(employment.id), 'Removed', 'Could not remove that entry.'))
+      afterDialog = refocus;
   }
 
   async function createProject() {
     if (busy || !projName.trim()) return;
-    busy = true;
-    try {
-      await api.createExperienceEmployment({
-        kind: 'project',
-        name: projName.trim(),
-        link: projLink.trim() || undefined,
-        start: projStart,
-        end: projEnd,
-      });
+    const input = {
+      kind: 'project' as const,
+      name: projName.trim(),
+      link: projLink.trim() || undefined,
+      start: projStart,
+      end: projEnd,
+    };
+    const write = async () => {
+      await api.createExperienceEmployment(input);
       addingProject = false;
       projName = '';
       projLink = '';
       projStart = undefined;
       projEnd = undefined;
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not create project.';
-    } finally {
-      busy = false;
-    }
+    };
+    await mutate(write, 'Project added', 'Could not create project.');
   }
 
   async function createJob() {
     if (busy || !jobCompany.trim()) return;
-    busy = true;
-    try {
-      await api.createExperienceEmployment({
-        kind: 'job',
-        company: jobCompany.trim(),
-        role: jobRole.trim() || undefined,
-        location: jobLocation.trim() || undefined,
-        start: jobStart,
-        end: jobCurrent ? undefined : jobEnd,
-        current: jobCurrent,
-      });
+    const input = {
+      kind: 'job' as const,
+      company: jobCompany.trim(),
+      role: jobRole.trim() || undefined,
+      location: jobLocation.trim() || undefined,
+      start: jobStart,
+      end: jobCurrent ? undefined : jobEnd,
+      current: jobCurrent,
+    };
+    const write = async () => {
+      await api.createExperienceEmployment(input);
       addingJob = false;
       jobCompany = '';
       jobRole = '';
@@ -332,13 +278,8 @@
       jobStart = undefined;
       jobEnd = undefined;
       jobCurrent = false;
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not create experience.';
-    } finally {
-      busy = false;
-    }
+    };
+    await mutate(write, 'Experience added', 'Could not create experience.');
   }
 
   function parseMetrics(raw: string): string[] {
@@ -358,25 +299,15 @@
     metricsRaw: string,
   ): Promise<boolean> {
     if (busy) return false;
-    busy = true;
-    try {
-      // List-only flags must not round-trip; send only writable fields.
-      await api.updateExperienceAtom(atom.id, {
-        claim,
-        context: context || undefined,
-        metrics: parseMetrics(metricsRaw),
-        skills: atom.skills,
-        employment_id: atom.employment_id,
-      });
-      await load();
-      onBankMutated?.();
-      return true;
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not save that change.';
-      return false;
-    } finally {
-      busy = false;
-    }
+    // List-only flags must not round-trip; send only writable fields.
+    const body = {
+      claim,
+      context: context || undefined,
+      metrics: parseMetrics(metricsRaw),
+      skills: atom.skills,
+      employment_id: atom.employment_id,
+    };
+    return mutate(() => api.updateExperienceAtom(atom.id, body), 'Saved', 'Could not save that change.');
   }
 
   let confirmMergeOpen = $state(false);
@@ -395,71 +326,39 @@
 
   async function mergeSelected() {
     if (selected.length !== 2) return;
-    busy = true;
-    try {
-      await api.mergeExperienceAtoms([must(selected[0]), must(selected[1])]);
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not merge those achievements.';
-    } finally {
-      busy = false;
-    }
+    const pair: [string, string] = [must(selected[0]), must(selected[1])];
+    const write = async () => {
+      await api.mergeExperienceAtoms(pair);
+      // The merge consumed the selection; the survivor staying ticked would invite a
+      // second merge nobody asked for.
+      selected = [];
+    };
+    await mutate(write, 'Merged', 'Could not merge those achievements.');
   }
 
   /** Confirms an unconfirmed atom without opening the edit field: re-submits its own claim
    *  unchanged, which the server re-stamps to `manual` provenance the same as any edit does. */
   async function confirmAtom(atom: ExperienceAtom) {
     if (busy) return;
-    busy = true;
-    try {
-      await api.updateExperienceAtom(atom.id, {
-        claim: atom.claim,
-        context: atom.context,
-        metrics: atom.metrics,
-        skills: atom.skills,
-        employment_id: atom.employment_id,
-      });
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not confirm that achievement.';
-    } finally {
-      busy = false;
-    }
+    const { claim, context, metrics, skills, employment_id } = atom;
+    const body = { claim, context, metrics, skills, employment_id };
+    await mutate(() => api.updateExperienceAtom(atom.id, body), 'Confirmed', 'Could not confirm that achievement.');
   }
 
   /** Create a project employment and attach this unplaced achievement to it. Returns
    *  whether it succeeded, so the row knows whether to leave the promote form. */
-  async function savePromoteToProject(
-    atom: ExperienceAtom,
-    name: string,
-    link: string,
-  ): Promise<boolean> {
+  async function savePromoteToProject(atom: ExperienceAtom, name: string, link: string): Promise<boolean> {
     if (busy || !name.trim()) return false;
-    busy = true;
-    try {
+    const write = async () => {
       const created = await api.createExperienceEmployment({
         kind: 'project',
         name: name.trim(),
         link: link.trim() || undefined,
       });
-      await api.updateExperienceAtom(atom.id, {
-        claim: atom.claim,
-        context: atom.context,
-        metrics: atom.metrics,
-        skills: atom.skills,
-        employment_id: created.id,
-      });
-      await load();
-      onBankMutated?.();
-      return true;
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not save as project.';
-      return false;
-    } finally {
-      busy = false;
-    }
+      const { claim, context, metrics, skills } = atom;
+      await api.updateExperienceAtom(atom.id, { claim, context, metrics, skills, employment_id: created.id });
+    };
+    return mutate(write, 'Saved as project', 'Could not save as project.');
   }
 
   let removeTarget = $state<ExperienceAtom | null>(null);
@@ -474,16 +373,9 @@
   async function removeAtom() {
     const atom = removeTarget;
     if (!atom) return;
-    busy = true;
-    try {
-      await api.deleteExperienceAtom(atom.id);
-      await load();
-      onBankMutated?.();
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Could not remove that achievement.';
-    } finally {
-      busy = false;
-    }
+    const refocus = atomRemovalFocus(atom);
+    if (await mutate(() => api.deleteExperienceAtom(atom.id), 'Removed', 'Could not remove that achievement.'))
+      afterDialog = refocus;
   }
 </script>
 
@@ -491,11 +383,11 @@
      not laid out here despite being owned here — the bank keeps the full column it had
      rather than splitting it with the conversation about it. -->
 <ExperienceAssistantPanel
-  open={panelOpen}
-  {launch}
-  onClose={() => (panelOpen = false)}
+  open={dock.open}
+  launch={dock.launch}
+  onClose={dock.close}
   onBankChanged={refreshBank}
-  onTurnStateChange={(active) => (turnActive = active)}
+  onTurnStateChange={(active) => (dock.turnActive = active)}
 />
 
 <ConfirmDialog
@@ -524,248 +416,161 @@
 />
 
 <div class="min-w-0">
-    {#if resumeParse === 'failed'}
-      <!-- Same wording the onboarding wizard already uses for this exact state
-           (ProfileLinksFields.svelte) — this is the same signal (parse_status), finally
-           surfaced where a candidate actually manages experience, not only once at
-           sign-up. -->
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-warning/5 px-4 py-3 text-sm">
-        <p>Couldn't read your résumé — that may be why this looks empty.</p>
-        <Button size="sm" variant="outline" onclick={() => void retryResumeExtraction()}>
-          Try again
-        </Button>
-      </div>
-    {:else if resumeParse === 'requires_plan'}
-      <!-- The CV is stored and read for deterministic matching; only the model that fills
-           this bank from it is paid. A subscriber who uploaded before upgrading gets the
-           same retry a failed parse offers, since the plan no longer stands in the way. -->
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/40 px-4 py-3 text-sm">
-        <p>Filling this from your CV is an AI feature, part of a paid plan.</p>
-        {#if isFree}
-          <PlanLimitLink />
-        {:else}
-          <Button size="sm" variant="outline" onclick={() => void retryResumeExtraction()}>
-            Read my CV
-          </Button>
-        {/if}
-      </div>
-    {:else if resumeParse === 'waiting'}
-      <div class="mb-4 rounded-lg bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-        Reading your résumé again…
-      </div>
-    {/if}
-    {#if loading}
-      <States state="loading" />
-    {:else if error}
-      <States state="error" message={error} />
-    {:else if !bank || (bank.employments.length === 0 && bank.unplaced.length === 0)}
-      <!-- An empty bank is the one that most needs filling, so this state carries the same
-           way in as a full one rather than a sentence and a dead end. -->
-      <div class="flex flex-col items-center gap-4 py-12 text-center">
-        <p class="max-w-prose text-sm text-muted-foreground">
-          Nothing recorded yet. Upload a CV, or talk it through with the assistant — whatever
-          you confirm is kept here and reused in every CV you build.
-        </p>
-        <div class="flex flex-col items-center gap-1.5">
-          {@render interviewEntry()}
-        </div>
-      </div>
-    {:else}
-      <div class="flex flex-col gap-6">
-        <!-- The header states what this page is FOR, because "experience bank" means nothing
-             to someone meeting it for the first time. -->
-        <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-          <p class="max-w-prose flex-1 text-sm text-muted-foreground">
-            {totalAtoms} achievement{totalAtoms === 1 ? '' : 's'} on record. These are what your
-            tailored CVs are built from — edit or remove anything that is not right.
-          </p>
-          <!-- Capped, and right-aligned only once it shares the row: the example is two lines
-               of hint, and letting it set the row's width pushed the whole action under the
-               paragraph. Narrow, it takes its own line and follows the text's edge.
-               `basis-full` below `sm` is what forces that own line — `flex-wrap` alone could not,
-               because the paragraph beside it is `flex-1` (so `flex-basis: 0`) and never claims
-               enough width to push anything down. With the action also refusing to shrink, it held
-               its full 16rem on a phone and crushed the paragraph to one word per line. -->
-          <div
-            class="flex basis-full flex-col items-start gap-1.5 text-left sm:max-w-[16rem] sm:basis-auto sm:shrink-0 sm:items-end sm:text-right"
-          >
-            {@render interviewEntry()}
-          </div>
-        </div>
-
-        {#if needsConfirming > 0}
+  <CvParseBanner state={resumeParse.state} onRetry={() => void resumeParse.retry()} />
+  {#if loading}
+    <States state="loading" />
+  {:else if loadError}
+    <States state="error" message={loadError} onRetry={() => void load()} />
+  {:else if bank}
+    <!-- An empty bank renders the same sections as a full one: it is the one that most
+           needs filling, and the assistant is a paid feature, so the manual "Add" buttons
+           below are the only way in that every plan has. -->
+    <div class="flex flex-col gap-6">
+      {#if actionError.message}
+        <Alert variant="destructive" live={false} class="items-center py-2">
+          <span class="flex-1">{actionError.message}</span>
           <button
             type="button"
-            onclick={jumpToUnconfirmed}
-            class="rounded-lg bg-warning/5 px-4 py-3 text-left text-sm transition-colors hover:bg-warning/10"
+            onclick={() => actionError.clear()}
+            aria-label="Dismiss error"
+            class="-m-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-destructive/10"
           >
-            <strong class="font-medium">{needsConfirming} not confirmed.</strong>
-            The assistant recorded these as its own reading of something you said. They will not
-            appear on any CV until you confirm them — click to jump to one, then confirm it as-is,
-            edit it to change it first, or remove it.
+            <X class="size-4" aria-hidden="true" />
           </button>
-        {/if}
+        </Alert>
+      {/if}
 
-        {#if selected.length > 0}
-          <div
-            class="sticky top-14 z-30 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 shadow-sm backdrop-blur"
-            role="toolbar"
-            aria-label="Selected achievements"
-          >
-            <span class="text-sm text-muted-foreground">
-              {selected.length} selected
+      <ExperienceBankIntro {totalAtoms}>
+        {@render interviewEntry()}
+      </ExperienceBankIntro>
+
+      {#if needsConfirming > 0}
+        <UnconfirmedNotice count={needsConfirming} onJump={jumpToUnconfirmed} />
+      {/if}
+
+      {#if selected.length > 0}
+        <div
+          class="sticky top-header z-30 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/95 px-3 py-2 shadow-sm"
+          role="toolbar"
+          aria-label="Selected achievements"
+        >
+          <span class="text-sm text-muted-foreground">
+            {selected.length} selected
+          </span>
+          <Button size="sm" disabled={!mergeReady || busy} onclick={requestMerge}>Merge</Button>
+          <Button size="sm" variant="secondary" disabled={dock.turnActive} onclick={() => dock.launchFor(selected)}>
+            <Bot class="size-3.5" />Tailor with assistant
+          </Button>
+          <Button size="sm" variant="ghost" onclick={() => (selected = [])}>Clear</Button>
+          {#if selected.length === 2 && !mergeReady}
+            <span class="basis-full text-xs text-muted-foreground">
+              Merge needs two achievements from the same place (or both untied).
             </span>
-            <Button size="sm" disabled={!mergeReady || busy} onclick={requestMerge}>
-              Merge
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={turnActive}
-              onclick={() => launchInterview(selected)}
-            >
-              <Sparkles class="size-3.5" />Tailor with assistant
-            </Button>
-            <Button size="sm" variant="ghost" onclick={() => (selected = [])}>
-              Clear
-            </Button>
-            {#if selected.length === 2 && !mergeReady}
-              <span class="basis-full text-xs text-muted-foreground">
-                Merge needs two achievements from the same place (or both untied).
-              </span>
-            {/if}
-          </div>
+          {/if}
+        </div>
+      {/if}
+
+      <div class="flex flex-col gap-4">
+        {@render sectionHeader('job', Briefcase, 'Work history', 'Add experience', () => {
+          addingJob = true;
+          jobCompany = '';
+          jobRole = '';
+          jobLocation = '';
+          jobStart = undefined;
+          jobEnd = undefined;
+          jobCurrent = false;
+        })}
+
+        {#if addingJob}
+          <NewJobForm
+            bind:company={jobCompany}
+            bind:role={jobRole}
+            bind:location={jobLocation}
+            bind:start={jobStart}
+            bind:end={jobEnd}
+            bind:current={jobCurrent}
+            {busy}
+            onSave={createJob}
+            onCancel={() => (addingJob = false)}
+          />
         {/if}
 
-        <div class="flex flex-col gap-4">
-          {@render sectionHeader(Briefcase, 'Work history', 'Add experience', () => {
-            addingJob = true;
-            jobCompany = '';
-            jobRole = '';
-            jobLocation = '';
-            jobStart = undefined;
-            jobEnd = undefined;
-            jobCurrent = false;
-          })}
-
-          {#if addingJob}
-            <div class="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
-              <p class="text-sm font-medium">New experience</p>
-              <FormField label="Company">
-                {#snippet children({ id, describedBy })}
-                  <CompanyPicker {id} aria-describedby={describedBy} bind:value={jobCompany} />
-                {/snippet}
-              </FormField>
-              <div class="flex gap-2">
-                <FormField label="Role" class="flex-1">
-                  {#snippet children({ id, describedBy })}
-                    <Input {id} aria-describedby={describedBy} bind:value={jobRole} />
-                  {/snippet}
-                </FormField>
-                <FormField label="Location" class="flex-1">
-                  {#snippet children({ id, describedBy })}
-                    <Input {id} aria-describedby={describedBy} bind:value={jobLocation} />
-                  {/snippet}
-                </FormField>
-              </div>
-              <div class="flex gap-2">
-                <PeriodDateInput bind:value={jobStart} placeholder="Start" />
-                {#if !jobCurrent}
-                  <PeriodDateInput bind:value={jobEnd} placeholder="End" />
-                {/if}
-              </div>
-              <label class="flex items-center gap-2 text-sm">
-                <input type="checkbox" bind:checked={jobCurrent} class="h-4 w-4" />
-                <span class="text-muted-foreground">I currently work here</span>
-              </label>
-              <div class="flex gap-2">
-                <Button size="sm" disabled={busy || !jobCompany.trim()} onclick={createJob}>Save</Button>
-                <Button size="sm" variant="ghost" onclick={() => (addingJob = false)}>Cancel</Button>
-              </div>
-            </div>
-          {/if}
-
-          <div class="flex flex-col gap-6">
-            {#each jobs as employment (employment.id)}
-              {@render employmentCard(employment)}
-            {/each}
-          </div>
-          {#if jobs.length === 0 && !addingJob}
-            <p class="text-sm text-muted-foreground">Nothing here yet.</p>
-          {/if}
+        <div class="flex flex-col gap-6">
+          {#each jobs as employment (employment.id)}
+            {@render employmentCard(employment)}
+          {/each}
         </div>
-
-        <div class="flex flex-col gap-4">
-          {@render sectionHeader(FolderKanban, 'Projects', 'Add project', () => {
-            addingProject = true;
-            projName = '';
-            projLink = '';
-            projStart = undefined;
-            projEnd = undefined;
-          })}
-
-          {#if addingProject}
-            <div class="flex flex-col gap-2 rounded-lg bg-muted/40 p-3">
-              <p class="text-sm font-medium">New project</p>
-              <FormField label="Name">
-                {#snippet children({ id, describedBy })}
-                  <Input {id} aria-describedby={describedBy} bind:value={projName} />
-                {/snippet}
-              </FormField>
-              <FormField label="Link" hint="Optional">
-                {#snippet children({ id, describedBy })}
-                  <Input {id} aria-describedby={describedBy} bind:value={projLink} placeholder="https://…" />
-                {/snippet}
-              </FormField>
-              <div class="flex gap-2">
-                <PeriodDateInput bind:value={projStart} placeholder="Start" />
-                <PeriodDateInput bind:value={projEnd} placeholder="End" />
-              </div>
-              <div class="flex gap-2">
-                <Button size="sm" disabled={busy || !projName.trim()} onclick={createProject}>Save</Button>
-                <Button size="sm" variant="ghost" onclick={() => (addingProject = false)}>Cancel</Button>
-              </div>
-            </div>
-          {/if}
-
-          <div class="flex flex-col gap-6">
-            {#each projects as employment (employment.id)}
-              {@render employmentCard(employment)}
-            {/each}
-          </div>
-          {#if projects.length === 0 && !addingProject}
-            <p class="text-sm text-muted-foreground">Nothing here yet.</p>
-          {/if}
-        </div>
-
-        {#if bank.unplaced.length > 0}
-          <section class="flex flex-col gap-2">
-            <div class="flex flex-col gap-0.5">
-              <h3 class="text-sm font-semibold text-foreground">Not tied to a role</h3>
-              <p class="text-xs text-muted-foreground">
-                Achievements from chat with no job or project yet. Save one as a project when it belongs to portfolio work.
-              </p>
-            </div>
-            <ul class="flex flex-col gap-1.5">
-              {#each sortNeedsAttentionFirst(bank.unplaced) as atom (atom.id)}
-                <ExperienceAchievementRow
-                  {atom}
-                  selected={selected.includes(atom.id)}
-                  {busy}
-                  {turnActive}
-                  scrollToAtomId={bannerTarget?.employmentId === null ? bannerTarget.atomId : undefined}
-                  onToggleSelect={toggleSelect}
-                  onConfirm={confirmAtom}
-                  onSaveEdit={saveAtomEdit}
-                  onSavePromote={savePromoteToProject}
-                  onRemove={requestRemove}
-                />
-              {/each}
-            </ul>
-          </section>
+        {#if jobs.length === 0 && !addingJob}
+          <p class="text-sm text-muted-foreground">Nothing here yet.</p>
         {/if}
       </div>
-    {/if}
+
+      <div class="flex flex-col gap-4">
+        {@render sectionHeader('project', FolderKanban, 'Projects', 'Add project', () => {
+          addingProject = true;
+          projName = '';
+          projLink = '';
+          projStart = undefined;
+          projEnd = undefined;
+        })}
+
+        {#if addingProject}
+          <NewProjectForm
+            bind:name={projName}
+            bind:link={projLink}
+            bind:start={projStart}
+            bind:end={projEnd}
+            {busy}
+            onSave={createProject}
+            onCancel={() => (addingProject = false)}
+          />
+        {/if}
+
+        <div class="flex flex-col gap-6">
+          {#each projects as employment (employment.id)}
+            {@render employmentCard(employment)}
+          {/each}
+        </div>
+        {#if projects.length === 0 && !addingProject}
+          <p class="text-sm text-muted-foreground">Nothing here yet.</p>
+        {/if}
+      </div>
+
+      {#if bank.unplaced.length > 0}
+        <section class="flex flex-col gap-2">
+          <div class="flex flex-col gap-0.5">
+            <h3
+              id="experience-section-unplaced"
+              tabindex="-1"
+              class="text-sm font-semibold text-foreground focus:outline-none"
+            >
+              Not tied to a role
+            </h3>
+            <p class="text-xs text-muted-foreground">
+              Achievements from chat with no job or project yet. Save one as a project when it belongs to portfolio
+              work.
+            </p>
+          </div>
+          <ul class="flex flex-col gap-1.5">
+            {#each sortNeedsAttentionFirst(bank.unplaced) as atom (atom.id)}
+              <ExperienceAchievementRow
+                {atom}
+                selected={selected.includes(atom.id)}
+                {busy}
+                turnActive={dock.turnActive}
+                scrollToAtomId={bannerTarget?.employmentId === null ? bannerTarget.atomId : undefined}
+                onToggleSelect={toggleSelect}
+                onConfirm={confirmAtom}
+                onSaveEdit={saveAtomEdit}
+                onSavePromote={savePromoteToProject}
+                onRemove={requestRemove}
+              />
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 {#snippet employmentCard(employment: ExperienceEmploymentWithAtoms)}
@@ -774,7 +579,7 @@
     {employment}
     selectedIds={selected}
     {busy}
-    {turnActive}
+    turnActive={dock.turnActive}
     forceExpanded={isBannerTarget}
     scrollToAtomId={isBannerTarget ? bannerTarget?.atomId : undefined}
     onToggleSelect={toggleSelect}
@@ -787,10 +592,21 @@
   />
 {/snippet}
 
-{#snippet sectionHeader(icon: Component<{ class?: string }>, title: string, addLabel: string, onAdd: () => void)}
+{#snippet sectionHeader(
+  kind: 'job' | 'project',
+  icon: Component<{ class?: string }>,
+  title: string,
+  addLabel: string,
+  onAdd: () => void,
+)}
   {@const Icon = icon}
   <div class="flex items-center justify-between gap-2">
-    <h2 class="flex items-center gap-2 text-base font-semibold text-foreground">
+    <!-- Focusable from script only: where focus lands when the last entry under it goes. -->
+    <h2
+      id="experience-section-{kind}"
+      tabindex="-1"
+      class="flex items-center gap-2 text-base font-semibold text-foreground focus:outline-none"
+    >
       <Icon class="size-4.5" />{title}
     </h2>
     <Button
@@ -813,7 +629,7 @@
      It opens the panel rather than navigating: the bank is what the conversation is
      about, and leaving it to reach the agent is what this replaced. -->
 {#snippet interviewEntry()}
-  <Button size="sm" variant="secondary" disabled={turnActive} onclick={() => launchInterview([])}>
-    <Sparkles class="size-3.5" />Tailor your experience
+  <Button size="sm" variant="secondary" disabled={dock.turnActive} onclick={() => dock.launchFor([])}>
+    <Bot class="size-3.5" />Tailor your experience
   </Button>
 {/snippet}

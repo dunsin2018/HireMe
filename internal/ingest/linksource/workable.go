@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/platform/externalid"
-	"github.com/dunsin2018/HireMe/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/platform/externalid"
+	"github.com/strelov1/freehire/internal/platform/htmltext"
+	"github.com/strelov1/freehire/internal/platform/regexp"
 )
 
 // workable resolves Workable-hosted vacancies. Workable is multi-tenant, so a TG link points
@@ -77,7 +77,7 @@ func (w workable) Resolve(ctx context.Context, raw string) (sources.Job, bool, e
 			ExternalID:  externalid.Namespace(account, j.Shortcode),
 			URL:         j.URL,
 			Title:       j.Title,
-			Company:     humanizeBoard(account), // the widget API carries no company name
+			Company:     sources.HumanizeBoard(account), // the widget API carries no company name
 			Location:    joinNonEmpty(j.City, j.State, j.Country),
 			Description: htmltext.Sanitize(j.Description),
 			Remote:      j.Telecommuting,

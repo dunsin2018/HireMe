@@ -5,22 +5,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/engage/emailprefs"
-	"github.com/dunsin2018/HireMe/internal/engage/onboarding"
+	"github.com/strelov1/freehire/internal/engage/emailprefs"
+	"github.com/strelov1/freehire/internal/engage/onboarding"
 )
 
 // The message list is the only thing most people read before deciding to open, and
 // a bare address renders there as "notifications".
-func TestSenderCarriesAHumanName(t *testing.T) {
+func TestSenderCarriesTheTeamName(t *testing.T) {
 	sender := &fakeSender{}
-	m := onboarding.NewMailer(sender, "notifications@hiremetoday.ca", "ilya@example.test", "https://hiremetoday.ca", testLinks())
+	m := onboarding.NewMailer(sender, "team@hiremetoday.ca", "team@hiremetoday.ca", "https://hiremetoday.ca", testLinks())
 	if err := m.Send(context.Background(), onboarding.StepWelcome, 1, "someone@example.com"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if !strings.Contains(sender.sent[0].from, "Ilya") {
-		t.Errorf("From = %q, want a person's name in it", sender.sent[0].from)
+	if !strings.Contains(sender.sent[0].from, "HireMeToday Team") {
+		t.Errorf("From = %q, want the team name in it", sender.sent[0].from)
 	}
-	if !strings.Contains(sender.sent[0].from, "notifications@hiremetoday.ca") {
+	if !strings.Contains(sender.sent[0].from, "team@hiremetoday.ca") {
 		t.Errorf("From = %q, want the sending address preserved", sender.sent[0].from)
 	}
 }

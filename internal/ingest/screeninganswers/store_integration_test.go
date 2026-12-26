@@ -15,9 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/screeninganswers"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/testdb"
+	"github.com/strelov1/freehire/internal/ingest/screeninganswers"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/testdb"
 )
 
 func insertScreeningAnswersIntegrationUser(t *testing.T, pool *pgxpool.Pool, email string) int64 {
@@ -145,6 +145,7 @@ func TestStore_ConcurrentUpdatesForTheSameUserDoNotLoseEachOthersFields(t *testi
 	relocate := true
 	visa := false
 	adult := true
+	consent := true
 	updates := []screeninganswers.Answers{
 		{AuthorizedCountries: []string{"us", "de"}},
 		{VisaSponsorshipNeeded: &visa},
@@ -154,6 +155,7 @@ func TestStore_ConcurrentUpdatesForTheSameUserDoNotLoseEachOthersFields(t *testi
 		{NoticePeriodDays: &days},
 		{WillingToRelocate: &relocate},
 		{Age18OrOlder: &adult},
+		{PrivacyConsent: &consent},
 	}
 
 	// A closed start channel released after every goroutine is parked on it lines up their
@@ -209,5 +211,45 @@ func TestStore_ConcurrentUpdatesForTheSameUserDoNotLoseEachOthersFields(t *testi
 	}
 	if got.Age18OrOlder == nil || *got.Age18OrOlder != adult {
 		t.Errorf("Age18OrOlder = %v, want %v", got.Age18OrOlder, adult)
+	}
+	if got.PrivacyConsent == nil || *got.PrivacyConsent != consent {
+		t.Errorf("PrivacyConsent = %v, want %v", got.PrivacyConsent, consent)
+	}
+}
+
+func TestStore_ClearWithdrawsAnswersOverARealDatabase(t *testing.T) {
+	pool := testdb.Pool(t)
+	queries := db.New(pool)
+	userID := insertScreeningAnswersIntegrationUser(t, pool, "screening-clear@example.test")
+	store := screeninganswers.New(screeninganswers.NewQueriesRepository(queries, pool))
+	ctx := context.Background()
+
+	amount := 120000
+	relocate := true
+	if _, err := store.Update(ctx, userID, screeninganswers.Answers{
+		AuthorizedCountries: []string{"de", "pl"},
+		DesiredSalaryAmount: &amount,
+		WillingToRelocate:   &relocate,
+	}); err != nil {
+		t.Fatalf("first Update: %v", err)
+	}
+
+	if _, err := store.Update(ctx, userID, screeninganswers.Answers{},
+		screeninganswers.FieldAuthorizedCountries, screeninganswers.FieldDesiredSalaryAmount); err != nil {
+		t.Fatalf("clearing Update: %v", err)
+	}
+
+	got, err := store.Get(ctx, userID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if len(got.AuthorizedCountries) != 0 {
+		t.Errorf("AuthorizedCountries = %v, want none", got.AuthorizedCountries)
+	}
+	if got.DesiredSalaryAmount != nil {
+		t.Errorf("DesiredSalaryAmount = %d, want unstated", *got.DesiredSalaryAmount)
+	}
+	if got.WillingToRelocate == nil || !*got.WillingToRelocate {
+		t.Errorf("WillingToRelocate = %v, want true untouched", got.WillingToRelocate)
 	}
 }

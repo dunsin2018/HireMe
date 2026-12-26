@@ -1,7 +1,6 @@
 package search
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -9,9 +8,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // The retired `role` facet was backed by a top-level `roles` array derived here. The
@@ -19,7 +19,7 @@ import (
 // also gone from the JSON, because a rebuild is the only thing that removes it from the
 // live index and a field still marshalled would quietly put it back.
 func TestFromJob_NoLongerCarriesRoles(t *testing.T) {
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Seniority: "senior", Category: "backend", Title: "Senior Backend Engineer"})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Seniority: "senior", Category: "backend", Title: "Senior Backend Engineer"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestFromJob_NoLongerCarriesRoles(t *testing.T) {
 }
 
 func TestFromJob_RoleTypeDerivedButIndexOnly(t *testing.T) {
-	mgr, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Head of Platform Engineering"})
+	mgr, err := FromJob(db.Job{ID: 1, PublicSlug: "s", Title: "Head of Platform Engineering"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -52,7 +52,7 @@ func TestFromJob_RoleTypeDerivedButIndexOnly(t *testing.T) {
 
 	// An unresolved title carries no value — and is still indexed. Empty means "no
 	// marker in the title", never "individual contributor".
-	ic, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", Title: "Backend Engineer"})
+	ic, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", Title: "Backend Engineer"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -86,36 +86,33 @@ func TestFromJob_RoleTypeDerivedButIndexOnly(t *testing.T) {
 	}
 }
 
-func TestCategoryUnresolved(t *testing.T) {
-	tests := []struct {
+// A posting no category resolved carries the residual "other" bucket (#4412); a resolved
+// category is never overwritten.
+func TestFromJobDefaultsCategoryToOther(t *testing.T) {
+	for _, tt := range []struct {
 		name string
 		job  db.Job
-		want bool
+		want string
 	}{
-		{"dict resolved category wins regardless of enrichment", db.Job{Category: "backend"}, false},
-		{"dict empty, no enrichment at all", db.Job{}, true},
-		{"dict empty, enrichment present but no category", db.Job{Enrichment: []byte(`{"summary":"x"}`)}, true},
-		{"dict empty, LLM also says other", db.Job{Enrichment: []byte(`{"category":"other"}`)}, true},
-		{"dict empty, LLM found a real category", db.Job{Enrichment: []byte(`{"category":"hardware"}`)}, false},
-		{"dict empty, malformed enrichment JSON", db.Job{Enrichment: []byte(`not json`)}, true},
-		{"dict empty, no enrichment, is_tech unknown", db.Job{IsTech: pgtype.Bool{}}, true},
-		{"dict empty, no enrichment, is_tech false", db.Job{IsTech: pgtype.Bool{Valid: true, Bool: false}}, true},
-		{"dict empty, no enrichment, is_tech true → confirmed technical, stays searchable", db.Job{IsTech: pgtype.Bool{Valid: true, Bool: true}}, false},
-		{"dict empty, LLM also says other, is_tech true → still stays searchable", db.Job{Enrichment: []byte(`{"category":"other"}`), IsTech: pgtype.Bool{Valid: true, Bool: true}}, false},
-		{"dict resolved category wins even with is_tech false", db.Job{Category: "backend", IsTech: pgtype.Bool{Valid: true, Bool: false}}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := CategoryUnresolved(tt.job); got != tt.want {
-				t.Errorf("CategoryUnresolved(%+v) = %v, want %v", tt.job, got, tt.want)
-			}
-		})
+		{"resolved", db.Job{Category: "skilled_trades"}, "skilled_trades"},
+		{"unresolved", db.Job{}, "other"},
+		{"LLM said other", db.Job{Enrichment: []byte(`{"category":"other"}`)}, "other"},
+		{"LLM category, empty column", db.Job{Enrichment: []byte(`{"category":"logistics"}`)}, "logistics"},
+		{"tech, no category", db.Job{IsTech: pgtype.Bool{Valid: true, Bool: true}}, "other"},
+	} {
+		doc, err := FromJob(tt.job, "")
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		if got := doc.Enrichment.Category; got != tt.want {
+			t.Errorf("%s: category = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }
 
 // A posting with no body is not a listing anyone can act on, so it stays out of the index.
 // Whitespace-only counts as empty — a source that serves "<p> </p>" has published nothing,
-// and sanitizing leaves the markup behind. hireme#1866.
+// and sanitizing leaves the markup behind. HireMe#1866.
 func TestDescriptionMissing(t *testing.T) {
 	tests := []struct {
 		name string
@@ -143,11 +140,11 @@ func TestMergeClosureGeography_WidensSearchableRowFacets(t *testing.T) {
 		Regions:   []string{"eu"},
 		Cities:    []string{"Düsseldorf"},
 	}}
-	doc.MergeClosureGeography(
-		[]string{"at", "de", "pl"},
-		[]string{"eu"},
-		[]string{"Kraków", "Wien", "Düsseldorf"},
-	)
+	doc.MergeClosureGeography(jobview.ClosureGeo{
+		Countries: []string{"at", "de", "pl"},
+		Regions:   []string{"eu"},
+		Cities:    []string{"Kraków", "Wien", "Düsseldorf"},
+	})
 	if got, want := doc.Countries, []string{"at", "de", "pl"}; !slices.Equal(got, want) {
 		t.Errorf("countries = %v, want sorted union %v", got, want)
 	}
@@ -164,7 +161,7 @@ func TestMergeClosureGeography_EmptyClosureLeavesFacetsUnchanged(t *testing.T) {
 		Countries: []string{"de"},
 		Cities:    []string{"Düsseldorf"},
 	}}
-	doc.MergeClosureGeography(nil, nil, nil)
+	doc.MergeClosureGeography(jobview.ClosureGeo{})
 	if got, want := doc.Countries, []string{"de"}; !slices.Equal(got, want) {
 		t.Errorf("countries = %v, want unchanged %v", got, want)
 	}
@@ -177,7 +174,8 @@ func TestFromJob_AIArchetypeDerivedButIndexOnly(t *testing.T) {
 	doc, err := FromJob(db.Job{
 		ID: 1, PublicSlug: "s", Category: "ai_engineering",
 		Skills: []string{"rag", "langchain", "langgraph", "vector-databases"},
-	})
+	}, "")
+
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -189,7 +187,8 @@ func TestFromJob_AIArchetypeDerivedButIndexOnly(t *testing.T) {
 	nonAI, err := FromJob(db.Job{
 		ID: 2, PublicSlug: "s2", Category: "backend",
 		Skills: []string{"rag", "langchain", "langgraph", "vector-databases"},
-	})
+	}, "")
+
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -228,7 +227,7 @@ func TestFromJob_DocumentFlattensIDAndViewToTopLevelJSON(t *testing.T) {
 	// and the embedded jobview.Job must flatten (no nesting) so its fields are
 	// the searchable attributes. A json tag on the embedded field would break
 	// this. Enrichment itself stays a nested object (filtered via dot paths).
-	doc, err := FromJob(db.Job{ID: 42, Title: "Go Dev", PublicSlug: "go-dev-acme-x"})
+	doc, err := FromJob(db.Job{ID: 42, Title: "Go Dev", PublicSlug: "go-dev-acme-x"}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -259,7 +258,7 @@ func TestFromJob_PostedTSIsEffectiveDateEpoch(t *testing.T) {
 	created := pgtype.Timestamptz{Time: time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC), Valid: true}
 	past := pgtype.Timestamptz{Time: time.Date(2026, 6, 10, 9, 0, 0, 0, time.UTC), Valid: true}
 
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", CreatedAt: created, PostedAt: past})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", CreatedAt: created, PostedAt: past}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -268,7 +267,7 @@ func TestFromJob_PostedTSIsEffectiveDateEpoch(t *testing.T) {
 	}
 
 	future := pgtype.Timestamptz{Time: time.Now().Add(48 * time.Hour), Valid: true}
-	docFuture, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", CreatedAt: created, PostedAt: future})
+	docFuture, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", CreatedAt: created, PostedAt: future}, "")
 	if err != nil {
 		t.Fatalf("FromJob future: %v", err)
 	}
@@ -308,7 +307,7 @@ func TestFromJob_CreatedTSIsFirstSeenEpoch(t *testing.T) {
 	// whose source restates its date as today. posted_ts follows the source; created_ts
 	// must not.
 	rewritten := pgtype.Timestamptz{Time: time.Date(2026, 8, 29, 8, 0, 0, 0, time.UTC), Valid: true}
-	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", CreatedAt: created, PostedAt: rewritten})
+	doc, err := FromJob(db.Job{ID: 1, PublicSlug: "s", CreatedAt: created, PostedAt: rewritten}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -321,7 +320,7 @@ func TestFromJob_CreatedTSIsFirstSeenEpoch(t *testing.T) {
 
 	// An undated source: posted_ts falls back to created_at, so the two agree. That is
 	// not a bug to guard against — it is the same instant, honestly reported twice.
-	docUndated, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", CreatedAt: created})
+	docUndated, err := FromJob(db.Job{ID: 2, PublicSlug: "s2", CreatedAt: created}, "")
 	if err != nil {
 		t.Fatalf("FromJob undated: %v", err)
 	}
@@ -356,7 +355,7 @@ func TestFromJob_CapsIndexedDescription(t *testing.T) {
 	// serves the full text from Postgres. A long description is trimmed to at most
 	// maxIndexedDescriptionRunes runes; a short one is left verbatim.
 	long := strings.Repeat("alpha beta ", 600) // ~6000 runes
-	doc, err := FromJob(db.Job{ID: 1, Title: "Go Dev", Description: long})
+	doc, err := FromJob(db.Job{ID: 1, Title: "Go Dev", Description: long}, "")
 	if err != nil {
 		t.Fatalf("FromJob: %v", err)
 	}
@@ -368,11 +367,88 @@ func TestFromJob_CapsIndexedDescription(t *testing.T) {
 	}
 
 	short := "Build backend services in Go."
-	docShort, err := FromJob(db.Job{ID: 2, Title: "Go Dev", Description: short})
+	docShort, err := FromJob(db.Job{ID: 2, Title: "Go Dev", Description: short}, "")
 	if err != nil {
 		t.Fatalf("FromJob short: %v", err)
 	}
 	if docShort.Description != short {
 		t.Errorf("short description altered: got %q, want %q", docShort.Description, short)
+	}
+}
+
+func TestMergeClosureGeographyWidensMetros(t *testing.T) {
+	d := JobDocument{}
+	d.Metros = []string{"Sacramento (US)"}
+	d.MergeClosureGeography(jobview.ClosureGeo{Metros: []string{"Detroit (US)", "Sacramento (US)"}})
+	if !slices.Equal(d.Metros, []string{"Detroit (US)", "Sacramento (US)"}) {
+		t.Errorf("Metros = %v", d.Metros)
+	}
+}
+
+func TestFromJob_DuplicateStatusIsInternal(t *testing.T) {
+	for _, duplicate := range []bool{false, true} {
+		row := db.Job{ID: 42, Title: "Engineer", PublicSlug: "engineer", DuplicateOf: pgtype.Int8{Int64: 7, Valid: duplicate}}
+		doc, err := FromJob(row, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := fields["is_duplicate"].(bool); got != duplicate {
+			t.Errorf("duplicate=%t: indexed marker=%v", duplicate, fields["is_duplicate"])
+		}
+		public, err := json.Marshal(doc.Job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(public), "is_duplicate") {
+			t.Fatal("internal duplicate marker leaked into public job")
+		}
+	}
+}
+
+// The archetype follows the category the document publishes: a posting the model filed under
+// an AI category, with an empty dictionary column, still gets its archetype (#4412).
+func TestFromJobDerivesArchetypeFromThePublishedCategory(t *testing.T) {
+	doc, err := FromJob(db.Job{
+		Skills:     []string{"pytorch", "tensorflow"},
+		Enrichment: []byte(`{"category":"ai_engineering"}`),
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.AIArchetype != "ml_trainer_researcher" {
+		t.Errorf("archetype = %q, want ml_trainer_researcher", doc.AIArchetype)
+	}
+}
+
+func TestFromJob_SearchesPlainTextDescription(t *testing.T) {
+	// q matches description_text: the description's text without markup, so tag names are not
+	// indexed as words and the cap is spent on prose. The displayed description keeps its HTML.
+	html := "<ul><li><b>Zapier</b> &amp; Make</li></ul><p>" + strings.Repeat("alpha beta ", 400) + "</p>"
+	doc, err := FromJob(db.Job{ID: 1, Title: "Ops", Description: html}, "")
+	if err != nil {
+		t.Fatalf("FromJob: %v", err)
+	}
+	if !strings.HasPrefix(doc.DescriptionText, "Zapier & Make\nalpha beta") {
+		t.Errorf("description_text = %.40q, want plain text without markup", doc.DescriptionText)
+	}
+	if strings.ContainsAny(doc.DescriptionText, "<>") {
+		t.Errorf("description_text keeps markup: %.80q", doc.DescriptionText)
+	}
+	if n := utf8.RuneCountInString(doc.DescriptionText); n > maxSearchedDescriptionRunes || n < maxSearchedDescriptionRunes-20 {
+		t.Errorf("description_text = %d runes, want just under %d", n, maxSearchedDescriptionRunes)
+	}
+	if !strings.HasPrefix(doc.Description, "<ul><li><b>Zapier</b>") {
+		t.Errorf("displayed description lost its HTML: %.40q", doc.Description)
+	}
+	if got := facetSettings().SearchableAttributes; !slices.Contains(got, descriptionTextField) || slices.Contains(got, "description") {
+		t.Errorf("searchable attributes = %v, want description_text in place of description", got)
 	}
 }

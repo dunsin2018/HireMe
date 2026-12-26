@@ -21,7 +21,7 @@ func TestParseMessage(t *testing.T) {
           {"mimeType":"text/html","body":{"data":%q}}
         ]
       }
-    }`, enc("Hello, Jane"), enc("<p>Hi</p>"))
+    }`, enc("Hello, Ilya"), enc("<p>Hi</p>"))
 
 	m, err := parseMessage([]byte(raw))
 	if err != nil {
@@ -36,7 +36,7 @@ func TestParseMessage(t *testing.T) {
 	if m.Subject != "Thank you for applying" {
 		t.Errorf("subject = %q", m.Subject)
 	}
-	if m.BodyText != "Hello, Jane" || m.BodyHTML != "<p>Hi</p>" {
+	if m.BodyText != "Hello, Ilya" || m.BodyHTML != "<p>Hi</p>" {
 		t.Errorf("bodies = %q / %q", m.BodyText, m.BodyHTML)
 	}
 	if m.ReceivedAt.Unix() != 1_700_000_000 {

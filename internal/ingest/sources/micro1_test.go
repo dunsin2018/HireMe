@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/dict/skilltag"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
 )
 
 // micro1Fake serves the sitemap fixture for GetXML and one parsed post page for any GetHTML
@@ -112,38 +112,19 @@ func TestMicro1PostID(t *testing.T) {
 	cases := map[string]string{
 		"https://jobs.micro1.ai/post/dcb37b06-8e05-434d-ac22-372a4c04cefc":  "dcb37b06-8e05-434d-ac22-372a4c04cefc",
 		"https://jobs.micro1.ai/post/416f4a44-95ff-455f-ab01-fa318a30dda8/": "416f4a44-95ff-455f-ab01-fa318a30dda8",
-		"https://jobs.micro1.ai":                                                 "", // board root
-		"https://jobs.micro1.ai/":                                                "",
-		"https://jobs.micro1.ai/post/not-a-uuid":                                 "",
+
+		"https://jobs.micro1.ai":                 "", // board root
+		"https://jobs.micro1.ai/":                "",
+		"https://jobs.micro1.ai/post/not-a-uuid": "",
+
 		"https://jobs.micro1.ai/post/dcb37b06-8e05-434d-ac22-372a4c04cefc/apply": "", // deeper path
-		"https://www.micro1.ai/jobs":                                             "", // wrong host
+
+		"https://www.micro1.ai/jobs": "", // wrong host
 	}
 	for u, want := range cases {
 		if got := micro1PostID(u); got != want {
 			t.Errorf("micro1PostID(%q) = %q, want %q", u, got, want)
 		}
-	}
-}
-
-func TestMicro1Provider(t *testing.T) {
-	if got := NewMicro1(nil, "").Provider(); got != "micro1" {
-		t.Errorf("Provider() = %q, want %q", got, "micro1")
-	}
-}
-
-func TestMicro1IsBoardless(t *testing.T) {
-	if _, ok := NewMicro1(nil, "").(boardless); !ok {
-		t.Error("micro1 adapter must be boardless (single-company, fixed host)")
-	}
-}
-
-func TestMicro1RegisteredInAllAndBoardless(t *testing.T) {
-	s, ok := All(nil)["micro1"]
-	if !ok {
-		t.Fatal(`All(nil)["micro1"] missing`)
-	}
-	if _, isBoardless := s.(boardless); !isBoardless {
-		t.Error("micro1 should be boardless (single company, no board id)")
 	}
 }
 
@@ -238,11 +219,10 @@ func TestMicro1ApplyURLCarriesTheReferralCode(t *testing.T) {
 	m := micro1{referral: micro1TestReferralCode}
 	got := m.applyURL("https://jobs.micro1.ai/post/5b80dfdc-b737-4626-99f2-50baf207b94e")
 
-	// micro1's own share shape: the posting id moved onto the referral host, code on the query.
-	// The two hosts share one posting-id space, so the id carries across unchanged.
-	want := "https://req.micro1.ai/post/5b80dfdc-b737-4626-99f2-50baf207b94e" +
+	// micro1's own share shape: the canonical posting with the code and campaign tags on the query.
+	want := "https://jobs.micro1.ai/post/5b80dfdc-b737-4626-99f2-50baf207b94e" +
 		"?referralCode=" + micro1TestReferralCode +
-		"&utm_campaign=data_referral&utm_medium=share&utm_source=referral"
+		"&utm_campaign=job_referral&utm_medium=share&utm_source=referral"
 	if got != want {
 		t.Errorf("applyURL() = %q, want %q", got, want)
 	}

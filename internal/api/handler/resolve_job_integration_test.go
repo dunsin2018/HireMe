@@ -10,7 +10,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,14 +19,15 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"golang.org/x/net/html"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/ingest/contribution"
-	"github.com/dunsin2018/HireMe/internal/ingest/linkimport"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
-	"github.com/dunsin2018/HireMe/internal/job/jobhash"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/ingest/contribution"
+	"github.com/strelov1/freehire/internal/ingest/linkimport"
+	"github.com/strelov1/freehire/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/job/jobhash"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // vacancyPage carries the schema.org block the generic resolver reads; aboutPage does not.
@@ -193,7 +193,7 @@ func TestResolveJobEndpoint(t *testing.T) {
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
 	keyAuth := auth.RequireAuthOrKey(iss, testVersions, apiKeys{queries})
-	app.Post("/api/v1/jobs/resolve", keyAuth, h.ResolveJob)
+	app.Post("/api/v1/jobs/resolve", keyAuth, newContract(contractHandlers{contributionHandlers: h}))
 
 	resolve := func(t *testing.T, url string, withCookie bool) (*http.Response, resolveReply) {
 		t.Helper()

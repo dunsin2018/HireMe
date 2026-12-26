@@ -25,9 +25,14 @@ WHERE id = $1;
 -- migrations 0135 and 0141 — so clearing a column here says "Stripe confers nothing", never
 -- "this account is not Pro". The account may hold a store subscription or a manual grant,
 -- and before 0135 this write would have revoked either without a trace.
+--
+-- The API product's two columns (migration 0184) ride the same statement: they come from the
+-- same re-read of the same customer, and two writes would let a reader see one half of it.
 UPDATE users
 SET pro_until_stripe = sqlc.narg(pro_until),
-    ultra_until_stripe = sqlc.narg(ultra_until)
+    ultra_until_stripe = sqlc.narg(ultra_until),
+    api_until_stripe = sqlc.narg(api_until),
+    api_data_until_stripe = sqlc.narg(api_data_until)
 WHERE id = sqlc.arg(id);
 
 -- name: SetRevenueCatEntitlement :exec
@@ -227,9 +232,9 @@ WHERE c.user_id = sqlc.arg(user_id)
   AND c.agent_session_id = ANY(sqlc.arg(session_ids)::text[]);
 
 -- name: DeleteUsageForUser :exec
--- Erase one user's consumption ledger. Account deletion calls this alongside the counter
--- delete; the foreign keys cascade, but deletion states what it erases explicitly rather
--- than relying on a constraint to mean it.
+-- Erase one user's consumption ledger. Account deletion does NOT call this: usage_ledger
+-- cascades on users (0121), so DeleteUser already erases it, and me_delete's integration
+-- test asserts that. These two exist so the plan's own tests can prove the tables empty.
 DELETE FROM usage_ledger WHERE user_id = $1;
 
 -- name: DeleteUsageDailyForUser :exec
@@ -275,3 +280,11 @@ UPDATE users
 SET pro_welcome_sent_at = now()
 WHERE id = sqlc.arg(id)
   AND pro_welcome_sent_at IS NULL;
+
+-- name: SumUsageDayForFeature :one
+-- Everything every account used of one feature on one day, for a global ceiling on a feature
+-- whose cost is not borne by a subscription.
+SELECT coalesce(sum(used), 0)::bigint
+FROM usage_daily
+WHERE feature = sqlc.arg(feature)::text
+  AND day = sqlc.arg(day);

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Card, Skeleton } from 'hireme-design-system';
+  import { Card, Skeleton } from 'HireMe-design-system';
   import { HIRE_ORIGIN } from '../../lib/auth';
-  import { companyLogoUrl } from '../../lib/hireme';
+  import { companyLogoUrl } from '../../lib/HireMe';
   import { loadJob } from '../../lib/assistant/jobCache';
   import type { DeckEntry } from '../../lib/assistant/deck';
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -55,6 +56,10 @@ type SystemdLauncher struct {
 	EnvFile      string
 	// RunAs is the unprivileged account the crawl drops to.
 	RunAs string
+	// Slice, when set, places every run in that systemd slice, so a CPU quota on the slice
+	// bounds scheduler runs together with the static per-provider units. Empty keeps the
+	// systemd default (system.slice), where no slice-level quota reaches them.
+	Slice string
 
 	// exec is the seam the tests use. nil means really run the command.
 	exec func(ctx context.Context, name string, args ...string) error
@@ -94,6 +99,7 @@ func (l SystemdLauncher) Launch(ctx context.Context, run Run) error {
 	// normal case and `systemctl reset-failed` answering non-zero for it means nothing.
 	_ = l.execute(ctx, "systemctl", "reset-failed", unit)
 
+	timeoutSec := strconv.Itoa(int(run.RunTimeout.Seconds()))
 	args := []string{
 		// systemd-run waits for the START JOB to complete, and for Type=oneshot that job
 		// completes only when ExecStart has EXITED — so without this flag one launch
@@ -106,22 +112,37 @@ func (l SystemdLauncher) Launch(ctx context.Context, run Run) error {
 		// these units are transient (see the type's own comment).
 		"--no-block",
 		"--unit=" + unit,
-		"--description=hireme ingest " + run.Provider + " " + shardLabel(run),
+		"--description=HireMeToday ingest " + run.Provider + " " + shardLabel(run),
 		// Deliberately NOT --collect. systemd already garbage-collects a SUCCESSFUL
 		// transient unit; --collect would collect failed ones too, erasing the exit code
 		// before Finished could read it and making "it succeeded" and "it failed" the same
 		// answer. A failed unit's name is freed by reset-failed in Finished instead.
 		"--property=Type=oneshot",
-		"--property=TimeoutStartSec=" + strconv.Itoa(int(run.RunTimeout.Seconds())),
+		"--property=TimeoutStartSec=" + timeoutSec,
+		// The same number, told to the run itself: a process cannot read its own unit's
+		// TimeoutStartSec, and cmd/ingest stops its crawl a reserve short of it so the stale
+		// sweep after the crawl still runs (cmd/ingest runBudget). One value feeds both, so
+		// the deadline the run plans for is the one systemd enforces.
+		"--setenv=INGEST_RUN_TIMEOUT_SECONDS=" + timeoutSec,
 		// The weights the per-provider units carried: a crawl yields to the API.
 		"--property=CPUWeight=40",
 		"--property=IOWeight=40",
 		"--property=WorkingDirectory=" + l.WorkingDir,
 		"--property=EnvironmentFile=" + l.EnvFile,
+		// Then the provider's OWN file, whose values win over the shared one's: the only
+		// place a knob that must be enabled one provider at a time can live, since every run
+		// reads the shared file (BODY_REFRESH_DAYS is the case — on for all, it would re-read
+		// the whole fleet's bodies against the host's bottleneck). The "-" makes a missing
+		// file not an error, so a provider without one launches exactly as before. The key
+		// was validated above, which is what makes it safe inside a path. The shared file may
+		// itself be optional ("-/path"); its marker is not part of the directory.
+		"--property=EnvironmentFile=-" + filepath.Join(filepath.Dir(strings.TrimPrefix(l.EnvFile, "-")), "ingest-env", run.Provider+".env"),
 		"--uid=" + l.RunAs,
-		l.IngestBinary,
-		run.Provider,
 	}
+	if l.Slice != "" {
+		args = append(args, "--slice="+l.Slice)
+	}
+	args = append(args, l.IngestBinary, run.Provider)
 	if run.Shards > 1 {
 		// An unsharded provider gets NO selector rather than --shard=1/1: cmd/ingest
 		// already reads a missing selector as "crawl everything", and two spellings of
@@ -203,9 +224,12 @@ func (l SystemdLauncher) execute(ctx context.Context, name string, args ...strin
 }
 
 // unitName is derived from the same provider string that selects the boards, which is the
-// structural form of the habr_career fix: there is no second spelling left to drift.
+// structural form of the habr_career fix: there is no second spelling left to drift. The
+// shard suffix comes from run.Shards, the count the run was CLAIMED with. Launch and
+// Finished must name one run the same way: a count recomputed between them would look a
+// running crawl up under a unit that never existed.
 func (l SystemdLauncher) unitName(run Run) string {
-	name := "hireme-ingest-run-" + run.Provider
+	name := "HireMe-ingest-run-" + run.Provider
 	if run.Shards > 1 {
 		name += "-" + strconv.Itoa(run.Shard)
 	}

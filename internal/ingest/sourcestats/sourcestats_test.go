@@ -1,10 +1,11 @@
 package sourcestats
 
 import (
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 var measuredAt = time.Date(2026, 9, 16, 4, 0, 0, 0, time.UTC)
@@ -68,7 +69,7 @@ func TestRowsKeepsASourceThatHasGoneQuiet(t *testing.T) {
 	// the registry nor the scan. Without the previous snapshot in the union it disappears
 	// from the page the moment its last posting closes, which is the same silent drop the
 	// union exists to prevent, one closure later.
-	previous := []db.SourceStat{
+	previous := []db.ListSourceStatsRow{
 		{Source: "greenhouse", OpenJobs: 10},
 		{Source: "telegram", OpenJobs: 3},
 	}
@@ -154,5 +155,50 @@ func TestRowsIsOrderedBySource(t *testing.T) {
 		if order[i] != want[i] {
 			t.Fatalf("order = %v, want %v", order, want)
 		}
+	}
+}
+
+func TestRowsCarriesTheQualityCounts(t *testing.T) {
+	// Distinct values, so a count wired to the wrong column lands on the wrong number.
+	agg := []db.AggregateOpenJobsBySourceRow{{
+		Source: "greenhouse", OpenJobs: 100,
+		MissingWorkModeJobs: 1, MissingGeoJobs: 2, MissingCompanyJobs: 3, Unseen7dJobs: 4, PostedOver60dJobs: 5,
+	}}
+
+	got := bySource(Rows([]string{"greenhouse"}, agg, nil, Unmeasured(), measuredAt))["greenhouse"]
+
+	if got.MissingWorkModeJobs != 1 || got.MissingGeoJobs != 2 || got.MissingCompanyJobs != 3 ||
+		got.Unseen7dJobs != 4 || got.PostedOver60dJobs != 5 {
+		t.Errorf("quality counts not carried through: %+v", got)
+	}
+}
+
+// Only a source that lists every live posting within a week has gone wrong when one goes unseen for
+// longer: one with a wider window, or with none (telegram, a newest-only feed), has not.
+func TestDropExpectedUnseenKeepsOnlyWeeklySources(t *testing.T) {
+	agg := []db.AggregateOpenJobsBySourceRow{
+		{Source: "greenhouse", OpenJobs: 10, Unseen7dJobs: 4},
+		{Source: "dice", OpenJobs: 10, Unseen7dJobs: 5},
+		{Source: "telegram", OpenJobs: 10, Unseen7dJobs: 6},
+	}
+
+	DropExpectedUnseen(agg, map[string]time.Duration{"greenhouse": UnseenAge, "dice": 31 * 24 * time.Hour})
+
+	want := []int64{4, 0, 0}
+	for i, r := range agg {
+		if r.Unseen7dJobs != want[i] || r.OpenJobs != 10 {
+			t.Errorf("%s = %+v, want %d unseen of 10 open", r.Source, r, want[i])
+		}
+	}
+}
+
+// /sources lists one entry per source family, so WhatJobs' per-country adapters fold into
+// one whether the registry or the snapshot names them, and a source only the snapshot
+// knows is listed too.
+func TestListedFoldsFamiliesAndAddsSnapshotSources(t *testing.T) {
+	got := Listed([]string{"greenhouse", "whatjobs-de", "whatjobs-at"}, []string{"whatjobs-au", "telegram", "greenhouse"})
+
+	if want := []string{"greenhouse", "telegram", "whatjobs"}; !slices.Equal(got, want) {
+		t.Errorf("Listed = %v, want %v", got, want)
 	}
 }

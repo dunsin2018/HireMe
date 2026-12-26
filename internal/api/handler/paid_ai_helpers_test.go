@@ -3,7 +3,7 @@ package handler
 import (
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/ai/plan"
 )
 
 // markPaidAI stands in for the paid-AI gate in a test that is about something else — a

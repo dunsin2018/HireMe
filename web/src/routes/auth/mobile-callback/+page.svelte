@@ -3,7 +3,7 @@
 
   // Where the mobile v2 OAuth handshake lands. On a phone with the app
   // installed the universal link never reaches this page — iOS and Android hand
-  // the URL straight to hireme-mobile, which exchanges the code with the PKCE
+  // the URL straight to HireMe-mobile, which exchanges the code with the PKCE
   // verifier it alone holds. Reaching the page therefore means the app could not
   // take the link: a desktop browser, or a device without the app.
   //
@@ -14,21 +14,19 @@
 </script>
 
 <svelte:head>
-  <title>Return to the app · hireme</title>
+  <title>Return to the app · HireMeToday</title>
   <meta name="robots" content="noindex" />
 </svelte:head>
 
 <div class="mx-auto max-w-md py-16 text-center">
   {#if failed}
     <h1 class="text-lg font-semibold">Sign-in did not complete</h1>
-    <p class="mt-2 text-sm text-muted-foreground">
-      Open the hireme app and try signing in again.
-    </p>
+    <p class="mt-2 text-sm text-muted-foreground">Open the HireMeToday app and try signing in again.</p>
   {:else}
     <h1 class="text-lg font-semibold">Finishing sign-in…</h1>
     <p class="mt-2 text-sm text-muted-foreground">
-      If this page stays open, the hireme app is not installed on this device.
-      Sign-in has to finish in the app — open it and try again.
+      If this page stays open, the HireMeToday app is not installed on this device. Sign-in has to finish in the app — open
+      it and try again.
     </p>
   {/if}
 </div>

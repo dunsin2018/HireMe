@@ -1,49 +1,31 @@
 package handler
 
 import (
+	"context"
 	"errors"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/api/ratelimit"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
-	"github.com/dunsin2018/HireMe/internal/search/searchintent"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/api/apigen"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/search/searchintent"
 )
 
-// searchIntentsPerHour bounds how many interpretations one caller may run per hour.
+// intentHandlers serves the search-interpretation endpoint. It is transport only: it reads
+// the caller, builds the request, binds the model client to that caller's own gateway
+// credential, and renders what internal/search/searchintent returns. Every decision about
+// what a description means lives there.
 //
-// Each one is a model call on their own gateway credential, and the refine round makes
-// a second. The number is set well above deliberate use — describing a search, refining
-// it twice and starting over is a handful of calls, and someone genuinely exploring
-// might do that a dozen times in a sitting — while still bounding a script pointed at
-// the endpoint. It is not a credit budget: this spends tokens, not AI credits.
-const searchIntentsPerHour = 40
-
-// searchIntentLimiter throttles the interpretation endpoint per authenticated caller.
-// Keyed on the user, not the address, for the reason matchAnalysisLimiter gives: the
-// caller is already authenticated, and an IP key is lifted by any rotating proxy pool.
-// Mounted after the auth middleware so the id is resolved.
-func searchIntentLimiter(throttler ratelimit.Throttler) fiber.Handler {
-	return ratelimit.Middleware(throttler, ratelimit.KeyByUserOrIP("searchintent"), searchIntentsPerHour, time.Hour)
-}
-
-// intentHandlers serves the search-interpretation endpoint. It is transport only: it
-// reads the caller, builds the request, binds the model client to that caller's own
-// gateway credential, and renders what internal/search/searchintent returns. Every decision
-// about what a description means lives there, where it is testable without a server.
+// It reads NO profile, deliberately: "Apply my profile" (filtersFromProfile in
+// web/src/lib/facetModel.ts) already maps a profile to filters client-side, and a second
+// implementation here would diverge and spend a model call to do worse.
 //
-// It reads NO profile, deliberately. Turning a saved profile into filters is already a
-// feature — "Apply my profile", filtersFromProfile in web/src/lib/facetModel.ts — and it
-// is a pure client-side mapping because a profile is already written in the filter's own
-// vocabulary. A second implementation here would be a diverging copy of rules that one
-// place already gets right (the base-location gate, the include-wins overlap rule), and
-// would spend a model call to do worse.
-//
-// The model client arrives ONLY through llm: the interpreter is built per request from
-// the caller's own bound client. Holding a second, service-credential interpreter
-// beside it would be two sources of one dependency, free to disagree about whether the
-// feature is configured at all.
+// The model client arrives ONLY through llm, built per request (the caller's bound client
+// when signed in, that field's service client when not). A second, service-credential
+// interpreter beside it could disagree about whether the feature is configured.
 type intentHandlers struct {
 	llm llmBinding
 }
@@ -52,20 +34,15 @@ func newIntentHandlers(llm llmBinding) *intentHandlers {
 	return &intentHandlers{llm: llm}
 }
 
-func (h *intentHandlers) register(api fiber.Router, mw middleware) {
-	// Cookie only. This is a browser surface, and keeping it there means the model
-	// spend is attached to an interactive session, where a per-user limiter means
-	// something. An integration that wants filters has the documented facet vocabulary
-	// and /agent/jobs/search; widening this later is additive.
-	api.Post("/search/interpret", mw.cookie, searchIntentLimiter(mw.throttler), mw.paidAI(unmeteredAI), h.InterpretSearch)
-}
-
-// interpretRequest is what the dialog posts: a description, optionally refining a
-// result the caller is already looking at.
-type interpretRequest struct {
-	Text string `json:"text"`
-	// Previous is the result being refined, echoed back from a prior response.
-	Previous *interpretResult `json:"previous"`
+func (h *intentHandlers) register(api fiber.Router, mw middleware, contract fiber.Handler) {
+	// Optional session: open to signed-out visitors, since the AI search is how a visitor
+	// first finds the catalogue. A signed-in caller uses their own credential and per-user
+	// budget; a guest is answered on the service credential. An integration that wants filters
+	// still has the documented facet vocabulary and /agent/jobs/search.
+	//
+	// Deliberately NOT behind mw.paidAI: the interpretation is one of the model calls every
+	// account gets (plan.WithFreeAI, marked in the handler), a short call on a cheap model.
+	api.Post("/search/interpret", mw.optional, refuseEncodedGuestBody, contract)
 }
 
 // interpretResult is the wire shape of one interpretation. It round-trips: the dialog
@@ -120,44 +97,73 @@ func (v interpretResult) result() searchintent.Result {
 	}
 }
 
-// InterpretSearch turns a written description of a job search into filter values.
-// Cookie-authenticated: this is a browser surface, and an integration that wants
-// filters has the documented facet vocabulary and /agent/jobs/search.
+// InterpretSearch turns a written description of a job search into filter values. Open to
+// signed-in and signed-out callers alike (see register).
 //
-// Response: {"data": {...}}. A result that resolved nothing is a 200 carrying
-// empty:true, not an error — the request was fine, the description was not usable.
-func (h *intentHandlers) InterpretSearch(c *fiber.Ctx) error {
-	userID, err := requireUserID(c)
-	if err != nil {
-		return err
+// Response: {"data": {...}}. A result that resolved nothing is a 200 carrying empty:true,
+// not an error: the request was fine, the description was not usable.
+func (h *intentHandlers) InterpretSearch(ctx context.Context, body *apigen.SearchIntentRequest) (*apigen.InterpretSearchOK, error) {
+	userID, signedIn := auth.UserIDFromContext(ctx)
+	// The previous result travels as raw JSON and is decoded here, so a malformed one is
+	// the same "invalid request body" a malformed request always was.
+	var previous *interpretResult
+	if len(body.Previous) > 0 {
+		if err := json.Unmarshal(body.Previous, &previous); err != nil {
+			return nil, fiber.NewError(fiber.StatusBadRequest, "invalid request body")
+		}
 	}
-	var in interpretRequest
-	if err := c.BodyParser(&in); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
-	}
-	if len([]rune(in.Text)) > searchintent.MaxTextRunes {
-		return fiber.NewError(fiber.StatusBadRequest, "description is too long")
-	}
-
-	req := searchintent.Request{Text: in.Text}
-	if in.Previous != nil {
-		previous := in.Previous.result()
-		req.Previous = &previous
+	text := body.Text.Value
+	if len([]rune(text)) > searchintent.MaxTextRunes {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "description is too long")
 	}
 
-	model, err := h.llm.bind(c.UserContext(), userID, llm.Feature(tagSearchIntent))
+	req := searchintent.Request{Text: text}
+	if previous != nil {
+		prev := previous.result()
+		req.Previous = &prev
+	}
+
+	model, err := h.model(ctx, userID, signedIn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	interpreter := searchintent.NewInterpreter(model)
-	res, err := interpreter.Interpret(c.Context(), req)
+	res, err := interpreter.Interpret(ctx, req)
 	switch {
 	case errors.Is(err, searchintent.ErrDisabled):
-		return fiber.NewError(fiber.StatusServiceUnavailable, "AI search is not available")
+		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "AI search is not available")
 	case errors.Is(err, searchintent.ErrNothingToInterpret):
-		return fiber.NewError(fiber.StatusBadRequest, "describe the search you are looking for")
+		return nil, fiber.NewError(fiber.StatusBadRequest, "describe the search you are looking for")
 	case err != nil:
-		return err
+		return nil, err
 	}
-	return c.JSON(fiber.Map{"data": resultView(res)})
+	raw, err := json.Marshal(resultView(res))
+	if err != nil {
+		return nil, err
+	}
+	return &apigen.InterpretSearchOK{Data: raw}, nil
+}
+
+// refuseEncodedGuestBody refuses a signed-out caller's encoded body before the contract
+// decodes it (see refuseEncodedBody): the generated server cannot see the header.
+func refuseEncodedGuestBody(c *fiber.Ctx) error {
+	if _, signedIn := auth.UserID(c); !signedIn {
+		if err := refuseEncodedBody(c); err != nil {
+			return err
+		}
+	}
+	return c.Next()
+}
+
+// model is the client one interpretation runs on.
+//
+// A signed-in caller spends as themselves, through the binding. A guest spends the
+// service client, tagged with the feature, and NEVER goes through the binding: there is
+// no account to attribute to, and llmkey's resolver asked about account 0 would read and
+// then MINT a gateway credential for it — a key nobody owns, created on every guest call.
+func (h *intentHandlers) model(ctx context.Context, userID int64, signedIn bool) (*llm.Client, error) {
+	if signedIn {
+		return h.llm.bind(plan.WithFreeAI(ctx), userID, llm.Feature(tagSearchIntent))
+	}
+	return h.llm.client.As("", nil, llm.Feature(tagSearchIntent)), nil
 }

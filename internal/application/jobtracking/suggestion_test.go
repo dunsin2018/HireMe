@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
 )
 
 var (

@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/headshot"
-	"github.com/dunsin2018/HireMe/internal/engage/mentorship"
+	"github.com/strelov1/freehire/internal/candidate/headshot"
+	"github.com/strelov1/freehire/internal/engage/mentorship"
 )
 
 func TestToMentorResponseCarriesShowPhoto(t *testing.T) {

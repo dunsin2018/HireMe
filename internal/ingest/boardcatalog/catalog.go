@@ -8,7 +8,7 @@ package boardcatalog
 import (
 	"time"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // Status is a board's lifecycle stage.

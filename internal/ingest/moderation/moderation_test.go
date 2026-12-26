@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/dict/normalize"
-	"github.com/dunsin2018/HireMe/internal/ingest/moderation"
-	"github.com/dunsin2018/HireMe/internal/job/job"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/dict/normalize"
+	"github.com/strelov1/freehire/internal/ingest/moderation"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // fakeRepo captures the domain inputs it is handed and returns canned aggregates, so the
@@ -32,7 +32,7 @@ type fakeRepo struct {
 	ret job.Job
 }
 
-func (f *fakeRepo) Create(_ context.Context, fields job.Fields, actorID int64) (job.Job, job.Extras, error) {
+func (f *fakeRepo) Create(_ context.Context, fields job.Fields, actorID int64, _ moderation.EmployerOwner) (job.Job, job.Extras, error) {
 	f.created, f.createActor, f.createCalled = fields, actorID, true
 	return f.ret, job.Extras{}, nil
 }
@@ -154,6 +154,30 @@ func TestUpdate_SanitizesDescription(t *testing.T) {
 	}
 }
 
+// A caller that mints its own identity (an employer vacancy taking applications on
+// HireMeToday) has no URL: the minted id becomes the dedup key, the url column stays empty,
+// and the public slug derives from the minted id.
+func TestCreate_MintedExternalIDReplacesURL(t *testing.T) {
+	repo := &fakeRepo{}
+	const id = "HireMe:0b6f2c1e"
+	_, _, err := moderation.New(repo).Create(context.Background(), 7, moderation.CreateInput{
+		ExternalID: id,
+		Source:     "employer",
+		Title:      "Backend Engineer",
+		Company:    "Acme",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	got := repo.created
+	if got.ExternalID != id || got.URL != "" {
+		t.Errorf("external_id/url = %q/%q, want %q/\"\"", got.ExternalID, got.URL, id)
+	}
+	if want := normalize.JobSlug("Backend Engineer", "Acme", "employer", id); got.PublicSlug != want {
+		t.Errorf("PublicSlug = %q, want %q", got.PublicSlug, want)
+	}
+}
+
 func TestCreate_ValidationRejects(t *testing.T) {
 	cases := []struct {
 		name string
@@ -164,6 +188,12 @@ func TestCreate_ValidationRejects(t *testing.T) {
 		{"missing company", moderation.CreateInput{URL: "https://x/1", Title: "T"}},
 		{"non-http url", moderation.CreateInput{URL: "ftp://x/1", Title: "T", Company: "C"}},
 		{"relative url", moderation.CreateInput{URL: "/jobs/1", Title: "T", Company: "C"}},
+		{"minted id beside a url", moderation.CreateInput{ExternalID: "HireMe:1", Source: "employer", URL: "https://x/1", Title: "T", Company: "C"}},
+		{"blank minted id", moderation.CreateInput{ExternalID: "   ", Title: "T", Company: "C"}},
+		// A minted id exists only for a posting that takes applications here; anything else
+		// would be a row with no outside page AND no way to apply.
+		{"minted id under the default source", moderation.CreateInput{ExternalID: "HireMe:1", Title: "T", Company: "C"}},
+		{"minted id without the prefix", moderation.CreateInput{ExternalID: "abc", Source: "employer", Title: "T", Company: "C"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -398,5 +428,63 @@ func TestCreate_NeverConsultsAnySubmissionDomainBlocklist(t *testing.T) {
 	}
 	if !repo.createCalled {
 		t.Fatal("repo.Create was not called for a moderator-authored URL on a would-be-blocked host")
+	}
+}
+
+func TestCreate_EmployerWriteKeepsTheAccountsCompanySlug(t *testing.T) {
+	repo := &fakeRepo{}
+	in := moderation.CreateInput{URL: "https://acme.test/jobs/1", Title: "Go Engineer", Company: "Acme Technologies"}
+	if _, _, err := moderation.New(repo).Create(context.Background(), 7, in); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if repo.created.CompanySlug != "acme-technologies" {
+		t.Fatalf("moderator CompanySlug = %q, want it derived from the name", repo.created.CompanySlug)
+	}
+
+	in.Employer = moderation.EmployerOwner{UserID: 7, CompanySlug: "acme"}
+	if _, _, err := moderation.New(repo).Create(context.Background(), 7, in); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if repo.created.CompanySlug != "acme" {
+		t.Errorf("employer CompanySlug = %q, want the account's own slug", repo.created.CompanySlug)
+	}
+}
+
+func TestUpdate_KeepsTheCompanySlugUnlessTheCompanyChanges(t *testing.T) {
+	repo := &fakeRepo{
+		bySlugJob: mustJob(t, db.Job{
+			Source:      "manual",
+			ExternalID:  "https://acme.test/jobs/1",
+			Title:       "Go Engineer",
+			Company:     "Acme Technologies",
+			CompanySlug: "acme",
+			Description: "d",
+			PublicSlug:  "go-engineer-acme-abcd1234",
+		}),
+	}
+	svc := moderation.New(repo)
+
+	title := "Senior Go Engineer"
+	if _, _, err := svc.Update(context.Background(), 9, "go-engineer-acme-abcd1234", moderation.UpdatePatch{Title: &title}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if repo.updated.CompanySlug != "acme" {
+		t.Errorf("CompanySlug = %q after a title edit, want acme", repo.updated.CompanySlug)
+	}
+
+	same := "Acme Technologies"
+	if _, _, err := svc.Update(context.Background(), 9, "go-engineer-acme-abcd1234", moderation.UpdatePatch{Title: &title, Company: &same}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if repo.updated.CompanySlug != "acme" {
+		t.Errorf("CompanySlug = %q after resending the same company, want acme", repo.updated.CompanySlug)
+	}
+
+	renamed := "Globex"
+	if _, _, err := svc.Update(context.Background(), 9, "go-engineer-acme-abcd1234", moderation.UpdatePatch{Company: &renamed}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	if repo.updated.CompanySlug != "globex" {
+		t.Errorf("CompanySlug = %q after a company change, want globex", repo.updated.CompanySlug)
 	}
 }

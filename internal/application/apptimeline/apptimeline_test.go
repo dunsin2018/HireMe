@@ -8,8 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/application/appevent"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
+	"github.com/strelov1/freehire/internal/application/appevent"
+	"github.com/strelov1/freehire/internal/platform/db"
 )
 
 // stubStore answers with a fixed set of rows, so the service's own rules — validation and
@@ -176,4 +176,8 @@ func TestForApplicationKeepsAnEventWhoseMessageIsGone(t *testing.T) {
 	if events[0].EmailSubject != "" {
 		t.Errorf("subject = %q, want none", events[0].EmailSubject)
 	}
+}
+
+func (s stubStore) ListApplicationInterviews(context.Context, db.ListApplicationInterviewsParams) ([]db.ListApplicationInterviewsRow, error) {
+	return nil, nil
 }

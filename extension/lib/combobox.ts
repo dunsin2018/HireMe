@@ -11,15 +11,9 @@
  */
 
 import type { ComboboxReply, ComboboxStep } from './protocol';
-import {
-  COMBO_WIDGET,
-  collectQuestions,
-  comboListbox,
-  comboOptionNodes,
-  isComboWidget,
-  isOnScreen,
-  normalizeLabel,
-} from './form';
+import { collectQuestions } from './form';
+import { comboListbox, comboOptionNodes, displayedValues, isComboWidget, isOnScreen, shownText } from './comboWidget';
+import { normalizeLabel } from './fieldKeys';
 import { assertNever } from './utils';
 
 /**
@@ -36,6 +30,9 @@ export type VerifyStatus = 'verified' | 'mismatch' | 'empty' | 'not_found' | 'am
 /** How long a widget gets to re-render before it counts as unresponsive. */
 const SETTLE_MS = 1000;
 const POLL_MS = 25;
+
+/** The option texts each widget offered when `select` last read it, normalised. */
+const offered = new WeakMap<Element, string[]>();
 
 /**
  * Reveals the widget's listbox. Reports `did_not_open` rather than assuming, so
@@ -61,7 +58,7 @@ export function options(doc: Document, label: string): { status: OptionsStatus; 
   const { widget, status } = findWidget(doc, label);
   if (!widget) return { status, options: [] };
   if (!isOpen(widget)) return { status: 'not_open', options: [] };
-  return { status: 'open', options: comboOptionNodes(widget).map(text).filter(Boolean) };
+  return { status: 'open', options: comboOptionNodes(widget).map(shownText).filter(Boolean) };
 }
 
 /**
@@ -75,7 +72,12 @@ export async function select(doc: Document, label: string, value: string): Promi
   const widget = found.widget;
   if (!isOpen(widget)) return { status: 'not_open' };
 
-  const option = comboOptionNodes(widget).find((o) => normalizeLabel(text(o)) === normalizeLabel(value));
+  const nodes = comboOptionNodes(widget);
+  offered.set(
+    widget,
+    nodes.map((o) => normalizeLabel(shownText(o))),
+  );
+  const option = nodes.find((o) => normalizeLabel(shownText(o)) === normalizeLabel(value));
   if (!option) return { status: 'no_option' };
 
   press(option);
@@ -99,12 +101,11 @@ export async function select(doc: Document, label: string, value: string): Promi
  * "Åland Islands +358". The other direction looks equally reasonable and is
  * quietly wrong, since "No" sits inside "Norfolk Island" and would reinstate the
  * exact failure these primitives exist to prevent.
+ *
+ * Containment is not enough on its own: a committed text that is itself another
+ * whole option ("Niger" for "Nigeria") is a different answer, not a short form.
  */
-export function verify(
-  doc: Document,
-  label: string,
-  expected: string,
-): { status: VerifyStatus; committed: string } {
+export function verify(doc: Document, label: string, expected: string): { status: VerifyStatus; committed: string } {
   const { widget, status } = findWidget(doc, label);
   if (!widget) return { status, committed: '' };
 
@@ -114,7 +115,11 @@ export function verify(
   // when any of them accounts for it; reading only the first would report a
   // correct second pick as a failure.
   const wanted = normalizeLabel(expected);
-  const matches = committed.some((shown) => wanted.includes(normalizeLabel(shown)));
+  const others = offered.get(widget) ?? [];
+  const matches = committed.some((shown) => {
+    const text = normalizeLabel(shown);
+    return text === wanted || (!others.includes(text) && wanted.includes(text));
+  });
   return { status: matches ? 'verified' : 'mismatch', committed: committed.join(', ') };
 }
 
@@ -182,35 +187,6 @@ function expandedState(widget: Element): string | null {
   return owner?.getAttribute('aria-expanded') ?? null;
 }
 
-// react-select's rendered value and placeholder, by the emotion class names it
-// generates. Only the *reading* path guesses at class names; see displayedValue.
-const VALUE_NODE = '[class*="singleValue"], [class*="single-value"], [class*="multiValue"], [class*="multi-value"]';
-const PLACEHOLDER_NODE = '[class*="placeholder"]';
-
-/**
- * The values the widget displays — one per chip on a multi-select, empty when it
- * displays none.
- *
- * A react-select keeps its committed value in its own markup — the input's
- * `value` is empty even after a successful commit — so this walks up from the
- * widget looking for the rendered value. It stops the moment the subtree holds a
- * second combobox, which is what makes reporting a *neighbour's* value
- * impossible: on a form of 27 widgets that would be a success reported for a
- * write that never happened. The count uses `COMBO_WIDGET`, the same set
- * `isComboWidget` accepts, so a neighbour declaring itself by `aria-haspopup`
- * rather than `role` still stops the walk.
- */
-function displayedValues(widget: Element): string[] {
-  for (let el = widget.parentElement; el; el = el.parentElement) {
-    if (el.querySelectorAll(COMBO_WIDGET).length > 1) return [];
-    const shown = Array.from(el.querySelectorAll(VALUE_NODE));
-    if (shown.length) return shown.map(text).filter(Boolean);
-    // A visible placeholder means the widget is showing "Select…", not an answer.
-    if (el.querySelector(PLACEHOLDER_NODE)) return [];
-  }
-  return [];
-}
-
 /**
  * The pointer sequence a real click produces, dispatched on the element itself:
  * a widget's handler sits on an ancestor and events bubble, so this reaches it
@@ -232,8 +208,4 @@ async function settle(holds: () => boolean): Promise<boolean> {
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return holds();
-}
-
-function text(el: Element): string {
-  return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 }

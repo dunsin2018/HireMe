@@ -9,88 +9,86 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/pgerr"
+	"github.com/strelov1/freehire/internal/engage/availability"
+	"github.com/strelov1/freehire/internal/engage/slots"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+	"github.com/strelov1/freehire/internal/platform/pgerr"
 )
 
-// constraintNoOverlap is the EXCLUDE constraint that guarantees a mentor's confirmed
-// bookings cannot share an instant. Its violation is the LOST RACE, and it is translated
-// into the same ErrSlotUnavailable a stale page gets: to a seeker the two events are
-// identical, and letting a constraint violation reach the handler would answer an
-// ordinary outcome with a 500.
+// constraintNoOverlap is the EXCLUDE constraint that stops a mentor's confirmed bookings
+// sharing an instant. Its violation is the lost race and is translated to
+// ErrSlotUnavailable, not a 500.
 const constraintNoOverlap = "mentor_bookings_no_overlap"
 
-// ListAvailability reads every availability row for a mentor, in both shapes. A row the
-// domain cannot represent — one carrying both a weekday and a date, which the CHECK
-// forbids — is SKIPPED rather than failing the read: a single corrupt row must not make a
-// mentor unbookable, and the schema is what stops one existing in the first place.
-func (r *QueriesRepository) ListAvailability(ctx context.Context, mentorID int64) ([]Rule, error) {
-	rows, err := r.q.ListMentorAvailability(ctx, mentorID)
+// availability is the user's shared calendar behind a mentor profile (see engage/availability).
+func (r *QueriesRepository) availability() *availability.Store { return availability.New(r.q) }
+
+// ListAvailability reads every availability row of the mentor's account, in both shapes.
+func (r *QueriesRepository) ListAvailability(ctx context.Context, mentorID int64) ([]slots.Rule, error) {
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Rule, 0, len(rows))
-	for _, row := range rows {
-		rule, ok := ruleFromRow(row)
-		if !ok {
-			continue
-		}
-		// Labelled with its row, or the cabinet can show an override and never delete it.
-		out = append(out, rule.withID(row.ID))
-	}
-	return out, nil
+	sc, err := r.availability().Load(ctx, userID)
+	return sc.Rules, err
 }
 
-// ReplaceWeeklyAvailability swaps the recurring week in one transaction, leaving dated
-// overrides alone. A transaction because the delete and the inserts are one edit: half of
-// it applied is a mentor with an emptier week than they asked for, and the window between
-// the two is a window in which they are bookable at hours they just removed.
-func (r *QueriesRepository) ReplaceWeeklyAvailability(ctx context.Context, mentorID int64, rules []Rule) error {
-	tx, err := r.pool.Begin(ctx)
+// AvailabilityZone is the zone the account's saved hours are stated in, empty before any
+// settings were saved (the caller then uses the profile's own zone).
+func (r *QueriesRepository) AvailabilityZone(ctx context.Context, mentorID int64) (string, error) {
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
+	if err != nil {
+		return "", err
+	}
+	sc, err := r.availability().Load(ctx, userID)
+	return sc.Zone, err
+}
+
+// ReplaceWeeklyAvailability swaps the recurring week in one statement, leaving dated
+// overrides alone, so a half-applied edit never makes removed hours bookable.
+func (r *QueriesRepository) ReplaceWeeklyAvailability(ctx context.Context, mentorID int64, rules []slots.Rule) error {
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	q := r.q.WithTx(tx)
-	if _, err := q.DeleteMentorWeeklyAvailability(ctx, mentorID); err != nil {
+	if err := r.q.EnsureUserAvailabilityZoneFromMentor(ctx, mentorID); err != nil {
 		return err
 	}
-	for _, rule := range rules {
-		if rule.IsDated() {
-			continue
-		}
-		if _, err := q.CreateMentorAvailabilityRule(ctx, availabilityParams(mentorID, rule)); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
+	return r.availability().ReplaceWeekly(ctx, userID, rules)
 }
 
 // AddAvailabilityRule adds one row, which is how a dated override is written.
-func (r *QueriesRepository) AddAvailabilityRule(ctx context.Context, mentorID int64, rule Rule) error {
-	_, err := r.q.CreateMentorAvailabilityRule(ctx, availabilityParams(mentorID, rule))
+func (r *QueriesRepository) AddAvailabilityRule(ctx context.Context, mentorID int64, rule slots.Rule) error {
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
+	if err != nil {
+		return err
+	}
+	if err := r.q.EnsureUserAvailabilityZoneFromMentor(ctx, mentorID); err != nil {
+		return err
+	}
+	_, err = r.availability().Add(ctx, userID, rule)
 	return err
 }
 
 // DeleteAvailabilityRule removes one row of the owner's own schedule.
 func (r *QueriesRepository) DeleteAvailabilityRule(ctx context.Context, ruleID, mentorID int64) error {
-	rows, err := r.q.DeleteMentorAvailabilityRule(ctx, db.DeleteMentorAvailabilityRuleParams{
-		ID: ruleID, MentorID: mentorID,
-	})
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
 	if err != nil {
 		return err
 	}
-	if rows == 0 {
+	ok, err := r.availability().Delete(ctx, userID, ruleID)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return ErrProfileNotFound
 	}
 	return nil
 }
 
-// ListBusy is both halves of the mentor's occupied time: their confirmed bookings and the
-// intervals read from their calendar. The second is empty until that sync ships, and it
-// is unioned here rather than in SQL so the seam stays one query per source.
-func (r *QueriesRepository) ListBusy(ctx context.Context, mentorID int64, from, to time.Time) ([]Interval, error) {
+// ListBusy is the mentor's occupied time across every product.
+func (r *QueriesRepository) ListBusy(ctx context.Context, mentorID int64, from, to time.Time) ([]slots.Interval, error) {
 	booked, busy, err := r.listBusyByKind(ctx, mentorID, from, to)
 	if err != nil {
 		return nil, err
@@ -98,76 +96,74 @@ func (r *QueriesRepository) ListBusy(ctx context.Context, mentorID int64, from, 
 	return append(booked, busy...), nil
 }
 
-// ListBusyByKind is ListBusy's two sources kept apart, for a caller — the mentor's own
-// calendar breakdown — that needs to say WHICH kind of occupied a moment is. The public
-// slot engine has no such caller and keeps using ListBusy's flat union.
-func (r *QueriesRepository) ListBusyByKind(ctx context.Context, mentorID int64, from, to time.Time) (booked, busy []Interval, err error) {
+// ListBusyByKind is ListBusy split into the sessions this mentor gives and everything else,
+// for the mentor's own calendar breakdown.
+func (r *QueriesRepository) ListBusyByKind(ctx context.Context, mentorID int64, from, to time.Time) (booked, busy []slots.Interval, err error) {
 	return r.listBusyByKind(ctx, mentorID, from, to)
 }
 
-// listBusyByKind reads a mentor's confirmed bookings and synced calendar intervals as two
-// separate slices, each ordered ascending by start.
-func (r *QueriesRepository) listBusyByKind(ctx context.Context, mentorID int64, from, to time.Time) (booked, busy []Interval, err error) {
-	bookings, err := r.q.ListMentorBusyBookings(ctx, db.ListMentorBusyBookingsParams{
-		MentorID:    mentorID,
-		WindowStart: pgtype.Timestamptz{Time: from, Valid: true},
-		WindowEnd:   pgtype.Timestamptz{Time: to, Valid: true},
-	})
+func (r *QueriesRepository) listBusyByKind(ctx context.Context, mentorID int64, from, to time.Time) (booked, busy []slots.Interval, err error) {
+	userID, err := r.q.GetMentorUserID(ctx, mentorID)
 	if err != nil {
 		return nil, nil, err
 	}
-	calendar, err := r.q.ListMentorBusyIntervals(ctx, db.ListMentorBusyIntervalsParams{
-		MentorID:    mentorID,
-		WindowStart: pgtype.Timestamptz{Time: from, Valid: true},
-		WindowEnd:   pgtype.Timestamptz{Time: to, Valid: true},
-	})
+	all, err := r.availability().Busy(ctx, []int64{userID}, from, to)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	booked = make([]Interval, 0, len(bookings))
-	for _, row := range bookings {
-		booked = append(booked, Interval{Start: row.StartsAt.Time, End: row.EndsAt.Time})
-	}
-	busy = make([]Interval, 0, len(calendar))
-	for _, row := range calendar {
-		busy = append(busy, Interval{Start: row.StartsAt.Time, End: row.EndsAt.Time})
+	booked, busy = []slots.Interval{}, []slots.Interval{}
+	for _, b := range all[userID] {
+		if b.Source == availability.SourceMentor {
+			booked = append(booked, b.Interval)
+		} else {
+			busy = append(busy, b.Interval)
+		}
 	}
 	return booked, busy, nil
 }
 
+// createBookingAttempts bounds the deadlock retry in CreateBooking.
+const createBookingAttempts = 3
+
 // CreateBooking writes a confirmed booking, translating the non-overlap constraint into
 // the ordinary "no longer available" answer.
 func (r *QueriesRepository) CreateBooking(ctx context.Context, row BookingRow) (Booking, error) {
-	created, err := r.q.CreateMentorBooking(ctx, db.CreateMentorBookingParams{
+	params := db.CreateMentorBookingParams{
 		MentorID:       row.MentorID,
 		SeekerUserID:   row.SeekerUserID,
-		StartsAt:       pgtype.Timestamptz{Time: row.StartsAt, Valid: true},
-		EndsAt:         pgtype.Timestamptz{Time: row.EndsAt, Valid: true},
+		StartsAt:       pgconv.Instant(row.StartsAt),
+		EndsAt:         pgconv.Instant(row.EndsAt),
 		JobID:          optionalInt8(row.JobID),
 		Note:           row.Note,
 		SeekerTimezone: row.SeekerTimezone,
 		MeetingUrl:     row.MeetingURL,
-	})
+	}
+	// A single-row insert can lose a true race with 40P01 rather than 23P01: two inserts
+	// into the GiST exclusion index each wait on the other's uncommitted entry and Postgres
+	// aborts one. The aborted statement wrote nothing, so it is retried and then meets the
+	// EXCLUDE plainly.
+	var created db.MentorBooking
+	var err error
+	for range createBookingAttempts {
+		if created, err = r.q.CreateMentorBooking(ctx, params); !pgerr.IsDeadlock(err) {
+			break
+		}
+	}
 	if err != nil {
-		// An EXCLUDE violation carries SQLSTATE 23P01, NOT a unique violation's 23505 —
-		// reaching for IsUniqueViolation here would miss it and turn "somebody took that
-		// hour" into a 500. Matched by name so a second exclusion constraint on this
-		// table could never be answered with this one's message.
+		// An EXCLUDE violation is SQLSTATE 23P01, not 23505, so IsUniqueViolation would miss
+		// it. Matched by name so another exclusion constraint is never mistaken for this one.
 		if name, ok := pgerr.ExclusionViolationConstraint(err); ok && name == constraintNoOverlap {
 			return Booking{}, ErrSlotUnavailable
 		}
 		return Booking{}, err
 	}
 
-	// Re-read, exactly as the cancellation path does and for the same reason: the INSERT
-	// returns this table's columns only, and the confirmation this write exists to trigger
-	// has to reach BOTH parties in BOTH of their timezones — none of which is on
-	// mentor_bookings. Returning the bare inserted row sends the confirmation to two empty
-	// addresses, which a notifier skips, so it reaches nobody and says nothing.
+	// Re-read as the cancellation path does: the INSERT returns only this table's columns,
+	// and the confirmation needs both parties' addresses and timezones. The bare row would
+	// reach nobody.
 	//
-	// A failed re-read falls back to the inserted row: the booking is real and committed,
-	// and losing its confirmation beats losing the hour.
+	// A failed re-read falls back to the inserted row: the booking is committed, and losing
+	// its confirmation beats losing the hour.
 	if full, found, err := r.BookingByID(ctx, uuid.UUID(created.ID.Bytes)); err == nil && found {
 		return full, nil
 	}
@@ -194,10 +190,8 @@ func (r *QueriesRepository) BookingByID(ctx context.Context, id uuid.UUID) (Book
 	return booking, true, nil
 }
 
-// CancelBooking applies the statement's three guards. A no-row result means one of them
-// refused, and all three answer ErrBookingNotFound: a stranger must not be able to tell
-// "not yours" from "does not exist", and a seeker learning their own session has already
-// started is told by the page, not by a distinct error here.
+// CancelBooking applies the statement's three guards. A no-row result means one refused,
+// and all answer ErrBookingNotFound so a stranger cannot tell "not yours" from "missing".
 func (r *QueriesRepository) CancelBooking(ctx context.Context, id uuid.UUID, actorID int64, reason string) (Booking, error) {
 	row, err := r.q.CancelMentorBooking(ctx, db.CancelMentorBookingParams{
 		ID: pgtype.UUID{Bytes: id, Valid: true}, CancelledBy: actorID, CancelReason: reason,
@@ -209,14 +203,11 @@ func (r *QueriesRepository) CancelBooking(ctx context.Context, id uuid.UUID, act
 		return Booking{}, err
 	}
 
-	// The statement returns the booking's own columns and nothing else, while the
-	// cancellation notice has to address BOTH parties in BOTH zones. The re-read supplies
-	// them, and is the whole answer rather than a source of fields to copy across: the
-	// UPDATE has committed, so it reads back the same row with more of it.
+	// The statement returns only the booking's own columns, while the notice must address
+	// both parties in both zones; the re-read supplies them.
 	//
-	// A failed re-read falls back to what the statement returned — a correct booking that
-	// nobody can be notified about, which beats failing a cancellation that has already
-	// happened.
+	// A failed re-read falls back to the statement's row: it beats failing a cancellation
+	// that has already happened.
 	if full, found, err := r.BookingByID(ctx, id); err == nil && found {
 		return full, nil
 	}
@@ -235,10 +226,7 @@ func (r *QueriesRepository) ListBookingsBySeeker(ctx context.Context, seekerID i
 	for _, row := range rows {
 		booking := bookingFromRow(row.MentorBooking)
 		booking.MentorSlug = row.MentorSlug
-		// The headline says WHO the session is with. The query has selected it all along
-		// and this loop dropped it, so every row of a seeker's list came back naming
-		// nobody — while the single-session read set it and looked right, and the unit
-		// tests passed because the fake repository fills the field itself.
+		// The headline says who the session is with.
 		booking.MentorHeadline = row.Headline
 		out = append(out, booking)
 	}
@@ -283,9 +271,8 @@ func (r *QueriesRepository) UpsertReview(ctx context.Context, review Review, see
 	}, nil
 }
 
-// ListBookingsDueForReminder is the reminder worker's page. The query carries the three
-// predicates that matter — confirmed, not yet started, not already reminded at this offset
-// — so nothing here re-derives them.
+// ListBookingsDueForReminder is the reminder worker's page. The query carries the
+// predicates (confirmed, not started, not yet reminded at this offset).
 func (r *QueriesRepository) ListBookingsDueForReminder(ctx context.Context, offset, floor time.Duration, limit int32) ([]Booking, error) {
 	rows, err := r.q.ListBookingsDueForReminder(ctx, db.ListBookingsDueForReminderParams{
 		OffsetMinutes: int32(offset / time.Minute),
@@ -304,18 +291,17 @@ func (r *QueriesRepository) ListBookingsDueForReminder(ctx context.Context, offs
 		booking.MentorHeadline = row.Headline
 		booking.MentorEmail = row.MentorEmail
 		booking.SeekerEmail = row.SeekerEmail
-		// The mentor's CURRENT link, not the booking's snapshot. A reminder is read minutes
-		// before the session, so a corrected link is the useful one — the opposite trade
-		// from the invitation, which must not be rewritten after somebody has filed it.
+		// The mentor's current link, not the booking's snapshot: a reminder is read minutes
+		// before the session, so a corrected link is the useful one.
 		booking.MeetingURL = row.MentorMeetingUrl
 		out = append(out, booking)
 	}
 	return out, nil
 }
 
-// ClaimReminder records one reminder as sent and reports whether THIS caller won it. The
-// insert is ON CONFLICT DO NOTHING against a composite primary key, so two concurrent runs
-// cannot both come back true — which is the entire idempotency guarantee.
+// ClaimReminder records one reminder as sent and reports whether this caller won it. The
+// insert is ON CONFLICT DO NOTHING on a composite primary key, so two concurrent runs
+// cannot both get true.
 func (r *QueriesRepository) ClaimReminder(ctx context.Context, bookingID uuid.UUID, offset time.Duration) (bool, error) {
 	rows, err := r.q.RecordReminderSent(ctx, db.RecordReminderSentParams{
 		BookingID:     pgtype.UUID{Bytes: bookingID, Valid: true},
@@ -327,80 +313,14 @@ func (r *QueriesRepository) ClaimReminder(ctx context.Context, bookingID uuid.UU
 	return rows == 1, nil
 }
 
-// ReleaseReminderClaim deletes the claim so the next run may take it again. It is only
-// ever called after a delivery that failed, and a delete that matches nothing — because a
-// concurrent run already succeeded — is not an error.
+// ReleaseReminderClaim deletes the claim after a failed delivery so the next run may take
+// it again. A delete matching nothing is not an error.
 func (r *QueriesRepository) ReleaseReminderClaim(ctx context.Context, bookingID uuid.UUID, offset time.Duration) error {
 	_, err := r.q.DeleteReminderClaim(ctx, db.DeleteReminderClaimParams{
 		BookingID:     pgtype.UUID{Bytes: bookingID, Valid: true},
 		OffsetMinutes: int32(offset / time.Minute),
 	})
 	return err
-}
-
-// availabilityParams turns a domain rule into the row's two shapes: a weekly rule sets
-// weekday and leaves on_date NULL, a dated one the reverse. The CHECK rejects anything
-// else, and the domain type cannot build it.
-func availabilityParams(mentorID int64, rule Rule) db.CreateMentorAvailabilityRuleParams {
-	params := db.CreateMentorAvailabilityRuleParams{
-		MentorID:  mentorID,
-		StartTime: timeOfDayToPg(rule.Start()),
-		EndTime:   timeOfDayToPg(rule.End()),
-	}
-	if rule.IsDated() {
-		year, month, day := rule.Date().Parts()
-		params.OnDate = pgtype.Date{
-			Time:  time.Date(year, month, day, 0, 0, 0, 0, time.UTC),
-			Valid: true,
-		}
-		return params
-	}
-	params.Weekday = pgtype.Int2{Int16: int16(rule.Weekday()), Valid: true}
-	return params
-}
-
-// ruleFromRow rebuilds a domain rule, reporting false for a row that is neither shape.
-func ruleFromRow(row db.MentorAvailability) (Rule, bool) {
-	start, startOK := timeOfDayFromPg(row.StartTime)
-	end, endOK := timeOfDayFromPg(row.EndTime)
-	if !startOK || !endOK {
-		return Rule{}, false
-	}
-
-	if row.OnDate.Valid {
-		date, err := NewDate(row.OnDate.Time.Year(), row.OnDate.Time.Month(), row.OnDate.Time.Day())
-		if err != nil {
-			return Rule{}, false
-		}
-		rule, err := NewDatedRule(date, start, end)
-		return rule, err == nil
-	}
-	if !row.Weekday.Valid {
-		return Rule{}, false
-	}
-	rule, err := NewWeeklyRule(time.Weekday(row.Weekday.Int16), start, end)
-	return rule, err == nil
-}
-
-// timeOfDayToPg renders a wall-clock time as the microseconds-since-midnight pgtype.Time
-// carries. 24:00 is a valid time in Postgres and is how a rule reaches the end of its day.
-func timeOfDayToPg(t TimeOfDay) pgtype.Time {
-	return pgtype.Time{Microseconds: int64(t.Minutes()) * 60 * 1_000_000, Valid: true}
-}
-
-// timeOfDayFromPg reads one back, rejecting a stored value finer than a minute rather
-// than rounding it — a rounded hour is a mentor's stated hours quietly moved.
-func timeOfDayFromPg(t pgtype.Time) (TimeOfDay, bool) {
-	if !t.Valid {
-		return TimeOfDay{}, false
-	}
-	const microsPerMinute = 60 * 1_000_000
-	if t.Microseconds%microsPerMinute != 0 {
-		return TimeOfDay{}, false
-	}
-	minutes := int(t.Microseconds / microsPerMinute)
-	got, err := NewTimeOfDay(minutes/60, minutes%60)
-	return got, err == nil
 }
 
 // optionalInt8 turns a zero id into the NULL the column holds for "no vacancy".

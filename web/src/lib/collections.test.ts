@@ -1,17 +1,16 @@
 import { describe, it, expect } from 'vitest';
 import {
-  FILTER_COLLECTIONS,
-  POPULAR_COLLECTION_FALLBACK,
   collectionBySlug,
   collectionForCategory,
   collectionForSkill,
   collectionSlugs,
   jobFacetsFromJob,
-  popularCollectionLinks,
   relatedCollectionLinks,
   relatedCollectionSlugs,
   skillForCollection,
 } from './collections';
+import { FILTER_COLLECTIONS } from './filterCollections';
+import { POPULAR_COLLECTIONS, POPULAR_COLLECTION_FALLBACK } from './popularCollections';
 import type { Job } from './types';
 import { FACETS } from './facets';
 
@@ -97,6 +96,9 @@ describe('credential collections in the job-search facet', () => {
       'uk-skilled-worker-sponsor',
       'nl-recognised-sponsor',
       'us-h1b-sponsor',
+      'ca-lmia-employer',
+      'ie-permit-employer',
+      'dk-fast-track-company',
     ]);
     for (const c of credentials) {
       expect(c.group).toBe('Employer credentials');
@@ -147,13 +149,11 @@ describe('relatedCollectionSlugs', () => {
     expect(slugs).toContain('yc');
   });
 
-  it('never matches on role — the job wire object carries no role field', () => {
-    // software-engineer is a `role`-keyed FILTER_COLLECTIONS entry; nothing in
-    // JobFacets can satisfy it, so it must never appear from a facet match.
-    const slugs = relatedCollectionSlugs(
-      jobFacets({ category: 'backend', seniority: 'senior', skills: ['react'] })
-    );
-    expect(slugs).not.toContain('software-engineer');
+  it('never matches on a key the job wire object does not carry', () => {
+    // engineering-manager also asks for `role_type`, which JobFacets has no
+    // field for, so even a job in its category must not match it.
+    const slugs = relatedCollectionSlugs(jobFacets({ category: 'software_engineering' }));
+    expect(slugs).not.toContain('engineering-manager');
   });
 
   it('matches category, seniority, and region facets, not just skills', () => {
@@ -161,24 +161,18 @@ describe('relatedCollectionSlugs', () => {
     // exercised as a side effect of another test.
     expect(relatedCollectionSlugs(jobFacets({ category: 'backend' }))).toContain('backend');
     expect(relatedCollectionSlugs(jobFacets({ seniority: 'senior' }))).toContain('senior');
-    expect(
-      relatedCollectionSlugs(jobFacets({ workMode: 'remote', regions: ['global'] }))
-    ).toContain('remote-worldwide');
+    expect(relatedCollectionSlugs(jobFacets({ workMode: 'remote', regions: ['global'] }))).toContain(
+      'remote-worldwide',
+    );
   });
 
   it('requires every param on a multi-key entry (AND across keys, not OR)', () => {
     // remote-brasil = { work_mode: 'remote', countries: 'br' }. Satisfying only
     // one of its two keys must not match — this is the property that would
     // silently break if collectionMatchesJob's `.every()` became `.some()`.
-    expect(relatedCollectionSlugs(jobFacets({ workMode: 'remote' }))).not.toContain(
-      'remote-brasil'
-    );
-    expect(relatedCollectionSlugs(jobFacets({ countries: ['br'] }))).not.toContain(
-      'remote-brasil'
-    );
-    expect(
-      relatedCollectionSlugs(jobFacets({ workMode: 'remote', countries: ['br'] }))
-    ).toContain('remote-brasil');
+    expect(relatedCollectionSlugs(jobFacets({ workMode: 'remote' }))).not.toContain('remote-brasil');
+    expect(relatedCollectionSlugs(jobFacets({ countries: ['br'] }))).not.toContain('remote-brasil');
+    expect(relatedCollectionSlugs(jobFacets({ workMode: 'remote', countries: ['br'] }))).toContain('remote-brasil');
   });
 
   it('orders facet matches (Source A) before collection matches (Source B)', () => {
@@ -191,10 +185,10 @@ describe('relatedCollectionSlugs', () => {
   });
 
   it('de-duplicates a slug that both matches a facet and sits in the fallback pool', () => {
-    // 'javascript' is in POPULAR_COLLECTION_FALLBACK; a job that also matches
+    // 'python' is in POPULAR_COLLECTION_FALLBACK; a job that also matches
     // it by skill must not render it twice.
-    const slugs = relatedCollectionSlugs(jobFacets({ skills: ['javascript'] }));
-    expect(slugs.filter((s) => s === 'javascript')).toHaveLength(1);
+    const slugs = relatedCollectionSlugs(jobFacets({ skills: ['python'] }));
+    expect(slugs.filter((s) => s === 'python')).toHaveLength(1);
   });
 
   it('pads with the popular fallback when a job matches nothing', () => {
@@ -205,7 +199,7 @@ describe('relatedCollectionSlugs', () => {
   it('never renders more than the requested target size', () => {
     const slugs = relatedCollectionSlugs(
       jobFacets({ category: 'backend', seniority: 'senior', skills: ['react', 'python', 'aws'] }),
-      3
+      3,
     );
     expect(slugs.length).toBeLessThanOrEqual(3);
   });
@@ -280,30 +274,26 @@ describe('jobFacetsFromJob', () => {
   });
 });
 
-describe('popularCollectionLinks', () => {
+describe('POPULAR_COLLECTIONS', () => {
   // The gap this closes: the homepage — the site's strongest page — carried 20
   // /jobs/* links, 4 /features/* and zero links to any individual collection, so
   // the 101 collection landing pages got nothing from it. Footer links reach every
   // page, not only the homepage.
-  it('resolves every popular slug to a title', () => {
-    const links = popularCollectionLinks();
-    expect(links.length).toBeGreaterThan(0);
-    for (const link of links) {
-      expect(link.title, `title for "${link.slug}"`).toBeTruthy();
-    }
-  });
-
-  // A link to a page that 404s is worse than no link. collectionBySlug is the same
-  // resolver the landing route and the sitemap use, so this cannot drift from them.
-  it('never emits a slug that has no landing page', () => {
-    for (const link of popularCollectionLinks()) {
-      expect(collectionBySlug(link.slug), `slug "${link.slug}"`).toBeDefined();
+  //
+  // The titles are restated in popularCollections.ts so the footer need not load
+  // the whole collection table; this holds each to what collectionBySlug resolves —
+  // the same resolver the landing route and the sitemap use — so a footer link can
+  // neither 404 nor carry a stale title.
+  it('matches the title collectionBySlug resolves for every slug', () => {
+    expect(POPULAR_COLLECTIONS.length).toBeGreaterThan(0);
+    for (const link of POPULAR_COLLECTIONS) {
+      expect(link.title, `title for "${link.slug}"`).toBe(collectionBySlug(link.slug)?.title);
     }
   });
 
   it('keeps the curated order and holds no duplicates', () => {
-    const slugs = popularCollectionLinks().map((l) => l.slug);
-    expect(slugs).toEqual(POPULAR_COLLECTION_FALLBACK.filter((s) => collectionBySlug(s)));
+    const slugs = POPULAR_COLLECTIONS.map((l) => l.slug);
+    expect(slugs).toEqual(POPULAR_COLLECTION_FALLBACK);
     expect(new Set(slugs).size).toBe(slugs.length);
   });
 });
@@ -323,9 +313,7 @@ describe('collectionForCategory', () => {
   it('ignores a collection that pins the category ALONGSIDE something else', () => {
     // Such a feed is not "all <category> jobs" — linking to it as if it were would
     // send the reader somewhere narrower than the label promises.
-    const multi = FILTER_COLLECTIONS.filter(
-      (c) => c.params.category && Object.keys(c.params).length > 1
-    );
+    const multi = FILTER_COLLECTIONS.filter((c) => c.params.category && Object.keys(c.params).length > 1);
     for (const c of multi) {
       expect(collectionForCategory(c.params.category as string)?.slug).not.toBe(c.slug);
     }
@@ -345,22 +333,20 @@ describe('collectionForSkill', () => {
     expect(collectionForSkill('')).toBeUndefined();
   });
 
-  // The reason this helper reads params instead of matching slugs. Each of these four
+  // The reason this helper reads params instead of matching slugs. Each of these five
   // names both a skill and a collection, and the collection pins a CATEGORY — a
   // different set from the skill facet. A slug match passes every other test in this
-  // file and gets all four of these wrong.
-  it.each(['data-science', 'data-engineering', 'devops', 'machine-learning'])(
+  // file and gets all five of these wrong.
+  it.each(['data-science', 'data-engineering', 'data-analytics', 'devops', 'machine-learning'])(
     'does not match %s, whose same-named collection pins a category',
     (slug) => {
       expect(collectionBySlug(slug)).toBeDefined();
       expect(collectionForSkill(slug)).toBeUndefined();
-    }
+    },
   );
 
   it('ignores a collection that pins the skill ALONGSIDE something else', () => {
-    const multi = FILTER_COLLECTIONS.filter(
-      (c) => c.params.skills && Object.keys(c.params).length > 1
-    );
+    const multi = FILTER_COLLECTIONS.filter((c) => c.params.skills && Object.keys(c.params).length > 1);
     for (const c of multi) {
       expect(collectionForSkill(c.params.skills as string)?.slug).not.toBe(c.slug);
     }

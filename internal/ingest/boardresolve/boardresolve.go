@@ -12,10 +12,11 @@ package boardresolve
 import (
 	"context"
 	"net/url"
+	"strings"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/atsboard"
-	"github.com/dunsin2018/HireMe/internal/ingest/atsdetect"
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/atsboard"
+	"github.com/strelov1/freehire/internal/ingest/atsdetect"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // trusted lists the providers whose atsdetect (provider, board) equals the ingest
@@ -46,29 +47,81 @@ type textFetcher interface {
 
 // Resolver fetches an unrecognized careers page and detects the embedded ATS board.
 type Resolver struct {
-	http textFetcher
+	http         textFetcher
+	appOnePortal func(context.Context, string) string
 }
 
 // New builds a Resolver over the default SSRF-guarded sources client.
-func New() *Resolver { return &Resolver{http: sources.NewClient()} }
+func New() *Resolver {
+	client := sources.NewClient()
+	return &Resolver{http: client, appOnePortal: sources.NewAppOnePortalResolver(client)}
+}
 
 // Resolve fetches rawURL and finds the ATS board it belongs to, returning the catalogue
 // (source, board) and a canonical URL to store. It looks two ways:
 //  1. the Greenhouse embed shape (script for=<board>) via atsdetect — which the URL recognizer
 //     can't parse, since the board is in the query param and the path holds only machinery;
 //  2. any supported ATS apply/board URL embedded in the page, run through the full
-//     atsboard.Recognize (all ~40 ATS, all modes) — this catches a company careers page
+//     atsboard.Recognize (all ~100 ATS, all modes) — this catches a company careers page
 //     that links to its recruitee/peopleforce/zoho/workday board;
 //  3. the platforms whose board IS the careers host (Radancy/Phenom/Jibe/Teamtailor), via
 //     atsdetect.DetectSelfHosted — a site that links to no ATS host because it is the ATS.
 //
 // ok=false when the fetch fails or no board is found.
 func (r *Resolver) Resolve(ctx context.Context, rawURL string) (source, board, canonical string, ok bool) {
-	html, err := r.http.GetText(ctx, rawURL)
+	if multiEmployerIndex(rawURL) {
+		return "", "", "", false
+	}
+	if s, b, canonical, found := r.resolveAppOne(ctx, rawURL); found {
+		return s, b, canonical, true
+	}
+	html, final, err := r.fetchPage(ctx, rawURL)
 	if err != nil {
 		return "", "", "", false
 	}
+	if final != rawURL {
+		if multiEmployerIndex(final) {
+			return "", "", "", false
+		}
+		if s, b, canonical, found := atsboard.Recognize(final); found {
+			return s, b, canonical, true
+		}
+	}
+	return resolveContent(html, final)
+}
 
+// An outgoing link on a multi-employer index identifies a featured job, not a
+// tenant to which the submitted index belongs.
+func multiEmployerIndex(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	path := strings.TrimSuffix(u.Path, "/")
+	switch host {
+	case "web3.career", "jobboard.catch-talents.de":
+		return path == ""
+	case "employmenthero.com":
+		return path == "" || path == "/jobs"
+	default:
+		return false
+	}
+}
+
+// fetchPage keeps the host that served the HTML, which can differ from a pasted
+// vanity URL after a redirect.
+func (r *Resolver) fetchPage(ctx context.Context, rawURL string) (body, final string, err error) {
+	if resolved, ok := r.http.(interface {
+		GetTextResolved(context.Context, string) (string, string, error)
+	}); ok {
+		return resolved.GetTextResolved(ctx, rawURL)
+	}
+	body, err = r.http.GetText(ctx, rawURL)
+	return body, rawURL, err
+}
+
+func resolveContent(html, rawURL string) (source, board, canonical string, ok bool) {
 	// 1. Greenhouse embed (and atsdetect's own gh/lever/ashby URL scan). Trusted set only.
 	if provider, slug, ok := atsdetect.Detect(html); ok && trusted[provider] && slug != "" {
 		return provider, slug, stripTails(rawURL), true
@@ -79,6 +132,10 @@ func (r *Resolver) Resolve(ctx context.Context, rawURL string) (source, board, c
 		if s, b, _, matched := atsboard.Recognize(u); matched {
 			return s, b, stripTails(rawURL), true
 		}
+	}
+
+	if s, b, canonical, found := resolveCustomDomain(html, rawURL); found {
+		return s, b, canonical, true
 	}
 
 	// 3. The host IS the board. Radancy, Phenom, Jibe and Teamtailor tenants serve from the

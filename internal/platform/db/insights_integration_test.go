@@ -25,6 +25,7 @@ type insightSeed struct {
 	skills     []string
 	countries  []string
 	createdAgo int  // days before now
+	postedAgo  *int // days before now; nil = no publication date
 	closedAgo  *int // days before now; nil = still open
 	salary     int  // 0 = no salary disclosed
 	currency   string
@@ -41,9 +42,12 @@ func seedInsightsJob(t *testing.T, ctx context.Context, q *Queries, pool *pgxpoo
 		enrichment = fmt.Sprintf(`{"salary_min":%d,"salary_max":%d,"salary_currency":%q,"salary_period":%q}`,
 			s.salary, s.salary, s.currency, s.period)
 	}
-	var closed any
+	var closed, posted any
 	if s.closedAgo != nil {
 		closed = *s.closedAgo
+	}
+	if s.postedAgo != nil {
+		posted = *s.postedAgo
 	}
 	// skills/countries are NOT NULL text[]; a nil Go slice would bind as NULL.
 	if s.skills == nil {
@@ -60,9 +64,10 @@ func seedInsightsJob(t *testing.T, ctx context.Context, q *Queries, pool *pgxpoo
 			countries  = $4,
 			created_at = now() - make_interval(days => $5::int),
 			closed_at  = CASE WHEN $6::int IS NULL THEN NULL ELSE now() - make_interval(days => $6::int) END,
-			enrichment = $7::jsonb
+			enrichment = $7::jsonb,
+			posted_at  = CASE WHEN $9::int IS NULL THEN NULL ELSE now() - make_interval(days => $9::int) END
 		WHERE external_id = $8`,
-		s.category, s.seniority, s.skills, s.countries, s.createdAgo, closed, enrichment, ext,
+		s.category, s.seniority, s.skills, s.countries, s.createdAgo, closed, enrichment, ext, posted,
 	); err != nil {
 		t.Fatalf("seed facets %s: %v", ext, err)
 	}
@@ -128,7 +133,7 @@ func TestInsightsSalaryPerCurrencyAndSuppression(t *testing.T) {
 	if err := q.DeleteAllInsightsSalaryStats(ctx); err != nil {
 		t.Fatalf("delete salary: %v", err)
 	}
-	if _, err := q.RebuildInsightsSalaryStatsGlobal(ctx, 3); err != nil {
+	if _, err := materializeInsightsSalaryStatsGlobal(q)(ctx, 3); err != nil {
 		t.Fatalf("rebuild salary global: %v", err)
 	}
 
@@ -176,7 +181,7 @@ func TestInsightsSalaryCurrencyCaseMerges(t *testing.T) {
 	if err := q.DeleteAllInsightsSalaryStats(ctx); err != nil {
 		t.Fatalf("delete salary: %v", err)
 	}
-	if _, err := q.RebuildInsightsSalaryStatsGlobal(ctx, 1); err != nil {
+	if _, err := materializeInsightsSalaryStatsGlobal(q)(ctx, 1); err != nil {
 		t.Fatalf("rebuild salary: %v", err)
 	}
 
@@ -203,7 +208,7 @@ func TestInsightsVelocityFaceted(t *testing.T) {
 	if err := q.DeleteAllInsightsVelocityDaily(ctx); err != nil {
 		t.Fatalf("delete velocity: %v", err)
 	}
-	if _, err := q.RebuildInsightsVelocityDaily(ctx); err != nil {
+	if _, err := materializeInsightsVelocityDaily(q)(ctx); err != nil {
 		t.Fatalf("rebuild velocity: %v", err)
 	}
 
@@ -236,7 +241,7 @@ func TestInsightsSkillRollupScoping(t *testing.T) {
 		t.Fatalf("delete skills: %v", err)
 	}
 	for _, rebuild := range []func(context.Context, pgtype.Timestamptz) (int64, error){
-		q.RebuildInsightsSkillStatsGlobal, q.RebuildInsightsSkillStatsByCategory, q.RebuildInsightsSkillStatsByCountry,
+		materializeInsightsSkillStatsGlobal(q), materializeInsightsSkillStatsByCategory(q), materializeInsightsSkillStatsByCountry(q),
 	} {
 		if _, err := rebuild(ctx, prev); err != nil {
 			t.Fatalf("rebuild skills: %v", err)
@@ -272,7 +277,7 @@ func TestInsightsSkillHistorySnapshotIdempotentAndPruned(t *testing.T) {
 	if err := q.DeleteAllInsightsSkillStats(ctx); err != nil {
 		t.Fatalf("delete skills: %v", err)
 	}
-	if _, err := q.RebuildInsightsSkillStatsGlobal(ctx, windowStart()); err != nil {
+	if _, err := materializeInsightsSkillStatsGlobal(q)(ctx, windowStart()); err != nil {
 		t.Fatalf("rebuild skills global: %v", err)
 	}
 
@@ -286,8 +291,8 @@ func TestInsightsSkillHistorySnapshotIdempotentAndPruned(t *testing.T) {
 		t.Errorf("first snapshot rows = %d, want 2", n)
 	}
 
-	// Same week again: the intra-day rollup-stats cadence calls this several times a
-	// week; only the first run within a week should insert.
+	// Same week again: the daily rollup-stats run calls this several times a week;
+	// only the first run within a week should insert.
 	n, err = q.SnapshotInsightsSkillHistory(ctx, thisWeek)
 	if err != nil {
 		t.Fatalf("snapshot again: %v", err)
@@ -355,10 +360,10 @@ func rebuildRoles(t *testing.T, ctx context.Context, q *Queries, prev pgtype.Tim
 	if err := q.DeleteAllInsightsRoleStats(ctx); err != nil {
 		t.Fatalf("delete roles: %v", err)
 	}
-	if _, err := q.RebuildInsightsRoleStatsGlobal(ctx, prev); err != nil {
+	if _, err := materializeInsightsRoleStatsGlobal(q)(ctx, prev); err != nil {
 		t.Fatalf("rebuild roles global: %v", err)
 	}
-	if _, err := q.RebuildInsightsRoleStatsByCountry(ctx, prev); err != nil {
+	if _, err := materializeInsightsRoleStatsByCountry(q)(ctx, prev); err != nil {
 		t.Fatalf("rebuild roles by country: %v", err)
 	}
 }
@@ -516,13 +521,13 @@ func rebuildRoleSkills(t *testing.T, ctx context.Context, q *Queries, minSample 
 	if err := q.DeleteAllInsightsRoleSkillStats(ctx); err != nil {
 		t.Fatalf("delete role skills: %v", err)
 	}
-	if _, err := q.RebuildInsightsRoleSkillStats(ctx, minSample); err != nil {
+	if _, err := materializeInsightsRoleSkillStats(q)(ctx, minSample); err != nil {
 		t.Fatalf("rebuild role skills: %v", err)
 	}
 	if err := q.DeleteAllInsightsRoleSkillSample(ctx); err != nil {
 		t.Fatalf("delete role skill sample: %v", err)
 	}
-	if _, err := q.RebuildInsightsRoleSkillSample(ctx); err != nil {
+	if _, err := materializeInsightsRoleSkillSample(q)(ctx); err != nil {
 		t.Fatalf("rebuild role skill sample: %v", err)
 	}
 }
@@ -551,4 +556,200 @@ func roleSkillSample(t *testing.T, ctx context.Context, q *Queries, cat, sen str
 		t.Fatalf("get role skill sample: %v", err)
 	}
 	return n
+}
+
+// existenceSeeds are the five ways a posting's publication date and first-seen date
+// can relate, all open and all in one role, country, skill and company. Against a
+// 30-day window, two of them existed at the window start and three did not:
+//
+//   - backlog: published 60d ago, first seen 5d ago — an old posting from a board
+//     onboarded inside the window. Existed then; NOT growth.
+//   - fresh:   published 5d ago, first seen 4d ago. Genuinely new; growth.
+//   - undated: no publication date, first seen 5d ago. Falls back to first-seen; growth.
+//   - restamp: published 2d ago, first seen 60d ago — a source re-stamping the date on
+//     repost. Existed from first-seen; NOT growth.
+//   - future:  published 3d FROM NOW (bad source data), first seen 5d ago. Existed from
+//     first-seen; growth.
+//
+// First-seen alone counts only `restamp` as existing then, so every rollup built on
+// it reports +4 where the honest answer is +3.
+var existenceSeeds = []struct {
+	ext        string
+	postedAgo  *int
+	createdAgo int
+}{
+	{"backlog", intPtr(60), 5},
+	{"fresh", intPtr(5), 4},
+	{"undated", nil, 5},
+	{"restamp", intPtr(2), 60},
+	{"future", intPtr(-3), 5},
+}
+
+func intPtr(n int) *int { return &n }
+
+func TestInsightsGrowthCountsExistenceNotDiscovery(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncate(t, pool)
+
+	for _, s := range existenceSeeds {
+		seedInsightsJob(t, ctx, q, pool, s.ext, insightSeed{
+			category: "engineering", seniority: "senior", countries: []string{"de"},
+			skills: []string{"go"}, createdAgo: s.createdAgo, postedAgo: s.postedAgo,
+		})
+	}
+	prev := windowStart()
+
+	t.Run("roles", func(t *testing.T) {
+		rebuildRoles(t, ctx, q, prev)
+		for _, country := range []string{"", "de"} {
+			got := findRole(t, roles(t, ctx, q, country), "engineering", "senior")
+			if got.OpenCount != 5 || got.Growth != 3 {
+				t.Errorf("country %q: {open %d, growth %d}, want {5, 3}", country, got.OpenCount, got.Growth)
+			}
+		}
+	})
+
+	t.Run("skills", func(t *testing.T) {
+		if err := q.DeleteAllInsightsSkillStats(ctx); err != nil {
+			t.Fatalf("delete skills: %v", err)
+		}
+		for _, rebuild := range []func(context.Context, pgtype.Timestamptz) (int64, error){
+			materializeInsightsSkillStatsGlobal(q), materializeInsightsSkillStatsByCategory(q), materializeInsightsSkillStatsByCountry(q),
+		} {
+			if _, err := rebuild(ctx, prev); err != nil {
+				t.Fatalf("rebuild skills: %v", err)
+			}
+		}
+		for _, scope := range []struct{ cat, country string }{{"", ""}, {"engineering", ""}, {"", "de"}} {
+			got := findSkill(t, skills(t, ctx, q, scope.cat, scope.country), "go")
+			if got.OpenCount != 5 || got.Growth != 3 {
+				t.Errorf("scope %+v: {open %d, growth %d}, want {5, 3}", scope, got.OpenCount, got.Growth)
+			}
+		}
+	})
+
+	t.Run("company growth", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE jobs SET company_slug = 'acme'`); err != nil {
+			t.Fatalf("set company: %v", err)
+		}
+		if err := q.DeleteAllInsightsCompanyGrowth(ctx); err != nil {
+			t.Fatalf("delete growth: %v", err)
+		}
+		if _, err := materializeInsightsCompanyGrowth(q)(ctx, prev); err != nil {
+			t.Fatalf("rebuild growth: %v", err)
+		}
+		got, ok := companyGrowth(t, ctx, q, "acme")
+		if !ok || got.openCount != 5 || got.openCountPrev != 2 {
+			t.Errorf("acme = %+v (present=%v), want open_count=5 open_count_prev=2", got, ok)
+		}
+	})
+}
+
+// TestInsightsRollupsExcludePrivatePostings plants one public and one private (pasted
+// JD) posting that are identical in every facet, then asserts that each public rollup
+// counts exactly one of them. Reverting the NOT is_private clause of any Compute
+// statement below makes its assertion read 2.
+func TestInsightsRollupsExcludePrivatePostings(t *testing.T) {
+	pool := startPostgres(t)
+	q := New(pool)
+	ctx := context.Background()
+	truncate(t, pool)
+
+	seed := insightSeed{category: "backend", seniority: "senior", skills: []string{"go"}, countries: []string{"de"}, createdAgo: 3}
+	seedInsightsJob(t, ctx, q, pool, "pub", seed)
+	seedInsightsJob(t, ctx, q, pool, "priv", seed)
+	if _, err := pool.Exec(ctx, `UPDATE jobs SET is_private = true, source = 'pasted' WHERE external_id = 'priv'`); err != nil {
+		t.Fatalf("mark private: %v", err)
+	}
+	for _, ext := range []string{"pub", "priv"} {
+		var id int64
+		if err := pool.QueryRow(ctx, `SELECT id FROM jobs WHERE external_id = $1`, ext).Scan(&id); err != nil {
+			t.Fatalf("job id %s: %v", ext, err)
+		}
+		seedJobViews(t, pool, id, 2, 1, 1)
+	}
+
+	prev := windowStart()
+	rebuildRoles(t, ctx, q, prev)
+	rebuildRoleCountries(t, ctx, q, prev)
+	if err := q.DeleteAllInsightsSkillStats(ctx); err != nil {
+		t.Fatalf("delete skills: %v", err)
+	}
+	for name, rebuild := range map[string]func(context.Context, pgtype.Timestamptz) (int64, error){
+		"skills global":      materializeInsightsSkillStatsGlobal(q),
+		"skills by category": materializeInsightsSkillStatsByCategory(q),
+		"skills by country":  materializeInsightsSkillStatsByCountry(q),
+	} {
+		if _, err := rebuild(ctx, prev); err != nil {
+			t.Fatalf("rebuild %s: %v", name, err)
+		}
+	}
+	if err := q.DeleteAllInsightsVelocityDaily(ctx); err != nil {
+		t.Fatalf("delete velocity: %v", err)
+	}
+	if _, err := materializeInsightsVelocityDaily(q)(ctx); err != nil {
+		t.Fatalf("rebuild velocity: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM insights_company_stats`); err != nil {
+		t.Fatalf("delete company stats: %v", err)
+	}
+	if _, err := materializeInsightsCompanyStats(q)(ctx); err != nil {
+		t.Fatalf("rebuild company stats: %v", err)
+	}
+	rebuildViews(t, ctx, q)
+	if err := q.DeleteAllInsightsCompanyGrowth(ctx); err != nil {
+		t.Fatalf("delete company growth: %v", err)
+	}
+	if _, err := materializeInsightsCompanyGrowth(q)(ctx, prev); err != nil {
+		t.Fatalf("rebuild company growth: %v", err)
+	}
+	growth, _ := companyGrowth(t, ctx, q, "acme")
+	if err := q.DeleteAllJobDailyStats(ctx); err != nil {
+		t.Fatalf("delete daily stats: %v", err)
+	}
+	daily, err := q.ComputeJobDailyStats(ctx, pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true})
+	if err != nil {
+		t.Fatalf("compute daily stats: %v", err)
+	}
+	var dailyAdded int32
+	for _, r := range daily {
+		dailyAdded += r.Added
+	}
+
+	var companyOpen, companyAdded int
+	if err := pool.QueryRow(ctx,
+		`SELECT COALESCE(max(open), 0), COALESCE(sum(added), 0) FROM insights_company_stats WHERE company_slug = 'acme'`,
+	).Scan(&companyOpen, &companyAdded); err != nil {
+		t.Fatalf("read company stats: %v", err)
+	}
+	views, err := q.GetCompanyViews(ctx, "acme")
+	if err != nil {
+		t.Fatalf("get company views: %v", err)
+	}
+	velocityAdded, _ := velocitySum(t, ctx, q, "category", "backend")
+	cells := roleCountryCells(t, ctx, pool)
+
+	for _, c := range []struct {
+		name string
+		got  int64
+	}{
+		{"role global backend/senior open", int64(findRole(t, roles(t, ctx, q, ""), "backend", "senior").OpenCount)},
+		{"role de backend/senior open", int64(findRole(t, roles(t, ctx, q, "de"), "backend", "senior").OpenCount)},
+		{"role-country backend/de open", int64(cells["backend/de"].open)},
+		{"skill go global open", int64(findSkill(t, skills(t, ctx, q, "", ""), "go").OpenCount)},
+		{"skill go backend open", int64(findSkill(t, skills(t, ctx, q, "backend", ""), "go").OpenCount)},
+		{"skill go de open", int64(findSkill(t, skills(t, ctx, q, "", "de"), "go").OpenCount)},
+		{"velocity backend added", int64(velocityAdded)},
+		{"company acme open", int64(companyOpen)},
+		{"company acme added", int64(companyAdded)},
+		{"company acme views", views.Views},
+		{"company growth acme open_count", int64(growth.openCount)},
+		{"job daily stats added", int64(dailyAdded)},
+	} {
+		if c.got != 1 {
+			t.Errorf("%s = %d, want 1 (the private posting must not count)", c.name, c.got)
+		}
+	}
 }

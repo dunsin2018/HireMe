@@ -11,73 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const backfillEmployerReplyEvents = `-- name: BackfillEmployerReplyEvents :one
-WITH batch AS (
-    SELECT em.id, em.user_id, em.job_id, em.status_signal, em.received_at, em.source
-      FROM emails em
-     WHERE em.id > $1
-       AND em.job_id IS NOT NULL
-     ORDER BY em.id
-     LIMIT $2
-), ins AS (
-    INSERT INTO application_events (
-        user_id, job_id, company_slug, kind, signal, occurred_at, source, source_ref
-    )
-    SELECT b.user_id, b.job_id, j.company_slug, 'employer_reply', COALESCE(b.status_signal, ''), b.received_at,
-           CASE b.source
-               WHEN 'gmail'    THEN $3::text
-               WHEN 'hosted'   THEN $4::text
-               WHEN 'external' THEN $5::text
-           END,
-           b.id
-      FROM batch b JOIN jobs j ON j.id = b.job_id
-     WHERE b.source IN ('gmail', 'hosted', 'external')
-    ON CONFLICT (user_id, kind, source_ref) WHERE source_ref IS NOT NULL AND retracted_at IS NULL
-    DO NOTHING
-    RETURNING 1
-)
-SELECT COALESCE(max(b.id), 0)::bigint AS last_id,
-       count(*)::bigint               AS scanned,
-       (SELECT count(*) FROM ins)::bigint AS inserted
-  FROM batch b
-`
-
-type BackfillEmployerReplyEventsParams struct {
-	ID          int64  `json:"id"`
-	BatchSize   int32  `json:"batch_size"`
-	SrcGmail    string `json:"src_gmail"`
-	SrcHosted   string `json:"src_hosted"`
-	SrcExternal string `json:"src_external"`
-}
-
-type BackfillEmployerReplyEventsRow struct {
-	LastID   int64 `json:"last_id"`
-	Scanned  int64 `json:"scanned"`
-	Inserted int64 `json:"inserted"`
-}
-
-// Replay one keyset batch of already-linked mail into the ledger.
-//
-// Deleted mail is included deliberately. Deletion hides content; it does not un-happen the
-// reply, and excluding it here would bake the very inbox-hygiene dependence this ledger
-// exists to remove into its starting contents.
-//
-// The three appevent source names arrive as parameters rather than being written here, so
-// the vocabulary stays in Go where a pin test guards it. Mail from an unrecognised store
-// is skipped rather than defaulted: an unknown provenance must not read as observed.
-func (q *Queries) BackfillEmployerReplyEvents(ctx context.Context, arg BackfillEmployerReplyEventsParams) (BackfillEmployerReplyEventsRow, error) {
-	row := q.db.QueryRow(ctx, backfillEmployerReplyEvents,
-		arg.ID,
-		arg.BatchSize,
-		arg.SrcGmail,
-		arg.SrcHosted,
-		arg.SrcExternal,
-	)
-	var i BackfillEmployerReplyEventsRow
-	err := row.Scan(&i.LastID, &i.Scanned, &i.Inserted)
-	return i, err
-}
-
 const lastStageSetAt = `-- name: LastStageSetAt :one
 SELECT max(occurred_at)::timestamptz AS last_stage_set_at
   FROM application_events
@@ -272,7 +205,7 @@ type ListApplicationEventsInRangeRow struct {
 // see they made.
 //
 // The employer is taken from the event's own denormalized slug, never through the posting.
-// cmd/prune clears job_id, and an event that had to join jobs for its company would drop
+// Deleting a posting clears job_id, and an event that had to join jobs for its company would drop
 // out of the range retroactively — the instability the ledger exists to remove. The
 // posting is joined only for the slug the SPA links with, and legitimately comes back
 // absent.
@@ -340,6 +273,7 @@ SELECT em.user_id, em.application_id, em.job_id,
   LEFT JOIN jobs j ON j.id = em.job_id
  WHERE em.id      = $1
    AND em.user_id = $2
+   AND em.direction = 'incoming'
    AND (em.application_id IS NOT NULL OR em.job_id IS NOT NULL)
 ON CONFLICT (user_id, kind, source_ref) WHERE source_ref IS NOT NULL AND retracted_at IS NULL
 DO NOTHING
@@ -369,7 +303,7 @@ type RecordEmailApplicationEventParams struct {
 // `event_source` is derived from the message's store by the caller, keeping that
 // vocabulary in Go where a pin test guards it.
 // The application the reply belongs to is what the aggregates pair on, so it is resolved
-// here rather than left to be inferred later from a job_id that cmd/prune clears. The
+// here rather than left to be inferred later from a job_id that deleting the posting clears. The
 // message's own application_id wins; falling back to the posting is sound only because
 // this runs at write time, while the posting still exists.
 // The employer comes from the application when the message names one, and from the
@@ -393,9 +327,9 @@ WHERE em.id            = $1
   AND ae.retracted_at IS NULL
   -- The PAIR, not either half. On the application alone this is blind to mail that
   -- names no application — re-linking it between two postings would move nothing. On
-  -- the posting alone, cmd/prune clears both sides and the row reads as "moved
+  -- the posting alone, deleting it clears both sides and the row reads as "moved
   -- elsewhere", retracting a fact nobody corrected. Row-wise IS DISTINCT FROM gets the
-  -- NULLs right in both directions: a pruned pair (app, NULL) equals itself, and
+  -- NULLs right in both directions: a deleted posting's pair (app, NULL) equals itself, and
   -- (NULL, jobA) differs from (NULL, jobB).
   AND (ae.application_id, ae.job_id) IS DISTINCT FROM (em.application_id, em.job_id)
 `

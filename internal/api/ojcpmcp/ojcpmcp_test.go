@@ -2,14 +2,15 @@ package ojcpmcp
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/api/ojcp"
+	"github.com/strelov1/freehire/internal/api/ojcp"
 )
 
 // This transport had no tests at all, which is how it shipped returning plain Go errors
@@ -143,4 +144,63 @@ func (r *recordingReader) canServe(tool string) bool {
 		return err == nil
 	}
 	return false
+}
+
+// Every OJCP tool reads, and a client decides whether to ask the person before a call from
+// these hints — unset, readOnlyHint is false and destructiveHint true, so a search was being
+// announced as a tool that may delete data. Walks the REGISTERED tools over the SDK, so a
+// tool added without the block fails here.
+func TestEveryToolIsAnnouncedReadOnly(t *testing.T) {
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	go func() { _ = newServer(&recordingReader{}, "").Run(context.Background(), serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	if len(listed.Tools) == 0 {
+		t.Fatal("no tools listed")
+	}
+	for _, tool := range listed.Tools {
+		a := tool.Annotations
+		if a == nil || !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint || a.OpenWorldHint == nil {
+			t.Errorf("%s: annotations = %+v, want readOnlyHint true, destructiveHint false, openWorldHint set", tool.Name, a)
+		}
+	}
+}
+
+// A boolean sub-schema (`"candidate_context": true`) is valid JSON Schema, but MCP's own
+// type definitions require every `properties` value to be an object, so a strict client —
+// the TypeScript SDK among them — rejects the WHOLE tools/list answer over one field. The
+// SDK writes `true` for a Go `any` field with nothing to say about it; a description makes
+// it an object. Found by the official MCP conformance suite (tools-list).
+func TestEveryInputPropertyIsAnObjectSchema(t *testing.T) {
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	go func() { _ = newServer(&recordingReader{}, "").Run(context.Background(), serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = session.Close() }()
+
+	listed, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range listed.Tools {
+		schema, _ := tool.InputSchema.(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		for name, prop := range props {
+			if _, ok := prop.(map[string]any); !ok {
+				t.Errorf("%s.%s = %v, want an object schema", tool.Name, name, prop)
+			}
+		}
+	}
 }

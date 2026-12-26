@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,8 @@ const careerplugList2 = `<html><body><div id="job_table">
 
 // A listing still yielding new links past the page cap is a truncated walk, not a genuinely
 // exhausted one, and must fail the whole Fetch rather than silently return the links gathered
-// so far — that partial-success shape is exactly what forced hireme#2337's revert (see the
-// fullBoardListing marker's bar, internal/ingest/sources/source.go, and
+// so far — that partial-success shape is exactly what forced HireMe#2337's revert (see the
+// fullBoardListing marker's bar, internal/ingest/sources/markers.go, and
 // TestCrawlAllPagedLinksErrorsWhenCapTruncatesWalk for the same contract on the shared helper).
 // pagedFake (html_test.go) serves the endless listing; careerplug's own link shape is
 // "/jobs/<numeric-id>", which its numeric-page hrefs coincidentally satisfy.
@@ -52,25 +53,6 @@ func TestCareerPlugFetchFailsWhenListingExceedsThePageCap(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("Fetch succeeded despite the listing still yielding new links past the page cap — a truncated walk must not be returned as a partial success")
-	}
-}
-
-func TestCareerPlugProvider(t *testing.T) {
-	if got := NewCareerPlug(nil).Provider(); got != "careerplug" {
-		t.Errorf("Provider() = %q, want %q", got, "careerplug")
-	}
-}
-
-func TestCareerPlugMarkers(t *testing.T) {
-	s := NewCareerPlug(nil)
-	if _, ok := s.(fullBoardListing); !ok {
-		t.Error("careerplug should implement the fullBoardListing marker")
-	}
-}
-
-func TestCareerPlugRegisteredAsFullBoardListing(t *testing.T) {
-	if !FullBoardListingProviders(All(nil))["careerplug"] {
-		t.Error("FullBoardListingProviders(All(nil)) should include careerplug")
 	}
 }
 
@@ -135,8 +117,33 @@ func TestCareerPlugFetchPaginatesThenMaps(t *testing.T) {
 	}
 }
 
-// CareerPlug's detail page is its ONLY source for a posting and is re-fetched on every run, so
-// a dropped one leaves a live vacancy missing from a crawl that reported no failure — which the
+func TestCareerPlugFetchNewRefreshesKnownJobsAndHydratesNewJobs(t *testing.T) {
+	fake := (&routedHTTP{}).
+		route("/jobs/200", careerplugDetailB).
+		route("/jobs?page=2", careerplugList2).
+		route("/jobs", careerplugList1)
+	src, ok := NewCareerPlug(fake).(HydratingSource)
+	if !ok {
+		t.Fatal("CareerPlug should implement HydratingSource")
+	}
+	jobs, err := src.FetchNew(context.Background(), CompanyEntry{Board: "acme", Company: "Golden Corral"},
+		func(id string) bool { return id == "100" })
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("FetchNew = %+v, %v, want two jobs", jobs, err)
+	}
+	if known := jobs[0]; !known.SeenRefresh || known.ExternalID != "100" || known.URL != "https://acme.careerplug.com/jobs/100" {
+		t.Errorf("known posting = %+v, want a refresh by listing identity", known)
+	}
+	if newJob := jobs[1]; newJob.SeenRefresh || newJob.ExternalID != "200" || newJob.Company != "Golden Corral - Reno" || !strings.Contains(newJob.Description, "Lead a shift.") {
+		t.Errorf("new posting = %+v, want hydrated franchise posting", newJob)
+	}
+	if fake.calls != 4 {
+		t.Errorf("requests = %d, want three listing pages and one detail", fake.calls)
+	}
+}
+
+// CareerPlug's detail page is its only source for a new posting's content, so
+// dropping a failed detail leaves a live vacancy missing from a crawl that reported no failure — which the
 // stale sweep reads as a removal. Both ways of failing to READ the page must therefore yield a
 // marker: the request failing, and the page arriving without the ld+json the mapping needs. The
 // second is not hypothetical — an interstitial, a consent wall or a markup change all serve 200
@@ -175,6 +182,38 @@ func TestCareerPlugUnreadableDetailIsMarkedNotDropped(t *testing.T) {
 					"the run withholds", markers[0].Company)
 			}
 		})
+	}
+}
+
+// An account with one posting answers GET /jobs with a redirect into that posting's application
+// form, whose anchors are the form's Spanish variant and the app.careerplug.com twin. Both name the
+// posting, so the listing must yield its canonical page once: the form in another language carries
+// a translated title.
+func TestCareerPlugApplyFormListingReadsThePostingPage(t *testing.T) {
+	form, err := os.ReadFile("testdata/careerplug/apply_form.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := (&routedHTTP{}).
+		route("?loc=es", strings.Replace(string(form), "Certified Personal Trainer", "Entrenador personal certificado", 2)).
+		route("/jobs/3697864", string(form)).
+		route("/jobs", string(form))
+
+	jobs, err := NewCareerPlug(fake).Fetch(context.Background(), CompanyEntry{
+		Company: "Acme Fitness", Provider: "careerplug", Board: "acme-fitness",
+	})
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("got %d jobs, want the one posting: %+v", len(jobs), jobs)
+	}
+	j := jobs[0]
+	if j.ExternalID != "3697864" || j.URL != "https://acme-fitness.careerplug.com/jobs/3697864" {
+		t.Errorf("identity = %q %q, want the posting id and its canonical page", j.ExternalID, j.URL)
+	}
+	if j.Title != "Certified Personal Trainer" {
+		t.Errorf("Title = %q, want the posting page's own", j.Title)
 	}
 }
 

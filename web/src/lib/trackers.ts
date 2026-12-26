@@ -3,14 +3,16 @@
 // imports and unit-testable; this file is client-only and verified via the banner
 // visual pass. Both the boot hook and the banner's Accept action route through here
 // so the PostHog config is assembled in exactly one place.
-import { env } from '$env/dynamic/public';
+import { PUBLIC_GA_MEASUREMENT_ID, PUBLIC_POSTHOG_HOST, PUBLIC_POSTHOG_KEY } from '$app/env/public';
 import { type AnalyticsConfig, initTrackers } from './analytics';
-import { trackersAllowed } from './consent.svelte';
+import { adsMeasurementAllowed, trackersAllowed } from './consent.svelte';
 
 function config(): AnalyticsConfig {
   return {
-    key: env.PUBLIC_POSTHOG_KEY ?? '',
-    apiHost: env.PUBLIC_POSTHOG_HOST || '/ingest',
+    key: PUBLIC_POSTHOG_KEY ?? '',
+    gaMeasurementId: PUBLIC_GA_MEASUREMENT_ID ?? '',
+    apiHost: PUBLIC_POSTHOG_HOST || '/ingest',
+    adsMeasurement: adsMeasurementAllowed(),
   };
 }
 
@@ -28,22 +30,27 @@ export function startTrackers(): void {
 // takes them out of that contention.
 //
 // The timeout is what keeps this a deferral rather than a gamble: a page that
-// never goes idle still starts them, just late. Consent has already been checked
-// by the time we get here, so waiting cannot turn into consent-less tracking.
+// never goes idle still starts them, just late. Consent is checked both when the
+// start is scheduled and when it runs, so waiting cannot turn into consent-less tracking.
 const BOOT_IDLE_TIMEOUT_MS = 3000;
+
+// Checked again when the deferred start runs: a refusal in another tab may land during the wait.
+function startIfStillAllowed(): void {
+  if (trackersAllowed()) startTrackers();
+}
 
 /** Start trackers only when consent currently allows it: the visitor is not
  *  consent-required, or has already granted consent.
  *
  *  Deferred to the first idle moment. Calls made in the meantime are not lost —
- *  $lib/analytics queues them and replays them in order once the SDK is up. */
+ *  #lib/analytics queues them and replays them in order once the SDK is up. */
 export function startTrackersIfAllowed(): void {
   if (!trackersAllowed()) return;
   // requestIdleCallback is unsupported on older Safari; a plain timer is the
   // same deferral without the idle heuristic.
   if (typeof requestIdleCallback === 'function') {
-    requestIdleCallback(startTrackers, { timeout: BOOT_IDLE_TIMEOUT_MS });
+    requestIdleCallback(startIfStillAllowed, { timeout: BOOT_IDLE_TIMEOUT_MS });
   } else {
-    setTimeout(startTrackers, BOOT_IDLE_TIMEOUT_MS);
+    setTimeout(startIfStillAllowed, BOOT_IDLE_TIMEOUT_MS);
   }
 }

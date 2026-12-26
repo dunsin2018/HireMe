@@ -28,6 +28,7 @@
         "accent-foreground",
         "destructive",
         "destructive-foreground",
+        "destructive-strong",
         "border",
         "input",
         "ring",
@@ -36,10 +37,21 @@
         "brand-strong",
         "brand-muted",
         "brand-ring",
+        "linkedin",
+        "linkedin-strong",
         "warning",
         "warning-foreground",
         "warning-strong",
-        "warning-muted"
+        "warning-muted",
+        "success",
+        "success-foreground",
+        "success-strong",
+        "success-muted",
+        "chart-1",
+        "chart-2",
+        "chart-3",
+        "chart-4",
+        "chart-5"
       ]
     },
     {

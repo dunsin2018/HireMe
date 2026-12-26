@@ -31,7 +31,7 @@ func TestGetGlobalCompanyResponse_SumsAcrossCompanies(t *testing.T) {
 	}
 	seedReply(t, q, answered, jobA, "global-reply-1")
 
-	if _, err := q.RebuildInsightsCompanyResponse(ctx); err != nil {
+	if _, err := materializeInsightsCompanyResponse(q)(ctx); err != nil {
 		t.Fatalf("RebuildInsightsCompanyResponse: %v", err)
 	}
 
@@ -64,7 +64,7 @@ func TestGetGlobalCompanyResponse_IncludesCompaniesBelowTheirOwnGate(t *testing.
 		}
 	}
 
-	if _, err := q.RebuildInsightsCompanyResponse(ctx); err != nil {
+	if _, err := materializeInsightsCompanyResponse(q)(ctx); err != nil {
 		t.Fatalf("RebuildInsightsCompanyResponse: %v", err)
 	}
 
@@ -190,7 +190,7 @@ func TestGetUserResponseRate_RetractedReplyDoesNotCount(t *testing.T) {
 	}
 }
 
-// cmd/prune is the only hard-delete path for jobs, and application_events.job_id is ON
+// A job can be hard-deleted, and application_events.job_id is ON
 // DELETE SET NULL — so a removal must not change what this query says about the caller.
 // The denominator survives on its own (observable's WHERE clause never joins jobs). The
 // numerator is the half at risk: the reply is matched back to its application through

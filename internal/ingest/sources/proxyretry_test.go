@@ -97,6 +97,35 @@ func TestRefusalRetryUsesFallbackOn403(t *testing.T) {
 	}
 }
 
+// A challenge is a verdict on the direct IP's fingerprint and reputation, so another IP is worth
+// its one try, exactly as for a 403 — even when the challenge comes as a 429.
+func TestRefusalRetryUsesFallbackOnChallenge(t *testing.T) {
+	var directHits, fallbackHits atomic.Int64
+	direct := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		directHits.Add(1)
+		w.Header().Set("cf-mitigated", "challenge")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(direct.Close)
+	fallback := countingServer(t, http.StatusOK, `{"ok":true}`, &fallbackHits)
+
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := twoWayClient(t, direct, fallback).GetJSON(context.Background(), "https://board.example/x", &out); err != nil {
+		t.Fatalf("GetJSON: %v", err)
+	}
+	if !out.OK {
+		t.Error("decoded body did not come from the fallback")
+	}
+	if got := directHits.Load(); got != 1 {
+		t.Errorf("direct hits = %d, want 1", got)
+	}
+	if got := fallbackHits.Load(); got != 1 {
+		t.Errorf("fallback hits = %d, want 1", got)
+	}
+}
+
 // Without a fallback a 403 must behave exactly as before — returned immediately, not retried.
 // This is what keeps the change inert for every provider that is not opted in.
 func TestNoFallbackLeaves403Final(t *testing.T) {
@@ -141,6 +170,23 @@ func TestFallbackTriedOnlyOnce(t *testing.T) {
 	var out struct{}
 	if err := twoWayClient(t, direct, fallback).GetJSON(context.Background(), "https://board.example/x", &out); err == nil {
 		t.Fatal("GetJSON succeeded, want a rate-limit error")
+	}
+	if got := fallbackHits.Load(); got != 1 {
+		t.Errorf("fallback hits = %d, want 1 — the shared proxy IP gets one try, not every retry", got)
+	}
+}
+
+// The 403 path has its own once-only guard (the proxy is only ever tried through
+// switchToRefusalEgress), separate from the 429 path's. teamtailor meets bulk 403s, so a proxy
+// that refuses too must not be offered the same request again on every remaining attempt.
+func TestFallbackTriedOnlyOnceOn403(t *testing.T) {
+	var directHits, fallbackHits atomic.Int64
+	direct := countingServer(t, http.StatusForbidden, "", &directHits)
+	fallback := countingServer(t, http.StatusForbidden, "", &fallbackHits)
+
+	var out struct{}
+	if err := twoWayClient(t, direct, fallback).GetJSON(context.Background(), "https://board.example/x", &out); err == nil {
+		t.Fatal("GetJSON succeeded, want a 403 error")
 	}
 	if got := fallbackHits.Load(); got != 1 {
 		t.Errorf("fallback hits = %d, want 1 — the shared proxy IP gets one try, not every retry", got)

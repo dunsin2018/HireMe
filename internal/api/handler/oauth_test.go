@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -12,9 +11,10 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/identity/auth/oauth"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/identity/auth/oauth"
 )
 
 // fakeProvider is a stub oauth.Provider for handler-level tests.
@@ -62,7 +62,7 @@ func oauthApp(providers map[string]oauth.Provider) *fiber.App {
 		oauthCodes:     oauth.NewCodeStore(time.Minute),
 		frontendOrigin: "http://app.example",
 	}
-	app.Get("/api/v1/auth/oauth/providers", h.ListOAuthProviders)
+	app.Get("/api/v1/auth/oauth/providers", newContract(contractHandlers{authHandlers: h}))
 	app.Get("/api/v1/auth/oauth/:provider/start", h.OAuthStart)
 	app.Get("/api/v1/auth/oauth/:provider/callback", h.OAuthCallback)
 	app.Post("/api/v1/auth/oauth/:provider/callback", h.OAuthCallback)
@@ -250,9 +250,9 @@ func TestOAuthCallback_ErrorRedirectUsesRequestOrigin(t *testing.T) {
 			issuer:         auth.NewIssuer("test-secret", time.Hour),
 			oauth:          fakeRegistry{"google": &fakeProvider{name: "google"}},
 			oauthCodes:     oauth.NewCodeStore(time.Minute),
-			frontendOrigin: "https://hireme.dev",
-			cookieDomains:  []string{"hireme.dev", "hiremetoday.ca"},
-			servedHosts:    []string{"hireme.dev", "hiremetoday.ca"},
+			frontendOrigin: "https://www.hiremetoday.ca",
+			cookieDomains:  []string{"www.hiremetoday.ca", "hiremetoday.ca"},
+			servedHosts:    []string{"www.hiremetoday.ca", "hiremetoday.ca"},
 		}
 		app.Get("/api/v1/auth/oauth/:provider/callback", h.OAuthCallback)
 		return app
@@ -275,7 +275,7 @@ func TestOAuthCallback_ErrorRedirectUsesRequestOrigin(t *testing.T) {
 	if loc := callback("hiremetoday.ca"); loc != "https://hiremetoday.ca/?auth_error=oauth" {
 		t.Errorf("served-domain callback Location = %q, want host-derived https://hiremetoday.ca", loc)
 	}
-	if loc := callback("evil.example"); loc != "https://hireme.dev/?auth_error=oauth" {
+	if loc := callback("evil.example"); loc != "https://www.hiremetoday.ca/?auth_error=oauth" {
 		t.Errorf("unknown-host callback Location = %q, want canonical frontendOrigin fallback", loc)
 	}
 }

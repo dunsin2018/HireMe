@@ -73,7 +73,7 @@ decimal string and its magnitude is documented as unbounded. (The 2026-09-04
 `discord_links` table this replaces used `bigint`; it was dropped with the removed
 contribution bot and nothing carries over.)
 
-`UNIQUE` on `discord_user_id` is the substantive constraint: without it two hireme
+`UNIQUE` on `discord_user_id` is the substantive constraint: without it two HireMe
 accounts could point at one Discord account and share a single subscription's access.
 A collision is refused with a message naming the conflict, not silently reassigned.
 
@@ -130,7 +130,7 @@ the worker is a no-op that never opens the pool.
 
 ### Configured by hand in Discord, not in code
 
-Two steps no code performs, both recorded in `hireme-ops' provision/host2/AGENTS.md`:
+Two steps no code performs, both recorded in `freehire-ops' provision/host2/AGENTS.md`:
 
 1. On each closed channel, deny `View Channel` to `@everyone` and allow it to `Paid`.
 2. **Drag the bot's own role above `Paid` in Server Settings → Roles.** A bot cannot

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Bot } from '@lucide/svelte';
-  import { cn } from '$lib/ui';
+  import { cn } from '#lib/ui/index.js';
 
   // States that candidates have reported this employer screening with an AI
   // interviewer, and how many said so.
@@ -31,6 +31,6 @@
   >
     <Bot class="size-3.5 shrink-0" aria-hidden="true" />
     AI interview
-    <span class="tabular-nums opacity-70">{shown}</span>
+    <span class="tabular-nums">{shown}</span>
   </span>
 {/if}

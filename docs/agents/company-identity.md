@@ -27,6 +27,9 @@ for display names, and [internal/job/collections](../../internal/job/collections
   same evidence (`Hilton Luxor Resort & Spa` outweighs every real S.p.A.). `group` is out
   because it is not a form at all — collapsing `bosch-group` into `bosch` is a judgement, and
   judgements belong to the merge worker, which shows a dry run and records a reversible alias.
+- **A Japanese form is kept as a mark, not dropped** (`株式会社Speee` → `speee-kk`). Dropping it
+  failed the test above: 726 small Japanese firms landed on an unrelated namesake's key
+  (株式会社タケダ on Takeda), because a romanised short name is so often someone else's word.
 - **`company_slug_aliases` is the one company-adjacent table that is NOT derived from `jobs`.**
   Everything else here is rebuilt by `SyncCompaniesFromJobs`, and `DeleteOrphanCompanies`
   removes any `companies` row no job references. A canonical decision recorded there would
@@ -38,6 +41,14 @@ for display names, and [internal/job/collections](../../internal/job/collections
   spelling nobody ever merged still reaches the canon its folded form owns; `GET
   /companies/:slug` asks by `alias_slug` to serve a 301 — and only AFTER the company read
   misses, so a company that came back is never shadowed by the row that once retired it.
+- **A name with no posting behind it resolves through the same key, and refuses what is
+  unsettled.** `internal/job/formeremployer` maps the company names of a person's experience
+  bank to slugs for the "Hiring again" filter: `CompanyKey` of the name, the registry by
+  `folded_key`, and otherwise the hiring companies whose slug folds to it
+  (`companies_folded_slug_idx`). Two hiring slugs on one key and no registry entry to choose
+  between them is refused, never resolved — the `cmd/publish-logo-domains` rule, because a
+  wrong employer shown under a familiar name is worse than none. The package doc carries the
+  measured precision and the rest of its refusals.
 - **`folded_key` is the ALIAS's own fold, never the group's.** For a folded group the two are
   the same by construction, so the distinction only shows up on a curated group — whose members
   do not share a fold, that being what makes it curated. Writing the group's key there leaves
@@ -111,6 +122,38 @@ as aliases. A curated group overrides that grouping: its canon is the one the li
 the one an election reaches — Sopra Steria's artefact board carries 1,336 open jobs against the
 real company's 337, so an election would retire the company into its own artefact.
 
+A company with NO twin is planned too when the rule itself has moved under it: its stored slug
+is the plain `Slug` of its name, yet `CompanySlug` now derives another — a form the rule learned
+to strip after the slug was minted. The Japanese forms are the case that made this necessary:
+株式会社 used to reach `Slug` whole and was romanised as Chinese, `zhu-shi-hui-she-…`, on ~12k
+companies (2026-10-26); it now keys as a Latin mark (`speee-kk`), so almost none of them has
+another spelling to merge with. Ingest and
+`backfill-derive` re-key such a company regardless; skipping it here would leave the old URL
+404ing with no alias. The South-Asian forms are the second case and a different shape: the rule
+already stripped "Ltd" but not the "Pvt" or "Private" before it, so "Acme Pvt Ltd" was minted
+`acme-pvt` — neither the plain slug nor the current key (1,936 companies, 2026-10-27). A stored
+slug that lies BETWEEN the two (the current key a prefix of it, it a prefix of the plain slug,
+compared folded and cut only at a word boundary) is planned the same way, since everything it
+carries beyond the key is a form. The test is `normalize.SlugPredatesRule`, and
+`backfill-derive` applies the SAME one when it re-keys a slug itself: it records the
+`legal_form` alias only when every row it moved off the old slug passes it and all of them land
+on one new slug, so the old URL 301s instead of serving an empty page. A slug a rename left
+behind, or one two employers shared under the old rule, gets no alias from it — that stays a
+judgement for this worker's reviewed waves. The statement also refuses an alias that would move
+a canon, point at a retired slug, or give a folded key a second canon.
+Any other slug that is not the plain slug of the latest name is left alone — it drifted because
+the source renamed the employer, which is a judgement, not a form.
+`--reason legal_form` takes only the groups whose every alias is that pure-rule class, so a
+wave like this one can run without dragging the unreviewed spelling backlog along with it.
+`--only-slugs <file>` narrows a wave to the whole groups holding a listed slug — how a few
+groups already read by a person are taken without the rest of the spelling backlog.
+`--exact-slugs <file>` plans over only the listed slugs and reads only their rows through the
+index. `--only-slugs` still reads the whole table first, which on 22.8M rows did not finish in 50
+minutes under prod's load (2026-11-03). The election sees only what is listed, so name every slug
+of each group; an unlisted member stays where it is until a later wave.
+A plan the registry contradicts (a retired canon, a slug or folded key already settled on another
+canon) is refused whole, because the election cannot see a frozen canon that was not listed.
+
 It reports by default; `--apply` writes and `--min-jobs` bounds a wave so the plan
 stays short enough to read. Jobs move in chunks whose statement selects rows still carrying the
 retired slug, so an updated row leaves the set — the loop ends on its own, a re-run moves
@@ -118,9 +161,14 @@ nothing, and an interrupted wave resumes. The alias row is written BEFORE its jo
 killed between the two then leaves a slug that redirects to a company whose count is short,
 where the other order leaves a slug with no jobs and no record of where they went.
 
-A wave ends by reconciling the derived catalogue — `SyncCompaniesFromJobs` then
-`DeleteOrphanCompanies`, the same pair `cmd/backfill-company-names` runs after its own re-key.
-Skipping it looks harmless and is not: until the orphan row is gone, `GET /companies/<retired>`
+A wave ends by reconciling the derived catalogue — `InsertMissingCanonicalCompanies` (a row for
+each canonical slug that holds jobs and has none) then `DeleteOrphanAliasCompanies` (the row of
+each retired slug no job carries). Both are scoped to the alias REGISTRY, not to `jobs`: the
+full-table `SyncCompaniesFromJobs` + `DeleteOrphanCompanies` pair the worker used to run costs
+the same on a 20-group wave as on a 20k-group one, and on 2026-10-28 one held its transaction
+for 56 minutes while every ingest `UpsertJob` (which upserts `companies` too) queued behind it.
+The registry, rather than the current wave, so a run killed before this step is healed by the
+next one, whose plan no longer holds the drained slugs. Skipping it looks harmless and is not: until the orphan row is gone, `GET /companies/<retired>`
 still FINDS a company, one with no jobs left, so it answers 200 and never falls through to the
 alias lookup. The merge reads as done while the redirect it exists to serve is not running.
 
@@ -130,12 +178,29 @@ retired slug would resurrect the duplicate the day it reopens.
 
 **The worker does not touch the search index, deliberately.** A push to the facet index costs
 90-180s regardless of batch size, so feeding a wave through `search_outbox` would be tens of
-hours of pushes — the shape behind the 2026-08-05 outage. The scheduled `hireme-reindexw`
-picks the re-key up; until it does, a merged company under-counts its jobs for a few hours and
-nothing 404s. Do not run a manual reindex, and do not set `REINDEX_DEDUP`.
+hours of pushes — the shape behind the 2026-08-05 outage. **Follow a wave (or a day of waves)
+with one by-hand rebuild**, `systemctl start --no-block HireMe-reindexw.service`: no timer
+runs it since 2026-11-05, so nothing else carries the re-key into search. Until it runs, a
+merged company under-counts its jobs and nothing 404s. Do not set `REINDEX_DEDUP`.
 
-`jobs.company` is left alone by a merge. The source keeps sending "DollarTree", so the next
-crawl would put it back, and the display name comes from `companies.name` regardless.
+A merge by a RULE (`legal_form`, `spelling`, `board_name`) leaves `jobs.company` alone. The
+source keeps sending "DollarTree", so the next crawl would put it back. Job pages, cards, search
+documents and logos read `jobs.company`, so those postings show the source's spelling; only the
+company page shows `companies.name`.
+
+A MODERATOR alias (`reason = 'moderator'`) is different: a person decided the source named the
+wrong employer, so its spelling is wrong, not merely different. `ResolveCompanySlugAliases`
+returns `display_name` (the canon's `companies.name`, `''` for rule-made aliases or a canon with
+no row) in the same single read that answers the slug, and ingest stores that name on the
+posting (and derives `public_slug` from it) in both the `Company` and `CompanyKey` branches.
+It does so only when the name derives back to the canon's slug: `cmd/backfill-derive`
+re-derives the slug from the stored name, and a name that derives elsewhere has no registry key,
+so it would move the posting off the canon. Such a posting keeps the source's spelling.
+Approving a proposal renames the jobs it moves to the canon's name under the same condition (a
+user's private JD keeps the name its owner gave it) and queues the open public ones in
+`search_outbox` (`RekeyAndRenameCompanySlugChunk`); `cmd/merge-companies` keeps
+`RekeyCompanySlugChunk`, which renames and queues nothing. Writing the canon's name back is a
+fixed point, since `company_upsert` keeps `companies.name` equal to the latest spelling written.
 
 **Any worker that re-derives `company_slug` must resolve through the registry.** `jobderive` is
 pure, so a re-derive yields the spelling the SOURCE used — which for a merged posting is the
@@ -151,6 +216,21 @@ where it hurts: a slug a merge has already retired drops to 0 in the index while
 rows stay in the table. Filtering on it made the leftovers of a merge invisible — 8,375 rows
 stranded on `jpmorganchase` after the first wave, permanently, because the better the merge
 worked the more reliably the remainder hid.
+
+## The registered seat
+
+`normalize.CloseSpacedForms` drops the town a Slovenian or Croatian register name carries after
+its form ("TERME KRKA, d.o.o., Novo mesto"), but only with two or more name words before the
+form. A one-word name keeps its seat because the seat is what separates it from a namesake:
+measured 2026-11-04, 3 of the 7 one-word names that met an existing company met a different
+employer (`SCAN, d.o.o., Preddvor` on the US SCAN), against 0 of 22 longer names. Merge a
+one-word employer's spellings by a curated entry or a moderator's approval.
+
+## Corrections people propose (HireMe#3895)
+
+How a moderator decides a visitor's `same` or `subsidiary` proposal, the website signal, and how
+namesakes enter through the board catalog are in
+[company-identity/corrections.md](company-identity/corrections.md).
 
 ## Gotchas
 

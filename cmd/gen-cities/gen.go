@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dunsin2018/HireMe/internal/platform/stringset"
+	"github.com/strelov1/freehire/internal/platform/stringset"
 )
 
 // stoplist holds lowercase aliases that must never resolve to a city: the parser's

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/ingest/sources"
+	"github.com/strelov1/freehire/internal/ingest/sources"
 )
 
 // fakeRepo is a minimal in-memory Repository for loader tests that need no persistence
@@ -20,7 +20,7 @@ func (f *fakeRepo) InsertRow(context.Context, InsertInput, Status, string) (Boar
 func (f *fakeRepo) Activate(context.Context, string, string, string) (bool, error) {
 	panic("not used by loader tests")
 }
-func (f *fakeRepo) Retire(context.Context, string, string, string) (bool, error) {
+func (f *fakeRepo) Retire(context.Context, string, string, string) (Retirement, error) {
 	panic("not used by loader tests")
 }
 func (f *fakeRepo) Rename(context.Context, string, string, string, string) (bool, error) {

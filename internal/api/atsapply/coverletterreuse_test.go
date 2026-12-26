@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/dunsin2018/HireMe/internal/candidate/coverletter"
-	"github.com/dunsin2018/HireMe/internal/ingest/applyform"
+	"github.com/strelov1/freehire/internal/candidate/coverletter"
+	"github.com/strelov1/freehire/internal/ingest/applyform"
 )
 
 // fakeLetterReader is the LetterReader test double — mirrors fakeDrafter's shape.
@@ -86,14 +86,14 @@ func TestResolveWithDrafting_ACoverLetterFieldWithNoExistingLetterFallsBackToThe
 
 func TestResolveWithDrafting_AUnrelatedFreeTextFieldIgnoresAnExistingLetter(t *testing.T) {
 	fields := []MergedField{{ID: "question_1", Label: "Why do you want to work here?", Kind: "text", Required: true}}
-	drafter := &fakeDrafter{answer: "Found it on the hireme job board.", ok: true}
+	drafter := &fakeDrafter{answer: "Found it on the HireMeToday job board.", ok: true}
 	letters := &fakeLetterReader{stored: &coverletter.Stored{Letter: coverletter.Letter{Body: "My tailored letter for this job."}}}
 
 	plan, err := ResolveWithDrafting(context.Background(), fields, map[string]string{}, drafter, GroundingContext{}, false, letters, 1, 2)
 	if err != nil {
 		t.Fatalf("ResolveWithDrafting: %v", err)
 	}
-	if len(plan.Fields) != 1 || plan.Fields[0].Value != "Found it on the hireme job board." {
+	if len(plan.Fields) != 1 || plan.Fields[0].Value != "Found it on the HireMeToday job board." {
 		t.Fatalf("plan.Fields = %+v, want the drafter's answer — an unrelated field must ignore the letter store", plan.Fields)
 	}
 	if letters.calls != 0 {

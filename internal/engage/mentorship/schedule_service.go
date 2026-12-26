@@ -4,37 +4,34 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/strelov1/freehire/internal/engage/slots"
 )
 
-// There is deliberately no uncached MentorSlots beside CachedMentorSlots.
-//
-// It existed, and the dead-code guard found it unreachable the moment the publication
-// check moved ahead of the cache — because that is where the "look the mentor up, then
-// compute" pair now lives, and one entry point cannot drift from another. A second
-// public read would be a second place to forget that a paused mentor answers as though
-// they do not exist.
+// There is deliberately no uncached MentorSlots beside CachedMentorSlots: a second public
+// read would be a second place to forget that a paused mentor answers as nonexistent.
 
 // slotsFor assembles the engine's inputs and runs it.
-func (s *Service) slotsFor(ctx context.Context, mentor Profile, from, to time.Time, viewerZone string) (SlotResult, error) {
-	zone, err := time.LoadLocation(mentor.Timezone)
+func (s *Service) slotsFor(ctx context.Context, mentor Profile, from, to time.Time, viewerZone string) (slots.SlotResult, error) {
+	zone, err := s.zoneOf(ctx, mentor)
 	if err != nil {
-		return SlotResult{}, fmt.Errorf("%w: mentor %d has timezone %q", ErrNoMentorZone, mentor.ID, mentor.Timezone)
+		return slots.SlotResult{}, err
 	}
 
 	rules, err := s.repo.ListAvailability(ctx, mentor.ID)
 	if err != nil {
-		return SlotResult{}, err
+		return slots.SlotResult{}, err
 	}
-	// The busy read is widened by a day either side of the window: a booking that STARTS
-	// before it can still block an hour inside it once the buffers are applied.
+	// The busy read is widened a day either side: a booking starting before the window can
+	// still block an hour inside it once buffers apply.
 	busy, err := s.repo.ListBusy(ctx, mentor.ID, from.AddDate(0, 0, -1), to.AddDate(0, 0, 1))
 	if err != nil {
-		return SlotResult{}, err
+		return slots.SlotResult{}, err
 	}
 
-	return Slots(SlotRequest{
+	return slots.Slots(slots.SlotRequest{
 		Rules:      rules,
-		MentorZone: zone,
+		OwnerZone:  zone,
 		Params:     mentor.Session,
 		Busy:       busy,
 		From:       from,
@@ -45,7 +42,7 @@ func (s *Service) slotsFor(ctx context.Context, mentor Profile, from, to time.Ti
 }
 
 // MyAvailability is the owner's whole schedule.
-func (s *Service) MyAvailability(ctx context.Context, userID int64) ([]Rule, error) {
+func (s *Service) MyAvailability(ctx context.Context, userID int64) ([]slots.Rule, error) {
 	profile, err := s.ownProfile(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -54,7 +51,7 @@ func (s *Service) MyAvailability(ctx context.Context, userID int64) ([]Rule, err
 }
 
 // ReplaceWeeklySchedule swaps the recurring week, leaving dated overrides alone.
-func (s *Service) ReplaceWeeklySchedule(ctx context.Context, userID int64, rules []Rule) error {
+func (s *Service) ReplaceWeeklySchedule(ctx context.Context, userID int64, rules []slots.Rule) error {
 	profile, err := s.ownProfile(ctx, userID)
 	if err != nil {
 		return err
@@ -63,9 +60,9 @@ func (s *Service) ReplaceWeeklySchedule(ctx context.Context, userID int64, rules
 }
 
 // AddOverride adds one dated rule.
-func (s *Service) AddOverride(ctx context.Context, userID int64, rule Rule) error {
+func (s *Service) AddOverride(ctx context.Context, userID int64, rule slots.Rule) error {
 	if !rule.IsDated() {
-		return fmt.Errorf("%w: an override names a date", ErrInvalidSpan)
+		return fmt.Errorf("%w: an override names a date", slots.ErrInvalidSpan)
 	}
 	profile, err := s.ownProfile(ctx, userID)
 	if err != nil {
@@ -77,14 +74,14 @@ func (s *Service) AddOverride(ctx context.Context, userID int64, rule Rule) erro
 // MyCalendar is the owner's own resolved calendar for one month: their availability,
 // bookings and synced-calendar busy time, partitioned into booked/busy/free/closed the
 // same way slotsFor computes what a seeker may book.
-func (s *Service) MyCalendar(ctx context.Context, userID int64, year int, month time.Month) (CalendarResult, error) {
+func (s *Service) MyCalendar(ctx context.Context, userID int64, year int, month time.Month) (slots.CalendarResult, error) {
 	profile, err := s.ownProfile(ctx, userID)
 	if err != nil {
-		return CalendarResult{}, err
+		return slots.CalendarResult{}, err
 	}
-	zone, err := time.LoadLocation(profile.Timezone)
+	zone, err := s.zoneOf(ctx, profile)
 	if err != nil {
-		return CalendarResult{}, fmt.Errorf("%w: mentor %d has timezone %q", ErrNoMentorZone, profile.ID, profile.Timezone)
+		return slots.CalendarResult{}, err
 	}
 
 	from := time.Date(year, month, 1, 0, 0, 0, 0, zone)
@@ -92,24 +89,23 @@ func (s *Service) MyCalendar(ctx context.Context, userID int64, year int, month 
 
 	rules, err := s.repo.ListAvailability(ctx, profile.ID)
 	if err != nil {
-		return CalendarResult{}, err
+		return slots.CalendarResult{}, err
 	}
-	// Widened a day either side, matching slotsFor: a booking or busy interval starting
-	// just before the month can still block an hour inside it once buffers are applied.
+	// Widened a day either side, as in slotsFor.
 	booked, busy, err := s.repo.ListBusyByKind(ctx, profile.ID, from.AddDate(0, 0, -1), to.AddDate(0, 0, 1))
 	if err != nil {
-		return CalendarResult{}, err
+		return slots.CalendarResult{}, err
 	}
 
-	return Calendar(CalendarRequest{
-		Rules:      rules,
-		MentorZone: zone,
-		Params:     profile.Session,
-		Booked:     booked,
-		Busy:       busy,
-		From:       from,
-		To:         to,
-		Now:        s.now(),
+	return slots.Calendar(slots.CalendarRequest{
+		Rules:     rules,
+		OwnerZone: zone,
+		Params:    profile.Session,
+		Booked:    booked,
+		Busy:      busy,
+		From:      from,
+		To:        to,
+		Now:       s.now(),
 	})
 }
 
@@ -123,9 +119,7 @@ func (s *Service) DeleteAvailabilityRule(ctx context.Context, userID, ruleID int
 }
 
 // ownProfile is the caller's own mentor profile, or ErrProfileNotFound. Every cabinet
-// operation starts here: an account with no profile and one that does not exist are the
-// same answer, and writing that out at each call site is how one of them eventually says
-// something else.
+// operation starts here so "no profile" and "no such account" stay one answer.
 func (s *Service) ownProfile(ctx context.Context, userID int64) (Profile, error) {
 	profile, found, err := s.repo.ProfileByUser(ctx, userID)
 	if err != nil {
@@ -135,4 +129,23 @@ func (s *Service) ownProfile(ctx context.Context, userID int64) (Profile, error)
 		return Profile{}, ErrProfileNotFound
 	}
 	return profile, nil
+}
+
+// zoneOf is the zone the mentor's hours are stated in: the account's shared one once saved,
+// else the profile's own.
+func (s *Service) zoneOf(ctx context.Context, mentor Profile) (*time.Location, error) {
+	name, err := s.repo.AvailabilityZone(ctx, mentor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if name == "" {
+		name = mentor.Timezone
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		// A stored zone that no longer resolves is a broken row, not a bad request; guessing
+		// one would offer hours nobody stated.
+		return nil, fmt.Errorf("%w: mentor %d has timezone %q", slots.ErrNoOwnerZone, mentor.ID, name)
+	}
+	return zone, nil
 }

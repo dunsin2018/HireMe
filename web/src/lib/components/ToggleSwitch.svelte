@@ -3,7 +3,7 @@
   // copy — the notification card, the public unsubscribe page, and the email-group
   // card — because three hand-maintained copies of a control is how one of them ends
   // up a few pixels or one aria attribute away from the others.
-  import { cn } from '$lib/ui';
+  import { cn } from '#lib/ui/index.js';
 
   let {
     on,
@@ -28,7 +28,7 @@
   onclick={onToggle}
   class={cn(
     'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors disabled:opacity-50',
-    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card',
     on ? 'bg-brand' : 'bg-muted',
   )}
 >

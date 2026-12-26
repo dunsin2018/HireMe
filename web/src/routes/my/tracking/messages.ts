@@ -1,8 +1,8 @@
-import { defineMessages } from '$lib/i18n/t';
+import { defineMessages } from '#lib/i18n/t.js';
 
 export const messages = defineMessages(
   {
-    headTitle: 'Tracking — hireme',
+    headTitle: 'Tracking — HireMeToday',
     title: 'Tracking',
     tabStripLabel: 'Tracking view',
     sections: {
@@ -10,12 +10,12 @@ export const messages = defineMessages(
       list: 'List',
       pipeline: 'Pipeline',
       calendar: 'Calendar',
-      activity: 'Activity',
+      activity: 'Streak',
     },
   },
   {
     ru: {
-      headTitle: 'Отслеживание — hireme',
+      headTitle: 'Отслеживание — HireMeToday',
       title: 'Отслеживание',
       tabStripLabel: 'Вид отслеживания',
       sections: {
@@ -23,7 +23,7 @@ export const messages = defineMessages(
         list: 'Список',
         pipeline: 'Воронка',
         calendar: 'Календарь',
-        activity: 'Активность',
+        activity: 'Серия',
       },
     },
   },

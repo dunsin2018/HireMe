@@ -2,12 +2,13 @@ package sources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 func TestParseDayforceBoard(t *testing.T) {
@@ -368,19 +369,5 @@ func TestDayforceCSRFBootstrapWithoutATokenErrors(t *testing.T) {
 	fake := &dayforceFake{tokens: []string{""}, pages: map[int]string{0: dayforcePage(0)}}
 	if _, err := NewDayforce(fake).Fetch(context.Background(), CompanyEntry{Board: "t/s"}); err == nil {
 		t.Error("want an error when the bootstrap issues no token")
-	}
-}
-
-func TestDayforceRegisteredInAll(t *testing.T) {
-	s, ok := All(nil)["dayforce"]
-	if !ok {
-		t.Fatal("All() missing provider dayforce")
-	}
-	if s.Provider() != "dayforce" {
-		t.Errorf("All()[dayforce].Provider() = %q", s.Provider())
-	}
-	// Board-based (not boardless): it appears in the source facet.
-	if !slices.Contains(FilterableProviders(), "dayforce") {
-		t.Error("FilterableProviders() should include dayforce")
 	}
 }

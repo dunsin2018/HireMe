@@ -1,12 +1,34 @@
 package sources
 
 import (
+	"context"
+	"net/http"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 )
 
 // proxiedProbe is a provider we can safely rewire in tests without a live client.
 const proxiedProbe = "eightfold"
+
+// sameSource reports whether a and b are the same build of a source. It is a == b, which panics
+// on an adapter struct that holds a func (jobkorea's clock); there every other field is compared.
+func sameSource(a, b Source) bool {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() {
+		return false
+	}
+	if va.Comparable() {
+		return a == b
+	}
+	for i := range va.NumField() {
+		if va.Field(i).Kind() != reflect.Func && !va.Field(i).Equal(vb.Field(i)) {
+			return false
+		}
+	}
+	return true
+}
 
 func TestApplyProxyEgressNoopWhenUnset(t *testing.T) {
 	t.Setenv("SOURCES_PROXY_URL", "")
@@ -36,7 +58,7 @@ func TestApplyProxyEgressRewiresProxiedProviderOnly(t *testing.T) {
 		t.Fatalf("valid proxy: %v", err)
 	}
 	for name, before := range proxiedBefore {
-		if registry[name] == before {
+		if sameSource(registry[name], before) {
 			t.Errorf("proxied provider %q must be rewired onto the proxy client", name)
 		}
 	}
@@ -45,8 +67,46 @@ func TestApplyProxyEgressRewiresProxiedProviderOnly(t *testing.T) {
 	}
 }
 
+// unstop needs both at once: its site refuses the crawl host, and one of its pages is several
+// megabytes. A long-timeout client built from scratch would lose the proxy, and the proxied client
+// alone gives up after the standard 15 s.
+func TestApplyProxyEgressKeepsUnstopOnTheLongTimeout(t *testing.T) {
+	t.Setenv("SOURCES_PROXY_URL", "http://user:pass@proxy.example:8080")
+	shared := NewClient()
+	registry := All(shared)
+	if err := ApplyProxyEgress(registry); err != nil {
+		t.Fatalf("valid proxy: %v", err)
+	}
+	src, ok := registry["unstop"].(unstop)
+	if !ok {
+		t.Fatalf("unstop is %T", registry["unstop"])
+	}
+	paced, ok := src.http.(rateLimitedJSONGetter)
+	if !ok {
+		t.Fatalf("unstop's getter is %T, want the paced one", src.http)
+	}
+	c, ok := paced.inner.(*Client)
+	if !ok {
+		t.Fatalf("unstop's client is %T, want *Client", paced.inner)
+	}
+	if c.httpClient.Timeout != longTimeout {
+		t.Errorf("httpClient.Timeout = %v, want %v", c.httpClient.Timeout, longTimeout)
+	}
+	tr, ok := c.httpClient.Transport.(*http.Transport)
+	if !ok || tr.Proxy == nil {
+		t.Fatal("unstop's client has no proxy")
+	}
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, unstopListURL, nil)
+	if got, err := tr.Proxy(req); err != nil || got.Host != "proxy.example:8080" {
+		t.Errorf("proxy = %v, %v; want proxy.example:8080", got, err)
+	}
+	if shared.httpClient.Timeout == longTimeout {
+		t.Error("withLongTimeout must not change the shared client")
+	}
+}
+
 // hh's detail pages are captcha-walled through the proxy (DDoS-Guard) while working fine on the
-// direct IP; detail hydration moved to the Firecrawl tier instead (firecrawltier.go), so hh no
+// direct IP; detail hydration moved to the Scrapling tier instead (scraplingtier.go), so hh no
 // longer belongs in proxiedProviders at all — not even for listing, which was measured working
 // directly.
 func TestApplyProxyEgressLeavesHHOnTheDirectClient(t *testing.T) {
@@ -86,4 +146,81 @@ func TestRedactProxyStripsPassword(t *testing.T) {
 			t.Errorf("redactProxy(%q) = %q, still contains the password", in, got)
 		}
 	}
+}
+
+// naukri's posting API refuses the one fixed proxy exit ("recaptcha required") and serves the
+// rotating gateway, a fresh exit per request; every other proxied provider keeps the fixed
+// exit, and without a rotating gateway naukri keeps it too.
+func TestProxyForSendsOnlyTheRotatingProvidersThroughTheGateway(t *testing.T) {
+	fixed, _ := url.Parse("http://user:pass@203.0.113.7:5987")
+	rotating, _ := url.Parse("http://user-rotate:pass@p.example:80")
+	if got := proxyFor("naukri", fixed, rotating); got != rotating {
+		t.Errorf("naukri proxy = %v, want the rotating gateway", got)
+	}
+	if got := proxyFor("workable", fixed, rotating); got != rotating {
+		t.Errorf("workable proxy = %v, want the rotating gateway", got)
+	}
+	if got := proxyFor("enlizt", fixed, rotating); got != fixed {
+		t.Errorf("enlizt proxy = %v, want the fixed exit", got)
+	}
+	if got := proxyFor("naukri", fixed, nil); got != fixed {
+		t.Errorf("naukri without a gateway = %v, want the fixed exit", got)
+	}
+}
+
+func TestApplyProxyEgressRefusesAnUnparseableRotatingGateway(t *testing.T) {
+	t.Setenv("SOURCES_PROXY_URL", "http://user:pass@proxy.example:8080")
+	t.Setenv("SOURCES_ROTATING_PROXY_URL", "http://user:sup3rsecret@proxy.example:80/\x7f")
+	err := ApplyProxyEgress(All(NewClient()))
+	if err == nil || strings.Contains(err.Error(), "sup3rsecret") {
+		t.Fatalf("err = %v, want a refusal that does not print the password", err)
+	}
+}
+
+// workable crawls on the direct IP and retries a refused request through its proxy lane. That
+// lane used to be the one fixed exit every caller shares, so a harvest that drove it into an
+// 18-hour 429 (2026-10-24) left the crawl's retries nowhere to go. A rotating provider's retry
+// lane is the rotating gateway; every other refusal-retry provider keeps the fixed exit.
+func TestClientForSendsAWorkableRetryThroughTheRotatingGateway(t *testing.T) {
+	t.Setenv("SOURCES_PROXY_URL", "http://user:pass@203.0.113.7:5987")
+	t.Setenv("SOURCES_ROTATING_PROXY_URL", "http://user-rotate:pass@p.example:80")
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://apply.workable.com/api/v1/widget/accounts/acme", nil)
+	for provider, wantHost := range map[string]string{"workable": "p.example:80", "teamtailor": "203.0.113.7:5987"} {
+		c, err := ClientFor(provider)
+		if err != nil {
+			t.Fatalf("ClientFor(%q): %v", provider, err)
+		}
+		tr, ok := c.refusalClient.Transport.(*http.Transport)
+		if !ok || tr.Proxy == nil {
+			t.Fatalf("%s: retry lane has no proxy", provider)
+		}
+		got, err := tr.Proxy(req)
+		if err != nil || got == nil || got.Host != wantHost {
+			t.Errorf("%s retry lane proxy = %v (%v), want host %s", provider, got, err, wantHost)
+		}
+		// The rotating lane must open a fresh tunnel per request or the gateway never rotates;
+		// the fixed exit keeps its pool.
+		if wantRotating := provider == "workable"; tr.DisableKeepAlives != wantRotating {
+			t.Errorf("%s retry lane DisableKeepAlives = %v, want %v", provider, tr.DisableKeepAlives, wantRotating)
+		}
+	}
+}
+
+func TestApplyProxyEgressSendsRotatingProvidersThroughTheGateway(t *testing.T) {
+	t.Setenv("SOURCES_PROXY_URL", "http://user:pass@203.0.113.7:5987")
+	t.Setenv("SOURCES_ROTATING_PROXY_URL", "http://user-rotate:pass@p.example:80")
+	registry := All(NewClient())
+	if err := ApplyProxyEgress(registry); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.cake.me/x", nil)
+	check := func(name string, hc *http.Client) {
+		tr := hc.Transport.(*http.Transport)
+		p, _ := tr.Proxy(req)
+		if p == nil || p.Host != "p.example:80" || !tr.DisableKeepAlives {
+			t.Errorf("%s lane proxy=%v keepalivesOff=%v, want p.example:80 and true", name, p, tr.DisableKeepAlives)
+		}
+	}
+	check("cake", registry["cake"].(cake).http.(*Client).httpClient)
+	check("workable retry", registry["workable"].(workable).http.(rateLimitedJSONGetter).inner.(*Client).refusalClient)
 }

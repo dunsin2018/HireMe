@@ -6,8 +6,8 @@ import (
 	"context"
 	"log"
 
-	"github.com/dunsin2018/HireMe/internal/identity/auth/mobileauth"
-	"github.com/dunsin2018/HireMe/internal/platform/worker"
+	"github.com/strelov1/freehire/internal/identity/auth/mobileauth"
+	"github.com/strelov1/freehire/internal/platform/worker"
 )
 
 func main() { worker.Main(run) }

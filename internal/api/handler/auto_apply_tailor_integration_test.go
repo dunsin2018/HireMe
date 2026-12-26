@@ -11,7 +11,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,20 +21,20 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/strelov1/freehire/internal/platform/json"
 	"github.com/tmc/langchaingo/llms"
 
-	"github.com/dunsin2018/HireMe/internal/ai/assistant"
-	"github.com/dunsin2018/HireMe/internal/ai/plan"
-	"github.com/dunsin2018/HireMe/internal/api/ratelimit"
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/candidate/cv"
-	"github.com/dunsin2018/HireMe/internal/candidate/cvedit"
-	"github.com/dunsin2018/HireMe/internal/candidate/experience"
-	"github.com/dunsin2018/HireMe/internal/candidate/fitanalysis"
-	"github.com/dunsin2018/HireMe/internal/candidate/matchanalysis"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/platform/db"
-	"github.com/dunsin2018/HireMe/internal/platform/llm"
+	"github.com/strelov1/freehire/internal/ai/assistant"
+	"github.com/strelov1/freehire/internal/ai/plan"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvedit"
+	"github.com/strelov1/freehire/internal/candidate/experience"
+	"github.com/strelov1/freehire/internal/candidate/fitanalysis"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/llm"
 )
 
 // newAutoApplyTailorApp wires the assistant routes (which carry PostAutoApplyTailor/
@@ -54,7 +53,7 @@ func newAutoApplyTailorApp(pool *pgxpool.Pool, iss *auth.Issuer, model assistant
 // API key), exactly as before the shared-secret gate existed. Tests exercising the shared
 // secret itself use newAutoApplyTailorAppWithOrchestratorSecret instead.
 func newAutoApplyTailorAppWithPlanConfig(pool *pgxpool.Pool, iss *auth.Issuer, model assistant.Model, planCfg plan.Config) (*fiber.App, *assistantHandlers) {
-	app, h, _ := newAutoApplyTailorAppFull(pool, iss, model, planCfg, "", nil)
+	app, h, _ := newAutoApplyTailorAppFull(pool, iss, model, planCfg, "")
 	return app, h
 }
 
@@ -62,12 +61,12 @@ func newAutoApplyTailorAppWithPlanConfig(pool *pgxpool.Pool, iss *auth.Issuer, m
 // orchestrator secret configured, so a request presenting it authenticates as the trusted
 // orchestrator rather than as any entry's own owner — see resolveAutoApplyEntry and
 // openspec/changes/auto-apply-inngest-orchestration/design.md.
-func newAutoApplyTailorAppWithOrchestratorSecret(pool *pgxpool.Pool, iss *auth.Issuer, model assistant.Model, secret string, throttler ratelimit.Throttler) (*fiber.App, *assistantHandlers) {
-	app, h, _ := newAutoApplyTailorAppFull(pool, iss, model, plan.DefaultConfig(), secret, throttler)
+func newAutoApplyTailorAppWithOrchestratorSecret(pool *pgxpool.Pool, iss *auth.Issuer, model assistant.Model, secret string) (*fiber.App, *assistantHandlers) {
+	app, h, _ := newAutoApplyTailorAppFull(pool, iss, model, plan.DefaultConfig(), secret)
 	return app, h
 }
 
-func newAutoApplyTailorAppFull(pool *pgxpool.Pool, iss *auth.Issuer, model assistant.Model, planCfg plan.Config, orchestratorSecret string, throttler ratelimit.Throttler) (*fiber.App, *assistantHandlers, middleware) {
+func newAutoApplyTailorAppFull(pool *pgxpool.Pool, iss *auth.Issuer, model assistant.Model, planCfg plan.Config, orchestratorSecret string) (*fiber.App, *assistantHandlers, middleware) {
 	queries := db.New(pool)
 	bank := experience.NewStore(experience.NewQueriesRepository(queries))
 	plans := plan.NewStore(queries, pool, planCfg)
@@ -108,10 +107,10 @@ func newAutoApplyTailorAppFull(pool *pgxpool.Pool, iss *auth.Issuer, model assis
 		paidAI:        markPaidAI,
 		cookie:        auth.RequireAuth(iss, testVersions),
 		key:           keyAuth,
-		autoApplyGate: autoApplyOrchestratorGate(orchestratorSecret, keyAuth, throttler),
+		autoApplyGate: autoApplyOrchestratorGate(orchestratorSecret, keyAuth),
 	}
-	h.register(api, mw)
-	h.cv.register(api, mw)
+	h.register(api, mw, newContract(contractHandlers{assistantHandlers: h}))
+	h.cv.register(api, mw, cvContract(h.cv))
 	return app, h, mw
 }
 
@@ -171,6 +170,11 @@ func autoApplyTailorUser(t *testing.T, pool *pgxpool.Pool, iss *auth.Issuer, ema
 		t.Fatalf("issue token: %v", err)
 	}
 	return id, token
+}
+
+// autoApplyReviewRequest is the review body as a client sends it.
+type autoApplyReviewRequest struct {
+	Decision string `json:"decision"`
 }
 
 func autoApplyRequest(t *testing.T, app *fiber.App, method, path, cookie string, body any) *http.Response {
@@ -318,7 +322,7 @@ func TestPostAutoApplyTailor_RunsAndRecordsTheTailoredCV(t *testing.T) {
 		t.Errorf("stored tailored_cv_id = %s, want %s", stored, out.Data.TailoredCVID)
 	}
 
-	// No notification at tailor time (openspec/changes/auto-apply-review-tracking): a
+	// No notification at tailor time (openspec/changes/archive/2026-09-05-auto-apply-review-tracking): a
 	// tailored CV alone has nothing to review yet — cmd/auto-apply's own preview pass
 	// notifies once the answer preview is ready too. See internal/application/autoapply's
 	// own SetPreview tests for that notification's coverage.
@@ -330,172 +334,6 @@ func TestPostAutoApplyTailor_RunsAndRecordsTheTailoredCV(t *testing.T) {
 	}
 	if notifCount != 0 {
 		t.Errorf("notifications = %d, want 0 — tailoring alone is not yet reviewable", notifCount)
-	}
-}
-
-func TestPostAutoApplyReview_ForeignEntryIsNotFound(t *testing.T) {
-	pool := startPostgres(t)
-	truncateAutoApplyTailorTables(t, pool)
-	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, _ := newAutoApplyTailorApp(pool, iss, &turnModel{})
-
-	owner, _ := autoApplyTailorUser(t, pool, iss, "rowner@example.test")
-	_, otherCookie := autoApplyTailorUser(t, pool, iss, "rother@example.test")
-	job := insertAutoApplyJob(t, pool, "review-foreign")
-	queueID := insertAutoApplyQueueRow(t, pool, owner, job)
-
-	resp := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", otherCookie,
-		autoApplyReviewRequest{Decision: "approved"})
-	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for a foreign queue entry", resp.StatusCode)
-	}
-}
-
-func TestPostAutoApplyReview_NoTailoredCVYetIsRefused(t *testing.T) {
-	pool := startPostgres(t)
-	truncateAutoApplyTailorTables(t, pool)
-	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, _ := newAutoApplyTailorApp(pool, iss, &turnModel{})
-
-	userID, cookie := autoApplyTailorUser(t, pool, iss, "notailored@example.test")
-	job := insertAutoApplyJob(t, pool, "review-no-cv")
-	queueID := insertAutoApplyQueueRow(t, pool, userID, job)
-
-	resp := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", cookie,
-		autoApplyReviewRequest{Decision: "approved"})
-	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusConflict {
-		t.Fatalf("status = %d, want 409 for an entry with no tailored cv yet", resp.StatusCode)
-	}
-}
-
-// setTailoredCV seeds a tailored CV and points the queue row at it directly — the review
-// endpoint's own precondition, reached here without running a real tailoring pass.
-func setTailoredCV(t *testing.T, pool *pgxpool.Pool, userID, jobID, queueID int64) uuid.UUID {
-	t.Helper()
-	var cvID uuid.UUID
-	if err := pool.QueryRow(context.Background(),
-		`INSERT INTO cvs (user_id, title, template_id, data, job_id, is_tailored)
-		 VALUES ($1, 'Tailored', 'classic-ats', '{}'::jsonb, $2, true) RETURNING id`,
-		userID, jobID).Scan(&cvID); err != nil {
-		t.Fatalf("seed tailored cv: %v", err)
-	}
-	if _, err := pool.Exec(context.Background(),
-		"UPDATE auto_apply_queue SET tailored_cv_id = $1 WHERE id = $2", cvID, queueID); err != nil {
-		t.Fatalf("attach tailored cv to queue row: %v", err)
-	}
-	return cvID
-}
-
-func TestPostAutoApplyReview_ApprovingMakesTheEntryClaimable(t *testing.T) {
-	pool := startPostgres(t)
-	truncateAutoApplyTailorTables(t, pool)
-	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, _ := newAutoApplyTailorApp(pool, iss, &turnModel{})
-	queries := db.New(pool)
-
-	userID, cookie := autoApplyTailorUser(t, pool, iss, "approve@example.test")
-	job := insertAutoApplyJob(t, pool, "review-approve")
-	queueID := insertAutoApplyQueueRow(t, pool, userID, job)
-	setTailoredCV(t, pool, userID, job, queueID)
-
-	resp := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", cookie,
-		autoApplyReviewRequest{Decision: "approved"})
-	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-
-	claimed, err := queries.ClaimAutoApplyBatch(context.Background(), db.ClaimAutoApplyBatchParams{LeaseSeconds: 3600, BatchSize: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(claimed) != 1 || claimed[0].ID != queueID {
-		t.Fatalf("claimed = %+v, want the approved entry", claimed)
-	}
-}
-
-func TestPostAutoApplyReview_DecliningParksAndExcludesFromClaim(t *testing.T) {
-	pool := startPostgres(t)
-	truncateAutoApplyTailorTables(t, pool)
-	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, _ := newAutoApplyTailorApp(pool, iss, &turnModel{})
-	queries := db.New(pool)
-
-	userID, cookie := autoApplyTailorUser(t, pool, iss, "decline@example.test")
-	job := insertAutoApplyJob(t, pool, "review-decline")
-	queueID := insertAutoApplyQueueRow(t, pool, userID, job)
-	setTailoredCV(t, pool, userID, job, queueID)
-
-	resp := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", cookie,
-		autoApplyReviewRequest{Decision: "declined"})
-	defer resp.Body.Close()
-	if resp.StatusCode != fiber.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-
-	var blockedAt any
-	var lastError string
-	if err := pool.QueryRow(context.Background(),
-		"SELECT blocked_at, last_error FROM auto_apply_queue WHERE id = $1", queueID).
-		Scan(&blockedAt, &lastError); err != nil {
-		t.Fatal(err)
-	}
-	if blockedAt == nil {
-		t.Error("blocked_at not set on decline")
-	}
-	if lastError != autoApplyDeclineReason {
-		t.Errorf("last_error = %q, want the distinct decline reason", lastError)
-	}
-
-	claimed, err := queries.ClaimAutoApplyBatch(context.Background(), db.ClaimAutoApplyBatchParams{LeaseSeconds: 3600, BatchSize: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(claimed) != 0 {
-		t.Errorf("claimed = %+v, want none — a declined entry is never claimed", claimed)
-	}
-}
-
-func TestPostAutoApplyReview_DecisionCannotBeRecordedTwice(t *testing.T) {
-	pool := startPostgres(t)
-	truncateAutoApplyTailorTables(t, pool)
-	iss := auth.NewIssuer("test-secret", time.Hour)
-	app, _ := newAutoApplyTailorApp(pool, iss, &turnModel{})
-
-	userID, cookie := autoApplyTailorUser(t, pool, iss, "twice@example.test")
-	job := insertAutoApplyJob(t, pool, "review-twice")
-	queueID := insertAutoApplyQueueRow(t, pool, userID, job)
-	setTailoredCV(t, pool, userID, job, queueID)
-
-	first := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", cookie,
-		autoApplyReviewRequest{Decision: "approved"})
-	defer first.Body.Close()
-	if first.StatusCode != fiber.StatusOK {
-		t.Fatalf("first review status = %d, want 200", first.StatusCode)
-	}
-
-	second := autoApplyRequest(t, app, fiber.MethodPost,
-		"/api/v1/me/auto-apply/"+strconv.FormatInt(queueID, 10)+"/review", cookie,
-		autoApplyReviewRequest{Decision: "declined"})
-	defer second.Body.Close()
-	if second.StatusCode != fiber.StatusConflict {
-		t.Fatalf("second review status = %d, want 409", second.StatusCode)
-	}
-
-	var decision string
-	if err := pool.QueryRow(context.Background(),
-		"SELECT review_decision FROM auto_apply_queue WHERE id = $1", queueID).Scan(&decision); err != nil {
-		t.Fatal(err)
-	}
-	if decision != "approved" {
-		t.Errorf("review_decision = %q, want the first decision to stand unchanged", decision)
 	}
 }
 

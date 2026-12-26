@@ -3,11 +3,12 @@
 package autoapplyorchestrate
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+
+	"github.com/strelov1/freehire/internal/platform/json"
 )
 
 // recordedCall is one request the fake hire server received.
@@ -17,7 +18,7 @@ type recordedCall struct {
 	body map[string]any
 }
 
-// fakeHire stands in for hireme's own two auto-apply routes
+// fakeHire stands in for HireMeToday's own two auto-apply routes
 // (POST /me/auto-apply/:queueId/{tailor,review}) in the Inngest function's own integration
 // tests: it records every call it receives and lets a test control the tailor call's
 // response status per queue id, without a real database, session, or LLM call anywhere in

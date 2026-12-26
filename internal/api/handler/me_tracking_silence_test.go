@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,11 +9,12 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
 
-	"github.com/dunsin2018/HireMe/internal/application/jobtracking"
-	"github.com/dunsin2018/HireMe/internal/identity/auth"
-	"github.com/dunsin2018/HireMe/internal/job/jobview"
-	"github.com/dunsin2018/HireMe/internal/job/silence"
+	"github.com/strelov1/freehire/internal/application/jobtracking"
+	"github.com/strelov1/freehire/internal/identity/auth"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/job/silence"
 )
 
 // silenceRepo serves a fixed page of tracked rows, so the test pins what the
@@ -24,7 +24,7 @@ type silenceRepo struct {
 	items []jobtracking.TrackedJob
 }
 
-func (r silenceRepo) ListInteractions(context.Context, int64, jobtracking.Filter, int32, int32) ([]jobtracking.TrackedJob, error) {
+func (r silenceRepo) ListInteractions(context.Context, int64, jobtracking.Filter, jobtracking.CardDetail, int32, int32) ([]jobtracking.TrackedJob, error) {
 	return r.items, nil
 }
 
@@ -49,9 +49,9 @@ func listSilence(t *testing.T, items []jobtracking.TrackedJob) []trackingRow {
 	h := &trackingHandlers{tracking: jobtracking.New(silenceRepo{items: items})}
 
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})
-	app.Get("/me/tracking", auth.RequireAuth(iss, testVersions), h.ListTrackedJobs)
+	app.Get("/api/v1/me/tracking", auth.RequireAuth(iss, testVersions), newContract(contractHandlers{trackingHandlers: h}))
 
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/me/tracking", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/me/tracking", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
 	resp, err := app.Test(req, -1)
 	if err != nil {
@@ -163,7 +163,7 @@ func TestTrackingSilenceUnconfirmed(t *testing.T) {
 // followed_up_at from the wire, or letting the chase move the clock — collapses it back to two.
 func TestTrackingCarriesTheChaseBesideTheSilence(t *testing.T) {
 	chased := row("applied", 40*oneDay, 30*oneDay, false)
-	at := time.Now().Add(-2 * oneDay)
+	at := time.Now().Add(-2 * oneDay).Truncate(time.Second) // the wire carries whole seconds
 	chased.FollowedUpAt = &at
 
 	rows := listSilence(t, []jobtracking.TrackedJob{chased, row("applied", 40*oneDay, 30*oneDay, false)})
