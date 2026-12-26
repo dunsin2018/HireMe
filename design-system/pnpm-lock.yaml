@@ -16,7 +16,7 @@ importers:
     dependencies:
       '@lucide/svelte':
         specifier: ^1.91.0
-        version: 1.95.0(svelte@5.61.0(@typescript-eslint/types@8.73.0))
+        version: 1.94.0(svelte@5.61.0(@typescript-eslint/types@8.73.0))
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -31,8 +31,8 @@ importers:
         specifier: ^10.0.1
         version: 10.0.1(eslint@10.17.0(jiti@2.7.0))
       '@storybook/addon-themes':
-        specifier: 10.6.7
-        version: 10.6.7(storybook@10.6.9(prettier@3.9.10)(react@19.2.8))
+        specifier: 10.6.9
+        version: 10.6.9(storybook@10.6.9(prettier@3.9.10)(react@19.2.8))
       '@storybook/svelte':
         specifier: 10.6.9
         version: 10.6.9(storybook@10.6.9(prettier@3.9.10)(react@19.2.8))(svelte@5.61.0(@typescript-eslint/types@8.73.0))
@@ -529,8 +529,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@lucide/svelte@1.95.0':
-    resolution: {integrity: sha512-vBgvozB9QaQUT/WPqj6p5A5DpJvALLXtgvHrTHo4GeotnpCIBwZNwAJw702m6Xj7CW7vAr8o9IFdS4o6crJknA==}
+  '@lucide/svelte@1.94.0':
+    resolution: {integrity: sha512-mS8AiC38M0lZ25gve4k4Fyw9K5ATWZlcbTOSRoaXsxqXTcVH0Xkxek7Pdk84Kac3sl7FXQn1wK/ItvCFD4ufyg==}
     peerDependencies:
       svelte: ^5
 
@@ -1125,10 +1125,10 @@ packages:
   '@rolldown/pluginutils@1.1.2':
     resolution: {integrity: sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==}
 
-  '@storybook/addon-themes@10.6.7':
-    resolution: {integrity: sha512-1nwGqsIm5btynuccrS7ReRY04JwFjc3vV6mZYlT5c0Jdk4cS3qvbo+VoIaXvyVNC2u/HrJ802ytZi40eaq9MqA==}
+  '@storybook/addon-themes@10.6.9':
+    resolution: {integrity: sha512-U0WbLiPFHtPtVxS1vopaDRV8cy3vd/zIeyb46Wgxd8620xV+E8mnIxHkWP4rkl4dCs0qKibV8VaWcfII2dQsmw==}
     peerDependencies:
-      storybook: ^10.6.7
+      storybook: ^10.6.9
 
   '@storybook/builder-vite@10.6.5':
     resolution: {integrity: sha512-udrGjg3yt38pz4FxplypXxw1creIGS7N6QS8xfvTFM8MQNtPyojT/gZdd4fhX0dFrQx5MMuJEYJA5gUBiPsLtg==}
@@ -3165,7 +3165,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@lucide/svelte@1.95.0(svelte@5.61.0(@typescript-eslint/types@8.73.0))':
+  '@lucide/svelte@1.94.0(svelte@5.61.0(@typescript-eslint/types@8.73.0))':
     dependencies:
       svelte: 5.61.0(@typescript-eslint/types@8.73.0)
 
@@ -3478,7 +3478,7 @@ snapshots:
 
   '@rolldown/pluginutils@1.1.2': {}
 
-  '@storybook/addon-themes@10.6.7(storybook@10.6.9(prettier@3.9.10)(react@19.2.8))':
+  '@storybook/addon-themes@10.6.9(storybook@10.6.9(prettier@3.9.10)(react@19.2.8))':
     dependencies:
       storybook: 10.6.9(prettier@3.9.10)(react@19.2.8)
       ts-dedent: 2.3.0
