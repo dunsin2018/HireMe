@@ -64,7 +64,9 @@ const ROUTE_LIMITS = {
   // 2026-12-21: cancelling a booked meeting (GH #4919) puts the inline CancelInterviewButton
   // and its messages on the application drawer's History tab; 322 kB: the measured 320.89 kB
   // plus ~1 kB of room.
-  '/my/tracking': 322_000,
+  // 2026-12-26: the HireMeToday rename lengthens brand strings across the shared
+  // chunks this route loads; 323.4 kB: the measured 322.35 kB plus ~1 kB of room.
+  '/my/tracking': 323_400,
   '/agents': 312_200,
   // 2026-11-30: svelte 5.59.1 adds 210 B; 178.2 kB: the measured 177.19 kB plus ~1 kB of room.
   // 2026-12-01: the reference documents checkout's source/from params; 179.3 kB: the measured 178.28 kB plus ~1 kB of room.
