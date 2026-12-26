@@ -21,7 +21,7 @@ import {
   allowanceRemaining,
   type Blocker,
   type TailoredCV,
-} from './HireMe';
+} from './freehire';
 import { PlanRefused } from './planRefused';
 
 describe('freehireSlugFromUrl', () => {

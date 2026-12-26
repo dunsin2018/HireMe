@@ -1,7 +1,7 @@
 import { browser } from 'wxt/browser';
 import { track } from './analytics';
 import type { AnswerOffer } from './answerOffer';
-import { getAutofillProfile, runAgentAutofill, saveBankAnswer } from './HireMe';
+import { getAutofillProfile, runAgentAutofill, saveBankAnswer } from './freehire';
 import { profileToValues } from './form';
 import { looksLikeApplication, planLabelFills, scopeToApplication } from './fillPlan';
 import { walkFills, walkReported, type WalkHooks } from './formWalk';

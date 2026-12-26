@@ -1,5 +1,5 @@
 import { getToken } from '../../lib/auth';
-import { getCVRunState, getTailoredCVForJob, type TailoredCV } from '../../lib/HireMe';
+import { getCVRunState, getTailoredCVForJob, type TailoredCV } from '../../lib/freehire';
 import { tailorFinished, tailorProgress, type TailorProgress } from '../../lib/tailorProgress';
 
 const POLL_MS = 3000;

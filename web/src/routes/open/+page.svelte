@@ -230,8 +230,9 @@
     <p class="font-mono text-xs text-muted-foreground">// open startup</p>
     <h1 class="mt-4 text-4xl font-semibold tracking-tighter sm:text-5xl">All our numbers, live.</h1>
     <p class="mt-4 max-w-2xl text-lg leading-relaxed text-muted-foreground">
-      HireMeToday is an open, free search engine for jobs — so our metrics are open too. Every figure below is pulled live
-      from the same public API anyone (or any AI agent) can query. No dashboards behind a login, no vanity rounding.
+      HireMeToday is an open, free search engine for jobs — so our metrics are open too. Every figure below is pulled
+      live from the same public API anyone (or any AI agent) can query. No dashboards behind a login, no vanity
+      rounding.
     </p>
   </header>
 

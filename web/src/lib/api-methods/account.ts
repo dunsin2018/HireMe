@@ -57,8 +57,7 @@ export function accountApi({ call, request, requestData }: Http) {
       // confirmation retries, with the header the server requires.
       if (!(e instanceof ApiError) || e.status !== 409) throw e;
       const ok =
-        typeof confirm === 'function' &&
-        confirm('Changing your plan charges the prorated difference now. Continue?');
+        typeof confirm === 'function' && confirm('Changing your plan charges the prorated difference now. Continue?');
       if (!ok) throw e;
       const init = jsonBody('POST', body);
       init.headers = { ...(init.headers as Record<string, string>), 'X-HireMe-Confirm-Proration': 'true' };

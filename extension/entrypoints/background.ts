@@ -13,7 +13,7 @@ import {
 import { mergeComboboxReplies, mergeFrameOutcomes } from '../lib/tools/executor';
 import { fillsForFrame } from '../lib/fillPlan';
 import { getToken } from '../lib/auth';
-import { getTailoredCVForJob, getCVPdfBytes, getAutofillProfile } from '../lib/HireMe';
+import { getTailoredCVForJob, getCVPdfBytes, getAutofillProfile } from '../lib/freehire';
 import {
   uploadInputExpression,
   easyApplyUploadButtonExpression,

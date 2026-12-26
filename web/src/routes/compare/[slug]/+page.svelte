@@ -105,7 +105,7 @@
       </div>
       <div class="rounded-xl border border-border bg-card p-6">
         <h2 class="text-sm font-semibold">HireMeToday</h2>
-        <p class="mt-2 leading-relaxed">{verdict.HireMe}</p>
+        <p class="mt-2 leading-relaxed">{verdict.HireMeToday}</p>
       </div>
     </div>
     <div class="mt-6">
@@ -200,8 +200,8 @@
     <SectionLabel text="Sources" />
     <h2 class="mt-6 text-3xl font-semibold tracking-tight">Where the facts about {rival.name} come from</h2>
     <p class="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      We read every page on {checkedLabel()}. A date inside a note is the date that page gives. HireMeToday's figures come
-      from its live plans and catalogue.
+      We read every page on {checkedLabel()}. A date inside a note is the date that page gives. HireMeToday's figures
+      come from its live plans and catalogue.
     </p>
     <div class="mt-8"><CompareSources sources={notes.list} anchor="source" /></div>
   </section>

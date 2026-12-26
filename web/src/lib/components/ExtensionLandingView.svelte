@@ -98,13 +98,13 @@
       </div>
       <div class="mt-9 flex flex-wrap items-center gap-3">
         {#if EXTENSION_STORE_URL}<Button href={EXTENSION_STORE_URL} target="_blank" variant="primary" size="lg">
-          <ProviderIcon provider="chrome" class="size-4" />
-          Add to Chrome
-        </Button>{/if}
+            <ProviderIcon provider="chrome" class="size-4" />
+            Add to Chrome
+          </Button>{/if}
         {#if EXTENSION_FIREFOX_URL}<Button href={EXTENSION_FIREFOX_URL} target="_blank" variant="outline" size="lg">
-          <ProviderIcon provider="firefox" class="size-4" />
-          Add to Firefox
-        </Button>{/if}
+            <ProviderIcon provider="firefox" class="size-4" />
+            Add to Firefox
+          </Button>{/if}
         <Button href={resolve('/jobs')} variant="outline" size="lg">Browse jobs</Button>
       </div>
       <p class="mt-4 max-w-xl text-sm text-muted-foreground">
@@ -131,19 +131,19 @@
           coverage count you can read line by line and disagree with.
         </p>
         <p class="mt-5 max-w-md leading-relaxed text-muted-foreground">
-          It works on a posting HireMeToday has never seen, too. On a page outside the catalogue the card still scores; the
-          actions that need a catalogue entry — saving it, running the full match analysis — are simply not shown rather
-          than offered and then failing.
+          It works on a posting HireMeToday has never seen, too. On a page outside the catalogue the card still scores;
+          the actions that need a catalogue entry — saving it, running the full match analysis — are simply not shown
+          rather than offered and then failing.
         </p>
         <div class="mt-8 flex flex-wrap gap-3">
           {#if EXTENSION_STORE_URL}<Button href={EXTENSION_STORE_URL} target="_blank" variant="primary" size="lg">
-            <ProviderIcon provider="chrome" class="size-4" />
-            Add to Chrome
-          </Button>{/if}
+              <ProviderIcon provider="chrome" class="size-4" />
+              Add to Chrome
+            </Button>{/if}
           {#if EXTENSION_FIREFOX_URL}<Button href={EXTENSION_FIREFOX_URL} target="_blank" variant="outline" size="lg">
-            <ProviderIcon provider="firefox" class="size-4" />
-            Add to Firefox
-          </Button>{/if}
+              <ProviderIcon provider="firefox" class="size-4" />
+              Add to Firefox
+            </Button>{/if}
           <Button href={resolve('/features/tailor')} variant="ghost" size="lg">Then tailor the CV</Button>
         </div>
       </div>
@@ -334,8 +334,8 @@
       {/each}
     </div>
     <p class="mt-6 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-      Everything the extension sends goes to HireMeToday and nowhere else. There is no analytics endpoint on the side, and
-      no second host in the manifest.
+      Everything the extension sends goes to HireMeToday and nowhere else. There is no analytics endpoint on the side,
+      and no second host in the manifest.
     </p>
   </section>
 
@@ -368,17 +368,18 @@
     <div class="flex flex-col items-start gap-4 rounded-xl border border-border bg-secondary/40 p-6 sm:p-8">
       <h2 class="text-2xl font-semibold tracking-tight">Put it beside the next posting you open.</h2>
       <p class="max-w-xl leading-relaxed text-muted-foreground">
-        Free to install, and it works on whatever page you are already on, including the ones HireMeToday does not track.
+        Free to install, and it works on whatever page you are already on, including the ones HireMeToday does not
+        track.
       </p>
       <div class="flex flex-wrap gap-3">
         {#if EXTENSION_STORE_URL}<Button href={EXTENSION_STORE_URL} target="_blank" variant="primary" size="lg">
-          <ProviderIcon provider="chrome" class="size-4" />
-          Add to Chrome
-        </Button>{/if}
+            <ProviderIcon provider="chrome" class="size-4" />
+            Add to Chrome
+          </Button>{/if}
         {#if EXTENSION_FIREFOX_URL}<Button href={EXTENSION_FIREFOX_URL} target="_blank" variant="outline" size="lg">
-          <ProviderIcon provider="firefox" class="size-4" />
-          Add to Firefox
-        </Button>{/if}
+            <ProviderIcon provider="firefox" class="size-4" />
+            Add to Firefox
+          </Button>{/if}
         <Button href={resolve('/jobs')} variant="outline" size="lg">Browse jobs</Button>
       </div>
     </div>

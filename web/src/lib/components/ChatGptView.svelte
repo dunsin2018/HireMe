@@ -50,26 +50,28 @@
 
         <p class="reveal mt-7 max-w-xl text-lg leading-relaxed text-muted-foreground" style="--d:160ms">
           {MCP_CATALOG_PITCH} Ask ChatGPT for roles that match your stack, location and salary expectations, and explore the
-          results as job cards. Sign in to HireMeToday with OAuth when you connect, then save your shortlist and keep track of
-          your applications.
+          results as job cards. Sign in to HireMeToday with OAuth when you connect, then save your shortlist and keep track
+          of your applications.
         </p>
 
         <div class="reveal mt-9 flex flex-wrap items-center gap-3" style="--d:240ms">
-          <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
-          <a
-            href={CHATGPT_APP_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="inline-flex h-11 items-center gap-2 rounded-lg px-5 text-base font-medium transition-opacity hover:opacity-90"
-            style:background-color="#{OPENAI_MARK.hex}"
-            style:color={glyphColorFor(`#${OPENAI_MARK.hex}`)}
-          >
-            <svg viewBox={OPENAI_MARK.viewBox} class="size-5 fill-current" aria-hidden="true"
-              ><path d={OPENAI_MARK.path} /></svg
+          {#if CHATGPT_APP_URL}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
+            <a
+              href={CHATGPT_APP_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex h-11 items-center gap-2 rounded-lg px-5 text-base font-medium transition-opacity hover:opacity-90"
+              style:background-color="#{OPENAI_MARK.hex}"
+              style:color={glyphColorFor(`#${OPENAI_MARK.hex}`)}
             >
-            Add to ChatGPT ↗
-          </a>
-          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+              <svg viewBox={OPENAI_MARK.viewBox} class="size-5 fill-current" aria-hidden="true"
+                ><path d={OPENAI_MARK.path} /></svg
+              >
+              Add to ChatGPT ↗
+            </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
           <Button href={resolve('/mcp')} variant="outline" size="lg">Other assistants</Button>
         </div>
       </div>
@@ -120,14 +122,18 @@
     <ol class="mt-6 max-w-2xl space-y-3 text-sm leading-relaxed text-muted-foreground">
       <li>
         <span class="font-medium text-foreground">1.</span>
-        <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
-        <a
-          href={CHATGPT_APP_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          class="font-medium text-foreground underline-offset-4 hover:underline">Open HireMeToday in ChatGPT</a
-        ><!-- eslint-enable svelte/no-navigation-without-resolve -->
-        and choose Add.
+        {#if CHATGPT_APP_URL}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- external app directory URL, not a SvelteKit route -->
+          <a
+            href={CHATGPT_APP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="font-medium text-foreground underline-offset-4 hover:underline">Open HireMeToday in ChatGPT</a
+          ><!-- eslint-enable svelte/no-navigation-without-resolve -->
+          and choose Add.
+        {:else}
+          Add HireMeToday as a custom MCP server using the address on the MCP page.
+        {/if}
       </li>
       <li>
         <span class="font-medium text-foreground">2.</span>
@@ -142,8 +148,8 @@
       <a href={resolve('/my/tracking')} class="font-medium text-foreground underline-offset-4 hover:underline"
         >Tracking</a
       >
-      board. When ChatGPT asks for access, sign in with HireMeToday and approve the connection. The connection uses OAuth and
-      needs no API key. The
+      board. When ChatGPT asks for access, sign in with HireMeToday and approve the connection. The connection uses OAuth
+      and needs no API key. The
       <a href={resolve('/mcp')} class="font-medium text-foreground underline-offset-4 hover:underline">setup guide</a>
       also covers custom connections to the same MCP address.
     </p>

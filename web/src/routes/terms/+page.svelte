@@ -3,8 +3,7 @@
   import { resolve } from '$app/paths';
   import Seo from '#lib/components/Seo.svelte';
 
-  const repoUrl = 'https://github.com/strelov1/freehire';
-  const telegramUrl = '';
+  const repoUrl = 'https://github.com/dunsin2018/HireMe';
   const contactEmail = 'team@hiremetoday.ca';
 
   const canonical = $derived(`${page.url.origin}/terms`);
@@ -28,14 +27,15 @@
     </header>
 
     <p class="text-base leading-relaxed text-muted-foreground">
-      HireMeToday (<a href="https://hiremetoday.ca" class="font-medium text-foreground underline-offset-4 hover:underline"
-        >hiremetoday.ca</a
+      HireMeToday (<a
+        href="https://hiremetoday.ca"
+        class="font-medium text-foreground underline-offset-4 hover:underline">hiremetoday.ca</a
       >), including our mobile app, is a free, open-source IT job aggregator. By using it, you agree to these terms.
     </p>
 
     <p class="text-sm leading-relaxed text-muted-foreground">
-      Draft, not yet published: HireMeToday is operated by Kristo-Ray Inc. A publishable
-      mailing address is pending, and this page needs lawyer review before launch.
+      Draft, not yet published: HireMeToday is operated by Kristo-Ray Inc. A publishable mailing address is pending, and
+      this page needs lawyer review before launch.
     </p>
 
     <section class="flex flex-col gap-3">
@@ -133,9 +133,7 @@
         Questions about these terms? Reach us at
         <a href="mailto:{contactEmail}" class="font-medium text-foreground underline-offset-4 hover:underline"
           >{contactEmail}</a
-        >, on
-        <a href={telegramUrl} class="font-medium text-foreground underline-offset-4 hover:underline">Telegram</a>, or
-        via
+        >, or via
         <a href={repoUrl} class="font-medium text-foreground underline-offset-4 hover:underline">GitHub</a>.
       </p>
     </section>

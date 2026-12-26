@@ -301,9 +301,9 @@
     <div class="mt-6 max-w-2xl">
       <h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">See where every application lands.</h2>
       <p class="mt-5 leading-relaxed text-muted-foreground">
-        As jobs move through your board, HireMeToday rolls them into a pipeline snapshot — how many applications are still
-        waiting on an answer, in progress, interviewing, or turned into an offer. One glance shows what's working and
-        where things stall.
+        As jobs move through your board, HireMeToday rolls them into a pipeline snapshot — how many applications are
+        still waiting on an answer, in progress, interviewing, or turned into an offer. One glance shows what's working
+        and where things stall.
       </p>
     </div>
 

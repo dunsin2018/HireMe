@@ -1,7 +1,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import { track } from '../../lib/analytics';
 import { getToken } from '../../lib/auth';
-import { isFreehireOrigin, markApplied, type FreehireJob } from '../../lib/HireMe';
+import { isFreehireOrigin, markApplied, type FreehireJob } from '../../lib/freehire';
 import { leftAnApplication } from '../../lib/applyPlan';
 import type { FormPlan } from './formPlan.svelte';
 import type { PageMatch } from './pageMatch.svelte';

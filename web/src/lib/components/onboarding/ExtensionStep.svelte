@@ -31,11 +31,11 @@
 
 <div class="mt-6 flex flex-wrap items-center gap-3">
   {#if EXTENSION_STORE_URL}<Button href={EXTENSION_STORE_URL} target="_blank" variant="outline" size="sm">
-    <ProviderIcon provider="chrome" class="size-4" /> Add to Chrome
-  </Button>{/if}
+      <ProviderIcon provider="chrome" class="size-4" /> Add to Chrome
+    </Button>{/if}
   {#if EXTENSION_FIREFOX_URL}<Button href={EXTENSION_FIREFOX_URL} target="_blank" variant="outline" size="sm">
-    <ProviderIcon provider="firefox" class="size-4" /> Add to Firefox
-  </Button>{/if}
+      <ProviderIcon provider="firefox" class="size-4" /> Add to Firefox
+    </Button>{/if}
   <a
     href={resolve('/features/extension')}
     target="_blank"

@@ -70,7 +70,8 @@
   <ul class="mt-6 max-w-2xl list-disc space-y-2 pl-5 leading-relaxed text-muted-foreground">
     <li>Public job postings, employer profiles and market figures — the same catalogue the site shows.</li>
     <li>
-      It connects only after you sign in to HireMeToday and approve access, and you can revoke it from Connected devices.
+      It connects only after you sign in to HireMeToday and approve access, and you can revoke it from Connected
+      devices.
     </li>
     <li>
       With your account it reads your profile and tracked jobs, and saves, marks applied or moves jobs on your board —

@@ -24,9 +24,9 @@
       <h1 class="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">HireMeToday for iPhone</h1>
       <p class="max-w-md text-lg leading-relaxed text-muted-foreground">{description}</p>
       {#if APP_STORE_URL}<Button href={APP_STORE_URL} variant="cta" size="lg">
-        <ProviderIcon provider="apple" class="size-5" />
-        Download on the App Store
-      </Button>{:else}<p>Coming soon. No HireMeToday iPhone app is published yet.</p>{/if}
+          <ProviderIcon provider="apple" class="size-5" />
+          Download on the App Store
+        </Button>{:else}<p>Coming soon. No HireMeToday iPhone app is published yet.</p>{/if}
     </div>
 
     <div class="flex justify-center rounded-xl border border-border bg-muted/60 p-6 sm:p-8">

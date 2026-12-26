@@ -313,7 +313,9 @@
                   {row.cmd}
                 </dt>
                 <dd class="text-sm leading-relaxed text-muted-foreground sm:col-span-2">{row.desc}</dd>
-                <dd class="hidden justify-self-end sm:block">{@render copyButton(`HireMeToday ${row.cmd}`, row.cmd)}</dd>
+                <dd class="hidden justify-self-end sm:block">
+                  {@render copyButton(`HireMeToday ${row.cmd}`, row.cmd)}
+                </dd>
               </div>
             {/each}
           </dl>

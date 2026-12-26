@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const sendMessage = vi.hoisted(() => vi.fn());
 vi.mock('wxt/browser', () => ({ browser: { runtime: { sendMessage } } }));
-vi.mock('./HireMe', () => ({
+vi.mock('./freehire', () => ({
   runAgentAutofill: vi.fn().mockRejectedValue(new Error('down')),
   getAutofillProfile: vi.fn().mockResolvedValue({ first_name: 'Ilya', last_name: 'S', email: 'i@x.io' }),
   saveBankAnswer: vi.fn(),

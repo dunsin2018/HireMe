@@ -47,8 +47,8 @@
         Put a tech vacancy in front of more candidates.
       </h1>
       <p class="max-w-xl text-lg leading-relaxed text-muted-foreground">
-        We’re exploring ways to give individual roles more visibility on HireMeToday. Share the vacancy you want to promote
-        and we’ll follow up by email about the pilot.
+        We’re exploring ways to give individual roles more visibility on HireMeToday. Share the vacancy you want to
+        promote and we’ll follow up by email about the pilot.
       </p>
     </div>
 

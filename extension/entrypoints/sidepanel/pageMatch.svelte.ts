@@ -1,7 +1,7 @@
 import { pageIdentity } from '../../lib/assistant/pageIdentity';
 import { browser } from 'wxt/browser';
 import { getToken } from '../../lib/auth';
-import { type FreehireJob, type JobMatch } from '../../lib/HireMe';
+import { type FreehireJob, type JobMatch } from '../../lib/freehire';
 import { contributePageUrl, matchPage } from '../../lib/pageMatch';
 
 export type MatchStatus = 'idle' | 'loading' | 'ready' | 'error' | 'empty';

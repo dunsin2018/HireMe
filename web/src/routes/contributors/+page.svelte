@@ -101,8 +101,8 @@
   <section class="rounded-xl border border-border bg-muted/30 p-6 sm:p-8">
     <h2 class="text-xl font-semibold tracking-tight">Your name goes here next.</h2>
     <p class="mt-2 max-w-2xl text-muted-foreground">
-      An opened issue counts as much as merged code. Pick something that annoys you about HireMeToday and tell us, or fix
-      it.
+      An opened issue counts as much as merged code. Pick something that annoys you about HireMeToday and tell us, or
+      fix it.
     </p>
     <div class="mt-5 flex flex-wrap gap-3">
       <a

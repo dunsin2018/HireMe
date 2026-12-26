@@ -82,7 +82,9 @@
   const navLinks = [
     NAV.collections,
     NAV.events,
-    ...(hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS }, 'TALENT_RECRUITER_ACCESS') ? [NAV.talent] : []),
+    ...(hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS }, 'TALENT_RECRUITER_ACCESS')
+      ? [NAV.talent]
+      : []),
     NAV.howItWorks,
     NAV.tools,
     NAV.cvTailoring,
@@ -197,7 +199,6 @@
        the menu that would tell them. -->
   {#if !inAccount}
     <GithubStars outline class="hidden sm:inline-flex" />
-
   {/if}
 
   <NotificationBell />

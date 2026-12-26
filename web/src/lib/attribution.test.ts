@@ -45,7 +45,12 @@ describe('captureFirstTouch', () => {
 
   it('ignores the site itself and handoff hosts as a source', () => {
     const a = memory();
-    captureFirstTouch({ href: 'https://hiremetoday.ca/', referrer: 'https://hiremetoday.ca/jobs' }, a, 'hiremetoday.ca', never);
+    captureFirstTouch(
+      { href: 'https://hiremetoday.ca/', referrer: 'https://hiremetoday.ca/jobs' },
+      a,
+      'hiremetoday.ca',
+      never,
+    );
     expect(readFirstTouch(a).referrer_host).toBeUndefined();
     const b = memory();
     captureFirstTouch(

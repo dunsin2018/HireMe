@@ -9,7 +9,7 @@
 // the web's components call.
 
 import { getToken } from '../auth';
-import { getJob, type FreehireJob } from '../HireMe';
+import { getJob, type FreehireJob } from '../freehire';
 
 const cache = new Map<string, Promise<FreehireJob>>();
 

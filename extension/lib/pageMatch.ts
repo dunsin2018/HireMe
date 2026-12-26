@@ -9,7 +9,7 @@ import {
   resolveNotice,
   type FreehireJob,
   type JobMatch,
-} from './HireMe';
+} from './freehire';
 import type { RuntimeMessage } from './protocol';
 
 /** What the side panel's Match tab shows for a page: the catalogue job and the reader's

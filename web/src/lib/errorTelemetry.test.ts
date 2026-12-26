@@ -415,8 +415,7 @@ it('drops errors whose every frame is a script injected into the page', () => {
 
   // One frame in a module we ship keeps the stack: the injected code may have called ours.
   const ours = new TypeError('page defect');
-  ours.stack =
-    'render@https://HireMe.test/_app/immutable/nodes/12.abc.js:1:2\n@https://HireMe.test/jobs/a-job:236:70';
+  ours.stack = 'render@https://HireMe.test/_app/immutable/nodes/12.abc.js:1:2\n@https://HireMe.test/jobs/a-job:236:70';
   target.dispatchEvent(Object.assign(new Event('error'), { error: ours }));
   expect(capture).toHaveBeenCalledWith(ours);
 });

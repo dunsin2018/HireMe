@@ -179,9 +179,9 @@
           <h3 class="text-lg font-semibold tracking-tight">Connect Gmail, read-only</h3>
         </div>
         <p class="text-sm leading-relaxed text-muted-foreground">
-          Sign in with Google once and HireMeToday syncs the job-related mail it finds — it learns the senders that write
-          about your applications rather than reading your whole mailbox. Disconnecting stops the sync immediately.
-          Google is still reviewing the app, so this route is open to test users for now.
+          Sign in with Google once and HireMeToday syncs the job-related mail it finds — it learns the senders that
+          write about your applications rather than reading your whole mailbox. Disconnecting stops the sync
+          immediately. Google is still reviewing the app, so this route is open to test users for now.
         </p>
       </div>
     </div>
@@ -303,8 +303,8 @@
       <div>
         <h2 class="max-w-md text-3xl font-semibold tracking-tight sm:text-4xl">Bring your own mail client.</h2>
         <p class="mt-5 max-w-md leading-relaxed text-muted-foreground">
-          The whole inbox is in the HireMeToday CLI, so your own client — himalaya, mbsync, anything that speaks IMAP — can
-          fetch the mail and hand it over with
+          The whole inbox is in the HireMeToday CLI, so your own client — himalaya, mbsync, anything that speaks IMAP —
+          can fetch the mail and hand it over with
           <code class="font-mono text-foreground">inbox push</code>. Each message is keyed by its Message-ID, so a
           nightly re-sync updates rather than duplicates. HireMeToday stores it, links it and shows it on the board like
           any other message, but never classifies it: that tier costs nothing to run and nothing to use.

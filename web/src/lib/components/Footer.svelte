@@ -1,8 +1,11 @@
 <script lang="ts">
   import { APP_STORE_URL } from '#lib/appLinks.js';
-  import { PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL, PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS, PUBLIC_MATCHES } from '$app/env/public';
+  import {
+    PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL,
+    PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS,
+    PUBLIC_MATCHES,
+  } from '$app/env/public';
   import { resolve } from '$app/paths';
-  import { Trophy } from '@lucide/svelte';
   import { reopen } from '#lib/consent.svelte.js';
   import { EXTENSION_FIREFOX_URL, EXTENSION_STORE_URL } from '#lib/extensionLinks.js';
   import { hiremeFeatureEnabled, matchesEnabled } from '#lib/features.js';
@@ -18,10 +21,7 @@
   const talentLinks = hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_TALENT_RECRUITER_ACCESS }, 'TALENT_RECRUITER_ACCESS')
     ? [{ label: 'Talent Network', href: resolve('/talent') }]
     : [];
-  const jobRemovalLinks = hiremeFeatureEnabled(
-    { PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL },
-    'PAID_POSTING_REMOVAL',
-  )
+  const jobRemovalLinks = hiremeFeatureEnabled({ PUBLIC_HIREME_FEATURE_PAID_POSTING_REMOVAL }, 'PAID_POSTING_REMOVAL')
     ? [{ label: 'Job removal', href: resolve('/job-removal') }]
     : [];
 
@@ -134,7 +134,6 @@
     { label: 'Terms', href: resolve('/terms') },
   ];
 
-
   // Where the product can be installed, beside the Product Hunt badge rather than in
   // a link column: these are downloads, not navigation, and a store button among a
   // list of page links reads as neither.
@@ -229,9 +228,6 @@
            every width and never wrap: what does not fit scrolls sideways as a carousel,
            bleeding to the screen edge. -->
       <div class="-mx-4 mt-8 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4">
-
-
-
         {#each stores.filter((s) => s.href) as store (store.href)}
           <!-- eslint-disable svelte/no-navigation-without-resolve -- external store listing opened in a new tab; not an internal route -->
           <a

@@ -68,7 +68,7 @@ function prose(rival: Rival, t: OurText): string[] {
     rival.description,
     verdict.short,
     verdict.rival,
-    verdict.HireMe,
+    verdict.HireMeToday,
     rival.together,
     rival.costNote ?? '',
     ...rival.differences(t).flatMap((d) => [d.title, d.body]),

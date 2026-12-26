@@ -16,7 +16,7 @@
     type JobMatch,
     type MatchAnalysisResponse,
     type TailoredCV,
-  } from '../../lib/HireMe';
+  } from '../../lib/freehire';
   import { categoryLabel, countryLabel, regionLabel, workModeLabel } from '../../lib/labels';
   import { tailorRunFor } from './tailorRun.svelte';
   import TailorProgress from './TailorProgress.svelte';

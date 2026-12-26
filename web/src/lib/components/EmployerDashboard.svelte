@@ -119,7 +119,7 @@
   let formOpen = $state(false);
   let editingSlug = $state<string | null>(null);
   // On HireMeToday by default: it is what an employer cannot get from their own careers page.
-  let applyMode = $state<EmployerApplyMode>('HireMeToday');
+  let applyMode = $state<EmployerApplyMode>('HireMe');
   let questions = $state<EmployerQuestion[]>([]);
   let questionsLoaded = $state(true);
   let url = $state('');
@@ -168,7 +168,7 @@
 
   function openEdit(job: Job) {
     editingSlug = job.public_slug;
-    applyMode = job.direct_apply ? 'HireMeToday' : 'external';
+    applyMode = job.direct_apply ? 'HireMe' : 'external';
     questions = [];
     url = job.url;
     title = job.title;

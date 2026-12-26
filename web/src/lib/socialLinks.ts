@@ -4,5 +4,5 @@ import { GITHUB_URL } from './github.svelte';
 // is the upstream repository, as fork credit. Upstream's LinkedIn, Telegram
 // and Discord are not HireMeToday's and must not be linked as if they were.
 export const SOCIAL_LINKS: { provider: string; label: string; href: string }[] = [
-  { provider: 'github', label: 'GitHub (upstream HireMeToday)', href: GITHUB_URL },
+  { provider: 'github', label: 'GitHub', href: GITHUB_URL },
 ];

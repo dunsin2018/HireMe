@@ -3,7 +3,7 @@ import { extractSnapshot, hasJobPostingMarkup } from '../lib/scraper';
 import { extractForm, extractUploads, fillByLabel } from '../lib/form';
 import { revealField } from '../lib/revealField';
 import { easyApplyDialog, easyApplyOnResumeStep, easyApplySent, linkedInPostingClosed } from '../lib/easyApply';
-import { isFreehireOrigin } from '../lib/HireMe';
+import { isFreehireOrigin } from '../lib/freehire';
 import { runStep } from '../lib/combobox';
 import { debounce } from '../lib/debounce';
 import type { RuntimeMessage } from '../lib/protocol';

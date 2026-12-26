@@ -156,7 +156,7 @@
             <tr class="border-b border-border">
               <th scope="row" class={cn(table.td(), 'text-left text-sm font-medium')}>{row.label}</th>
               <td class={cn(table.td(), 'text-sm text-muted-foreground')}>{row.google}</td>
-              <td class={cn(table.td(), 'text-sm')}>{row.HireMe}</td>
+              <td class={cn(table.td(), 'text-sm')}>{row.HireMeToday}</td>
             </tr>
           {/each}
         </tbody>

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { TOP_FRAME } from '../../lib/tools/attachCv';
   import type { HireUser } from '../../lib/auth';
-  import type { FreehireJob } from '../../lib/HireMe';
+  import type { FreehireJob } from '../../lib/freehire';
   import type { PlanItem } from '../../lib/applyPlan';
   import type { PlanRefused } from '../../lib/planRefused';
   import type { AnswerOffer } from '../../lib/answerOffer';

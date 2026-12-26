@@ -11,7 +11,7 @@
 
 import { collapse, comboOptions, displayedValues, isComboWidget } from './comboWidget';
 import type { FieldTag, FormField, LabelFill, FillOutcome, FillStatus, Upload } from './protocol';
-import type { AutofillProfile } from './HireMe';
+import type { AutofillProfile } from './freehire';
 import { easyApplyDialog, easyApplyFieldError, isStoredResumeChoice } from './easyApply';
 import { extractLabel, textFromIds } from './formLabel';
 import { formatAuthorizedCountries, matchFieldKey, normalizeLabel } from './fieldKeys';

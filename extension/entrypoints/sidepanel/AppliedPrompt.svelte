@@ -2,7 +2,7 @@
   import { Button, Card } from 'freehire-design-system';
   import { track } from '../../lib/analytics';
   import { getToken } from '../../lib/auth';
-  import { markApplied, type FreehireJob } from '../../lib/HireMe';
+  import { markApplied, type FreehireJob } from '../../lib/freehire';
 
   /**
    * Asks whether the application the candidate just left was sent. Asked rather than

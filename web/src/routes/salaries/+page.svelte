@@ -245,8 +245,8 @@
   </section>
 
   <p class="mt-4 text-xs text-muted-foreground">
-    Figures are advertised salaries of postings on HireMeToday, not the whole job market. Currencies are never converted or
-    combined. The median of open postings needs at least 5 with a salary; the distribution and each month on the chart
-    need {HISTOGRAM_MIN}. Anything thinner is left out rather than guessed.
+    Figures are advertised salaries of postings on HireMeToday, not the whole job market. Currencies are never converted
+    or combined. The median of open postings needs at least 5 with a salary; the distribution and each month on the
+    chart need {HISTOGRAM_MIN}. Anything thinner is left out rather than guessed.
   </p>
 </div>

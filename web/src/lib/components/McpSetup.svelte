@@ -1,8 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { resolve } from '$app/paths';
-  import { siClaude, siCursor } from 'simple-icons';
-  import { CHATGPT_APP_URL, MCP_PATH, OPENAI_MARK } from '#lib/appLinks.js';
+  import { MCP_PATH } from '#lib/appLinks.js';
   import { sourceLogoUrl } from '#lib/logo.js';
   import { announce } from '#lib/announce.svelte.js';
   import { glyphColorFor } from '#lib/markColor.js';
@@ -37,21 +36,11 @@
       id: 'claude',
       label: 'Claude',
       domain: 'claude.ai',
-      // The "HireMeToday account" listing: it is set up with OAuth sign-in. The
-      // "HireMeToday" listing and the plugin that shares its URL still say no
-      // sign-in, so Claude refuses the 401 our server answers with.
-      directory: {
-        url: 'https://claude.ai/plugins/id/plugin_01UB7nnC8V3F4opThAE9rddH',
-        brand: siClaude,
-        note: 'Listed as HireMeToday account, then sign in to HireMeToday',
-      },
       steps: [
-        'The directory listing above and a custom connector are separate install options. After adding HireMeToday account from the directory, connect it and sign in to HireMeToday; the steps below are for a custom connector instead.',
         'Open Settings, then Connectors.',
         'Choose Add custom connector.',
         'Name it HireMeToday, paste the address, and choose Add, then sign in to HireMeToday when asked.',
         'Start a new chat, turn the HireMeToday connector on, and ask a job question.',
-        'If Claude says HireMeToday is set up as not requiring sign-in, remove the connector and add it again: connectors added before 13 November 2026 were saved without sign-in.',
       ],
     },
     {
@@ -59,14 +48,8 @@
       label: 'ChatGPT',
       domain: 'chatgpt.com',
       mono: true,
-      // Search and personal access use the same original app.
-      directory: {
-        url: CHATGPT_APP_URL,
-        brand: OPENAI_MARK,
-        note: 'One click, then sign in to HireMeToday',
-      },
       steps: [
-        'The directory listing above and a custom connection are separate install options. Custom connections require your ChatGPT workspace to allow adding MCP servers and using the tools you need.',
+        'Custom connections require your ChatGPT workspace to allow adding MCP servers and using the tools you need.',
         'Open Plugins and choose Add, then Add custom MCP server.',
         'Name it HireMeToday and paste the address.',
         'Choose OAuth, then sign in to HireMeToday and approve the connection.',
@@ -118,11 +101,6 @@
       id: 'cursor',
       label: 'Grok Build',
       domain: 'cursor.com',
-      directory: {
-        url: 'https://grok-build.directory/plugins/HireMe-mcp',
-        brand: siCursor,
-        note: 'Listed on grok-build.directory',
-      },
       steps: ['Add this to your MCP config, then ask the agent a job question.'],
       file: '~/.cursor/mcp.json',
       snippet: (u) => `{

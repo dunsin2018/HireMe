@@ -56,7 +56,7 @@ function allCopy(ats: AtsPage, f: AtsFigures): string {
     atsCta(ats, f),
     ...atsSteps(ats, f).flatMap((s) => [s.title, s.body]),
     ...atsLimits(ats, f),
-    ...atsSiteRows(ats, f).flatMap((r) => [r.label, r.google, r.HireMe]),
+    ...atsSiteRows(ats, f).flatMap((r) => [r.label, r.google, r.HireMeToday]),
     ...atsFaq(ats, f, 'hiremetoday.ca').flatMap((q) => [q.question, q.answer]),
   ].join('\n');
 }

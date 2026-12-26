@@ -5,9 +5,8 @@
   import Seo from '#lib/components/Seo.svelte';
   import SupportPanel from '#lib/components/SupportPanel.svelte';
 
-  const repoUrl = 'https://github.com/strelov1/freehire';
-  const issuesUrl = 'https://github.com/strelov1/freehire/issues';
-  const telegramUrl = '';
+  const repoUrl = 'https://github.com/dunsin2018/HireMe';
+  const issuesUrl = 'https://github.com/dunsin2018/HireMe/issues';
   const contactEmail = 'team@hiremetoday.ca';
 
   const canonical = $derived(`${page.url.origin}/support`);
@@ -67,10 +66,6 @@
           <span class="text-foreground">GitHub issues</span> —
           <a href={issuesUrl} class={link}>report a bug or request a feature</a>. Public, and the fastest route to a
           fix.
-        </li>
-        <li>
-          <span class="text-foreground">Telegram</span> —
-          <a href={telegramUrl} class={link}>@freehiredev</a>, for questions and release notes.
         </li>
       </ul>
     </section>
@@ -133,8 +128,7 @@
         <p>
           <span class="text-foreground">How do I cancel Pro?</span> Where you bought it. A subscription bought in the
           iPhone app is cancelled in
-          <a href="" class={link}>Apple's subscription settings</a>; one
-          bought on the web is cancelled on your
+          <a href="" class={link}>Apple's subscription settings</a>; one bought on the web is cancelled on your
           <a href={resolve('/my/plan')} class={link}>plan page</a>. Cancelling stops the renewal — the plan stays active
           until the period you already paid for ends.
         </p>
@@ -176,8 +170,8 @@
           <a href={resolve('/delete-account')} class={link}>Deleting your account</a> — how, and what it removes.
         </li>
         <li>
-          <a href={resolve('/how-it-works')} class={link}>How HireMeToday works</a> — where the jobs come from and how they are
-          deduplicated.
+          <a href={resolve('/how-it-works')} class={link}>How HireMeToday works</a> — where the jobs come from and how they
+          are deduplicated.
         </li>
         <li><a href={repoUrl} class={link}>Source code</a> — the honest answer to "what does it do with my data".</li>
       </ul>

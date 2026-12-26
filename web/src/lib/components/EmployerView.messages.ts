@@ -77,7 +77,8 @@ export const messages = defineMessages(
     analyticsApplications: 'Applications via HireMeToday',
     analyticsLoading: 'Loading analytics…',
     analyticsError: 'Could not load analytics. Close and reopen the report to try again.',
-    analyticsNote: 'Apply clicks are counted from launch. The report includes applications delivered through HireMeToday.',
+    analyticsNote:
+      'Apply clicks are counted from launch. The report includes applications delivered through HireMeToday.',
     outboundTitle: 'Clicks to your site (last 30 days, UTC, bots excluded)',
     outboundClicks: 'Clicks',
     outboundVisitors: 'Unique visitors (one per day)',

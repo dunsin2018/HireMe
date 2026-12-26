@@ -8,7 +8,7 @@
     type FreehireJob,
     type JobMatch,
     type MatchAnalysisAllowance,
-  } from '../../lib/HireMe';
+  } from '../../lib/freehire';
 
   // Pre-flight confirmation before a tailoring run: the deterministic (no-LLM)
   // skill/requirement check the card already has data for, shown one more time as an

@@ -238,9 +238,9 @@
     <div class="mt-6 max-w-2xl">
       <h2 class="text-3xl font-semibold tracking-tight sm:text-4xl">See where every application lands.</h2>
       <p class="mt-5 leading-relaxed text-muted-foreground">
-        As cards move through the board, HireMeToday rolls them into one funnel — how many are still in Preparing, sitting
-        in Applied, in an active Interview loop, or turned into an Offer. Whatever settled moves to Closed: out of the
-        active board, never erased.
+        As cards move through the board, HireMeToday rolls them into one funnel — how many are still in Preparing,
+        sitting in Applied, in an active Interview loop, or turned into an Offer. Whatever settled moves to Closed: out
+        of the active board, never erased.
       </p>
     </div>
     <figure class="mt-10 overflow-hidden rounded-xl border border-border bg-card shadow-sm">

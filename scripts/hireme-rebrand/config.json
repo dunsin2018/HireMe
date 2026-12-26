@@ -117,7 +117,12 @@
     "\"name\": \"freehire\"",
     "freehire-design-system",
     "freehire-web",
-    "freehire-extension"
+    "freehire-extension",
+    "./freehire",
+    "../freehire",
+    "lib/freehire",
+    "$state<EmployerApplyMode>('HireMe')",
+    "? 'HireMe' : 'external'"
   ],
   "text_extensions": [
     ".ts",

@@ -48,9 +48,9 @@
       <p class="font-mono text-xs text-muted-foreground">// legal</p>
       <h1 class="text-4xl font-semibold leading-none tracking-tighter sm:text-5xl">Remove a job posting</h1>
       <p class="text-sm leading-relaxed text-muted-foreground">
-        Paste the link to a posting on HireMeToday and pay {price} once. As soon as the payment goes through, the posting is
-        taken down automatically: its page answers "not found", it leaves search, and it does not come back even if the original
-        site lists it again. No email back and forth.
+        Paste the link to a posting on HireMeToday and pay {price} once. As soon as the payment goes through, the posting
+        is taken down automatically: its page answers "not found", it leaves search, and it does not come back even if the
+        original site lists it again. No email back and forth.
       </p>
     </header>
 
@@ -100,19 +100,19 @@
     <section class="flex flex-col gap-3">
       <h2 class="text-xl font-semibold tracking-tight">How your posting got here</h2>
       <p class="text-sm leading-relaxed text-muted-foreground">
-        HireMeToday shows publicly available job postings. Many of them are added by our users, who save the vacancies they
-        find, track their applications, and share them with each other. Every posting links back to its original source,
-        where candidates apply.
+        HireMeToday shows publicly available job postings. Many of them are added by our users, who save the vacancies
+        they find, track their applications, and share them with each other. Every posting links back to its original
+        source, where candidates apply.
       </p>
     </section>
 
     <section class="flex flex-col gap-3">
       <h2 class="text-xl font-semibold tracking-tight">Free: postings close on their own</h2>
       <p class="text-sm leading-relaxed text-muted-foreground">
-        HireMeToday updates postings automatically. When a vacancy is taken down at its source, we detect it and mark it as
-        closed here too. If you only want your posting to stop appearing as open, unpublish it at the source — it drops
-        out of HireMeToday's listings within a short time. A closed posting stays visible as closed, with its history,
-        which is how we flag <a href={resolve('/features/ghost-jobs')} class={link}>ghost jobs</a>.
+        HireMeToday updates postings automatically. When a vacancy is taken down at its source, we detect it and mark it
+        as closed here too. If you only want your posting to stop appearing as open, unpublish it at the source — it
+        drops out of HireMeToday's listings within a short time. A closed posting stays visible as closed, with its
+        history, which is how we flag <a href={resolve('/features/ghost-jobs')} class={link}>ghost jobs</a>.
       </p>
     </section>
 
