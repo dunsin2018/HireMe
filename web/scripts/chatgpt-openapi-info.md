@@ -8,7 +8,7 @@ counted apart from those 1,200. Keyless use is for personal and non-commercial u
 postings in a product you offer to others needs an API plan (see the
 [data licence](https://hiremetoday.ca/terms#data-licence)). The authenticated tracking surface
 (saved jobs, application stages, CV tooling) is deliberately excluded — this
-schema is the integration contract for search, and is also what the freehire
+schema is the integration contract for search, and is also what the HireMeToday
 custom GPT imports as an Action.
 
 ## Filter grammar

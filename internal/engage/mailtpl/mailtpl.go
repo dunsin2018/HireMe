@@ -12,8 +12,8 @@
 //     which cannot be expressed inline; it is additive, so a client that drops it
 //     still renders the mail correctly in light.
 //   - No JavaScript, no web fonts, no external CSS.
-//   - Colours are hex. The design-system tokens are oklch(), which no mail
-//     client parses; see the const block for the conversion.
+//   - Colours are hex, copied from the design-system tokens; see the const
+//     block.
 package mailtpl
 
 import (
@@ -24,35 +24,35 @@ import (
 	"strings"
 )
 
-// Palette, converted from design-system/tokens/color.tokens.json. The tokens are
-// oklch, which mail clients cannot parse, so the values are sRGB hex. Keep this block
-// in step with the tokens by hand; the golden previews catch drift.
+// Palette, copied from design-system/tokens/color.tokens.json. The tokens are
+// canonical hex, which mail clients parse as-is. Keep this block in step with
+// the tokens by hand; the golden previews catch drift.
 const (
-	colorPage   = "#f0f0f0" // --muted: the canvas behind the card
-	colorCard   = "#ffffff" // --card
-	colorInk    = "#070707" // --foreground
-	colorMuted  = "#505050" // --muted-foreground
-	colorBorder = "#e4e4e4" // --border
+	colorPage   = "#EDF1EA" // --background: canonical paper, the canvas behind the card
+	colorCard   = "#FFFFFF" // --card: canonical white
+	colorInk    = "#101410" // --foreground: canonical ink
+	colorMuted  = "#4E5A51" // --muted-foreground: canonical muted
+	colorBorder = "#D8DCD2" // --border: canonical line
 
 	// The brand tokens are already hex, so these are copies, not conversions.
-	colorBrand       = "#5b6f00" // --brand: CTA fill
-	colorBrandFg     = "#f3f6e2" // --brand-foreground: text on the CTA
-	colorBrandStrong = "#4c5c00" // --brand-strong: links, which need the contrast
-	colorBrandMuted  = "#e5eacd" // --brand-muted: soft tint behind a code block
+	colorBrand       = "#C9F24E" // --brand: canonical lime CTA fill
+	colorBrandFg     = "#101410" // --brand-foreground: canonical ink on lime
+	colorBrandStrong = "#123524" // --brand-strong: canonical deep links, which need the contrast
+	colorBrandMuted  = "#DCE8DE" // --brand-muted: canonical on-deep tint behind a code block
 )
 
-// Dark palette, converted the same way from color-dark.tokens.json. Used only by
+// Dark palette, copied the same way from color-dark.tokens.json. Used only by
 // the prefers-color-scheme block in the shell.
 const (
-	darkPage        = "#0d0e0b" // --background
-	darkCard        = "#161616" // --card, lifted off the page so the card still reads as a card
-	darkInk         = "#fafafa" // --foreground
-	darkMuted       = "#a4a4a4" // --muted-foreground
-	darkBorder      = "#2a2a2a" // --border is rgba white 8% in the tokens; email needs an opaque value
-	darkBrand       = "#9cae69" // --brand
-	darkBrandFg     = "#101309" // --brand-foreground
-	darkBrandStrong = "#b5c478" // --brand-strong
-	darkBrandMuted  = "#2e3318" // --brand-muted
+	darkPage        = "#101410" // --background: canonical ink
+	darkCard        = "#123524" // --card: canonical deep panel on ink
+	darkInk         = "#E7EDE8" // --foreground: canonical answer
+	darkMuted       = "#DCE8DE" // --muted-foreground: canonical on-deep
+	darkBorder      = "#30342F" // --border is canonical line at 16% in the tokens; email needs the opaque composite over ink
+	darkBrand       = "#C9F24E" // --brand: canonical lime
+	darkBrandFg     = "#101410" // --brand-foreground: canonical ink
+	darkBrandStrong = "#C9F24E" // --brand-strong: canonical lime
+	darkBrandMuted  = "#123524" // --brand-muted: canonical deep
 )
 
 // fontStack mirrors the --font-sans token; mail clients get no web fonts.

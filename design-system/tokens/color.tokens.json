@@ -1,105 +1,105 @@
 {
-  "$description": "Semantic color tokens. Light-mode values; dark overrides in color-dark.tokens.json. Ported from web/src/app.css :root block — do not drop or rename without reason.",
+  "$description": "Semantic color tokens. Light-mode values are the canonical HireMeToday homepage palette (paper, ink, deep, lime, muted, line, white, on-deep, answer, error); dark overrides in color-dark.tokens.json. Warning, chart and LinkedIn tokens keep their semantic/provider colours. Do not drop or rename without reason.",
   "$type": "color",
   "background": {
-    "$value": "oklch(0.997 0.003 130)",
-    "$description": "Page background. One fill for the whole canvas; separation comes from spacing and thin borders."
+    "$value": "#EDF1EA",
+    "$description": "Page background: canonical HireMeToday paper. One fill for the whole canvas; separation comes from spacing and thin borders."
   },
   "foreground": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Default text color."
+    "$value": "#101410",
+    "$description": "Default text color: canonical ink."
   },
   "card": {
-    "$value": "oklch(1 0 0)",
-    "$description": "Card surface fill."
+    "$value": "#FFFFFF",
+    "$description": "Card surface fill: canonical white on paper."
   },
   "card-foreground": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Text on card surface."
+    "$value": "#101410",
+    "$description": "Text on card surface: canonical ink."
   },
   "popover": {
-    "$value": "oklch(1 0 0)",
-    "$description": "Popover/dropdown surface fill."
+    "$value": "#FFFFFF",
+    "$description": "Popover/dropdown surface fill: canonical white."
   },
   "popover-foreground": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Text on popover surface."
+    "$value": "#101410",
+    "$description": "Text on popover surface: canonical ink."
   },
   "primary": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Primary action color (high-contrast neutral)."
+    "$value": "#101410",
+    "$description": "Primary neutral fill: canonical ink (the homepage default button). The lime brand fill carries the primary call to action."
   },
   "primary-foreground": {
-    "$value": "oklch(1 0 0)",
-    "$description": "Text/icon on primary surface."
+    "$value": "#FFFFFF",
+    "$description": "Text/icon on primary surface: canonical white."
   },
   "secondary": {
-    "$value": "oklch(0.955 0 0)",
-    "$description": "Secondary surface fill."
+    "$value": "#E7EDE8",
+    "$description": "Secondary surface fill: canonical answer tint."
   },
   "secondary-foreground": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Text on secondary surface."
+    "$value": "#101410",
+    "$description": "Text on secondary surface: canonical ink."
   },
   "muted": {
-    "$value": "oklch(0.955 0 0)",
-    "$description": "Muted surface fill (same as secondary in light)."
+    "$value": "#E7EDE8",
+    "$description": "Muted surface fill: canonical answer tint (same as secondary in light)."
   },
   "muted-foreground": {
-    "$value": "oklch(0.43 0 0)",
-    "$description": "Low-emphasis text (captions, placeholders)."
+    "$value": "#4E5A51",
+    "$description": "Low-emphasis text (captions, placeholders): canonical muted, 6.3:1 on paper."
   },
   "accent": {
-    "$value": "oklch(0.93 0 0)",
-    "$description": "Accent surface fill (hover states, highlights)."
+    "$value": "#DCE8DE",
+    "$description": "Accent surface fill (hover states, highlights): canonical on-deep tint."
   },
   "accent-foreground": {
-    "$value": "oklch(0.13 0 0)",
-    "$description": "Text on accent surface."
+    "$value": "#123524",
+    "$description": "Text on accent surface: canonical deep."
   },
   "destructive": {
-    "$value": "oklch(0.577 0.245 27.325)",
-    "$description": "Destructive action color (delete, remove, error)."
+    "$value": "#B42318",
+    "$description": "Destructive action color (delete, remove, error): canonical error red, errors only."
   },
   "destructive-foreground": {
-    "$value": "oklch(0.985 0 0)",
-    "$description": "Text/icon on a filled destructive surface."
+    "$value": "#FFFFFF",
+    "$description": "Text/icon on a filled destructive surface: canonical white (6.6:1)."
   },
   "destructive-strong": {
-    "$value": "oklch(0.52 0.22 27.325)",
-    "$description": "Destructive text on the page background or a destructive tint, where the action color falls short of 4.5:1."
+    "$value": "#B42318",
+    "$description": "Destructive text on the page background or a destructive tint: canonical error red clears 4.5:1 on paper (5.8:1), so fill and strong share one value in light."
   },
   "border": {
-    "$value": "oklch(0.92 0 0)",
-    "$description": "Default border color."
+    "$value": "#D8DCD2",
+    "$description": "Default border color: canonical line hairline."
   },
   "input": {
-    "$value": "oklch(0.66 0 0)",
-    "$description": "Input border/fill color. Dark enough (3.1:1 on the page and on cards) that a field's edge identifies it as a control (WCAG 1.4.11); at 0.93 it measured 1.2:1 and empty fields vanished into the page."
+    "$value": "#4E5A51",
+    "$description": "Input border/fill color: canonical muted. Dark enough (6.3:1 on paper, 7.2:1 on cards) that a field's edge identifies it as a control (WCAG 1.4.11); the line hairline measured 1.2:1 and empty fields vanished into the page."
   },
   "ring": {
-    "$value": "{brand}",
-    "$description": "Focus ring color: the brand fill, which clears 3:1 against every light surface (WCAG 1.4.11). brand-ring is too pale for a focus indicator on the page background (1.9:1)."
+    "$value": "#123524",
+    "$description": "Focus ring color: canonical deep, the homepage focus outline on light, which clears 3:1 against every light surface (WCAG 1.4.11). Lime is 1.1:1 on paper and cannot be a focus indicator there."
   },
   "brand": {
-    "$value": "#5b6f00",
-    "$description": "Brand CTA fill — oats green, dark olive (Granola palette)."
+    "$value": "#C9F24E",
+    "$description": "Brand CTA fill: canonical lime. Lime carries ink text or sits on deep/ink as a mark; it is never text on paper or white."
   },
   "brand-foreground": {
-    "$value": "#f3f6e2",
-    "$description": "Text/icon on brand surface."
+    "$value": "#101410",
+    "$description": "Text/icon on brand surface: canonical ink on lime (14.4:1)."
   },
   "brand-strong": {
-    "$value": "#4c5c00",
-    "$description": "Darker brand tone for readable text/links."
+    "$value": "#123524",
+    "$description": "Canonical deep for readable brand text/links on light surfaces (11.8:1 on paper)."
   },
   "brand-muted": {
-    "$value": "#e5eacd",
-    "$description": "Soft brand tint for chips/badges."
+    "$value": "#DCE8DE",
+    "$description": "Soft brand tint for chips/badges: canonical on-deep tint behind deep text."
   },
   "brand-ring": {
-    "$value": "#b2c248",
-    "$description": "Focus outline color on brand surfaces."
+    "$value": "#123524",
+    "$description": "Focus outline color on brand surfaces: canonical deep (10.4:1 on lime) and on light surfaces generally."
   },
   "linkedin": {
     "$value": "#0a66c2",
@@ -126,20 +126,20 @@
     "$description": "Soft caution tint. A background that carries the meaning without the weight."
   },
   "success": {
-    "$value": "oklch(0.62 0.15 155)",
-    "$description": "Success fill: a gain, a pass, a connected state. The solid block."
+    "$value": "#123524",
+    "$description": "Success fill: a gain, a pass, a connected state. Canonical deep; status is shown by shape, label and brightness before hue."
   },
   "success-foreground": {
-    "$value": "oklch(0.25 0.06 155)",
-    "$description": "Text on the success fill (4.6:1)."
+    "$value": "#FFFFFF",
+    "$description": "Text on the success fill: canonical white (13.5:1)."
   },
   "success-strong": {
-    "$value": "oklch(0.48 0.13 155)",
-    "$description": "Success text and borders on the page (6.0:1) and on the success tint (5.3:1)."
+    "$value": "#123524",
+    "$description": "Success text and borders on the page (11.8:1) and on the success tint (10.7:1): canonical deep."
   },
   "success-muted": {
-    "$value": "oklch(0.95 0.05 155)",
-    "$description": "Soft success tint behind success-strong text."
+    "$value": "#DCE8DE",
+    "$description": "Soft success tint behind success-strong text: canonical on-deep tint."
   },
   "chart-1": {
     "$value": "#2a78d6",

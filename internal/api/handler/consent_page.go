@@ -70,8 +70,8 @@ var (
 // (design-system/dist/tokens-*.css): this page is served by the API, outside the
 // SPA build that would otherwise hand them over.
 const consentCSS = `
-:root{--bg:oklch(.997 .003 130);--fg:oklch(.13 0 0);--card:oklch(1 0 0);--muted:oklch(.43 0 0);--border:oklch(.92 0 0);--brand:#5b6f00;--brand-fg:#fff;--tile:oklch(.96 0 0);color-scheme:light dark}
-@media (prefers-color-scheme:dark){:root{--bg:oklch(.16 .006 110);--fg:oklch(.985 0 0);--card:oklch(.2 0 0);--muted:oklch(.72 0 0);--border:oklch(1 0 0/10%);--brand:oklch(.72 .095 121);--brand-fg:oklch(.16 .006 110);--tile:oklch(1 0 0/6%)}}
+:root{--bg:#EDF1EA;--fg:#101410;--card:#FFFFFF;--muted:#4E5A51;--border:#D8DCD2;--brand:#C9F24E;--brand-fg:#101410;--ring:#123524;--tile:#E7EDE8;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#101410;--fg:#E7EDE8;--card:#123524;--muted:#DCE8DE;--border:rgb(216 220 210/16%);--brand:#C9F24E;--brand-fg:#101410;--ring:#C9F24E;--tile:#123524}}
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--bg);color:var(--fg);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 .card{width:100%;max-width:28rem;background:var(--card);border:1px solid var(--border);border-radius:.875rem;overflow:hidden}
@@ -87,7 +87,7 @@ h1{margin:0;text-align:center;font-size:1.375rem;line-height:1.3;letter-spacing:
 ul{list-style:none;margin:0;padding:0;display:grid;gap:.625rem}
 li{display:flex;gap:.625rem;align-items:flex-start}
 li svg{flex:none;width:1.125rem;height:1.125rem;margin-top:.15rem}
-.ok{stroke:var(--brand)}
+.ok{stroke:var(--ring)}
 .no{stroke:var(--muted)}
 .caution{margin:1rem 0 0;color:var(--muted);font-size:.875rem}
 .caution strong{color:var(--fg)}
@@ -97,7 +97,7 @@ button,.btn{font:inherit;font-weight:500;height:2.75rem;border-radius:.625rem;cu
 button:hover,.btn:hover{background:var(--tile)}
 .primary{background:var(--brand);border-color:var(--brand);color:var(--brand-fg)}
 .primary:hover{background:var(--brand);filter:brightness(1.08)}
-button:focus-visible,.btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+button:focus-visible,.btn:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 button.link{display:inline;height:auto;border:0;padding:0;font-size:inherit;font-weight:inherit;color:var(--fg);text-decoration:underline}
 button.link:hover{background:none}
 .foot{margin:1.25rem 0 0;text-align:center;color:var(--muted);font-size:.8125rem}

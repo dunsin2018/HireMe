@@ -1,39 +1,39 @@
 :root {
-  --background: oklch(0.997 0.003 130); /** Page background. One fill for the whole canvas; separation comes from spacing and thin borders. */
-  --foreground: oklch(0.13 0 0); /** Default text color. */
-  --card: oklch(1 0 0); /** Card surface fill. */
-  --card-foreground: oklch(0.13 0 0); /** Text on card surface. */
-  --popover: oklch(1 0 0); /** Popover/dropdown surface fill. */
-  --popover-foreground: oklch(0.13 0 0); /** Text on popover surface. */
-  --primary: oklch(0.13 0 0); /** Primary action color (high-contrast neutral). */
-  --primary-foreground: oklch(1 0 0); /** Text/icon on primary surface. */
-  --secondary: oklch(0.955 0 0); /** Secondary surface fill. */
-  --secondary-foreground: oklch(0.13 0 0); /** Text on secondary surface. */
-  --muted: oklch(0.955 0 0); /** Muted surface fill (same as secondary in light). */
-  --muted-foreground: oklch(0.43 0 0); /** Low-emphasis text (captions, placeholders). */
-  --accent: oklch(0.93 0 0); /** Accent surface fill (hover states, highlights). */
-  --accent-foreground: oklch(0.13 0 0); /** Text on accent surface. */
-  --destructive: oklch(0.577 0.245 27.325); /** Destructive action color (delete, remove, error). */
-  --destructive-foreground: oklch(0.985 0 0); /** Text/icon on a filled destructive surface. */
-  --destructive-strong: oklch(0.52 0.22 27.325); /** Destructive text on the page background or a destructive tint, where the action color falls short of 4.5:1. */
-  --border: oklch(0.92 0 0); /** Default border color. */
-  --input: oklch(0.66 0 0); /** Input border/fill color. Dark enough (3.1:1 on the page and on cards) that a field's edge identifies it as a control (WCAG 1.4.11); at 0.93 it measured 1.2:1 and empty fields vanished into the page. */
-  --ring: #5b6f00; /** Focus ring color: the brand fill, which clears 3:1 against every light surface (WCAG 1.4.11). brand-ring is too pale for a focus indicator on the page background (1.9:1). */
-  --brand: #5b6f00; /** Brand CTA fill — oats green, dark olive (Granola palette). */
-  --brand-foreground: #f3f6e2; /** Text/icon on brand surface. */
-  --brand-strong: #4c5c00; /** Darker brand tone for readable text/links. */
-  --brand-muted: #e5eacd; /** Soft brand tint for chips/badges. */
-  --brand-ring: #b2c248; /** Focus outline color on brand surfaces. */
+  --background: #EDF1EA; /** Page background: canonical HireMeToday paper. One fill for the whole canvas; separation comes from spacing and thin borders. */
+  --foreground: #101410; /** Default text color: canonical ink. */
+  --card: #FFFFFF; /** Card surface fill: canonical white on paper. */
+  --card-foreground: #101410; /** Text on card surface: canonical ink. */
+  --popover: #FFFFFF; /** Popover/dropdown surface fill: canonical white. */
+  --popover-foreground: #101410; /** Text on popover surface: canonical ink. */
+  --primary: #101410; /** Primary neutral fill: canonical ink (the homepage default button). The lime brand fill carries the primary call to action. */
+  --primary-foreground: #FFFFFF; /** Text/icon on primary surface: canonical white. */
+  --secondary: #E7EDE8; /** Secondary surface fill: canonical answer tint. */
+  --secondary-foreground: #101410; /** Text on secondary surface: canonical ink. */
+  --muted: #E7EDE8; /** Muted surface fill: canonical answer tint (same as secondary in light). */
+  --muted-foreground: #4E5A51; /** Low-emphasis text (captions, placeholders): canonical muted, 6.3:1 on paper. */
+  --accent: #DCE8DE; /** Accent surface fill (hover states, highlights): canonical on-deep tint. */
+  --accent-foreground: #123524; /** Text on accent surface: canonical deep. */
+  --destructive: #B42318; /** Destructive action color (delete, remove, error): canonical error red, errors only. */
+  --destructive-foreground: #FFFFFF; /** Text/icon on a filled destructive surface: canonical white (6.6:1). */
+  --destructive-strong: #B42318; /** Destructive text on the page background or a destructive tint: canonical error red clears 4.5:1 on paper (5.8:1), so fill and strong share one value in light. */
+  --border: #D8DCD2; /** Default border color: canonical line hairline. */
+  --input: #4E5A51; /** Input border/fill color: canonical muted. Dark enough (6.3:1 on paper, 7.2:1 on cards) that a field's edge identifies it as a control (WCAG 1.4.11); the line hairline measured 1.2:1 and empty fields vanished into the page. */
+  --ring: #123524; /** Focus ring color: canonical deep, the homepage focus outline on light, which clears 3:1 against every light surface (WCAG 1.4.11). Lime is 1.1:1 on paper and cannot be a focus indicator there. */
+  --brand: #C9F24E; /** Brand CTA fill: canonical lime. Lime carries ink text or sits on deep/ink as a mark; it is never text on paper or white. */
+  --brand-foreground: #101410; /** Text/icon on brand surface: canonical ink on lime (14.4:1). */
+  --brand-strong: #123524; /** Canonical deep for readable brand text/links on light surfaces (11.8:1 on paper). */
+  --brand-muted: #DCE8DE; /** Soft brand tint for chips/badges: canonical on-deep tint behind deep text. */
+  --brand-ring: #123524; /** Focus outline color on brand surfaces: canonical deep (10.4:1 on lime) and on light surfaces generally. */
   --linkedin: #0a66c2; /** LinkedIn's brand blue, for the Sign in with LinkedIn button only: a provider's sign-in reads as theirs, not ours. Same in dark mode. */
   --linkedin-strong: #004182; /** Hover tone of the LinkedIn button (LinkedIn's own darker blue). */
   --warning: oklch(0.769 0.188 70.08); /** Caution fill. The solid block that marks something as needing attention. */
   --warning-foreground: oklch(0.279 0.077 45.635); /** Text on the caution fill. */
   --warning-strong: oklch(0.555 0.163 48.998); /** Caution text and borders on the page background, where the fill is not legible. */
   --warning-muted: oklch(0.962 0.059 95.617); /** Soft caution tint. A background that carries the meaning without the weight. */
-  --success: oklch(0.62 0.15 155); /** Success fill: a gain, a pass, a connected state. The solid block. */
-  --success-foreground: oklch(0.25 0.06 155); /** Text on the success fill (4.6:1). */
-  --success-strong: oklch(0.48 0.13 155); /** Success text and borders on the page (6.0:1) and on the success tint (5.3:1). */
-  --success-muted: oklch(0.95 0.05 155); /** Soft success tint behind success-strong text. */
+  --success: #123524; /** Success fill: a gain, a pass, a connected state. Canonical deep; status is shown by shape, label and brightness before hue. */
+  --success-foreground: #FFFFFF; /** Text on the success fill: canonical white (13.5:1). */
+  --success-strong: #123524; /** Success text and borders on the page (11.8:1) and on the success tint (10.7:1): canonical deep. */
+  --success-muted: #DCE8DE; /** Soft success tint behind success-strong text: canonical on-deep tint. */
   --chart-1: #2a78d6; /** Chart series, categorical slots 1-5 in fixed order (blue, orange, aqua, yellow, magenta), never cycled. Validated as a set for colour-vision deficiency and contrast against the light surface; slots 3-5 fall under 3:1 on light, so a chart using them carries a legend and a table of its figures. */
   --chart-2: #eb6834;
   --chart-3: #1baf7a;

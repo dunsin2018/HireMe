@@ -1,40 +1,40 @@
 ---
 name: freehire
-description: A job search that reads like a calm, dense working tool — near-white canvas, black ink, one olive-green voice for the action that matters.
+description: A job search that reads like a calm, dense working tool — canonical HireMeToday paper canvas, ink text, deep green structure, one lime voice for the action that matters.
 colors:
-  background: "oklch(0.997 0.003 130)"
-  foreground: "oklch(0.13 0 0)"
-  card: "oklch(1 0 0)"
-  card-foreground: "oklch(0.13 0 0)"
-  popover: "oklch(1 0 0)"
-  popover-foreground: "oklch(0.13 0 0)"
-  primary: "oklch(0.13 0 0)"
-  primary-foreground: "oklch(1 0 0)"
-  secondary: "oklch(0.955 0 0)"
-  secondary-foreground: "oklch(0.13 0 0)"
-  muted: "oklch(0.955 0 0)"
-  muted-foreground: "oklch(0.43 0 0)"
-  accent: "oklch(0.93 0 0)"
-  accent-foreground: "oklch(0.13 0 0)"
-  border: "oklch(0.92 0 0)"
-  input: "oklch(0.66 0 0)"
-  ring: "#5b6f00"
-  brand: "#5b6f00"
-  brand-foreground: "#f3f6e2"
-  brand-strong: "#4c5c00"
-  brand-muted: "#e5eacd"
-  brand-ring: "#b2c248"
-  destructive: "oklch(0.577 0.245 27.325)"
-  destructive-foreground: "oklch(0.985 0 0)"
-  destructive-strong: "oklch(0.52 0.22 27.325)"
+  background: "#EDF1EA"
+  foreground: "#101410"
+  card: "#FFFFFF"
+  card-foreground: "#101410"
+  popover: "#FFFFFF"
+  popover-foreground: "#101410"
+  primary: "#101410"
+  primary-foreground: "#FFFFFF"
+  secondary: "#E7EDE8"
+  secondary-foreground: "#101410"
+  muted: "#E7EDE8"
+  muted-foreground: "#4E5A51"
+  accent: "#DCE8DE"
+  accent-foreground: "#123524"
+  border: "#D8DCD2"
+  input: "#4E5A51"
+  ring: "#123524"
+  brand: "#C9F24E"
+  brand-foreground: "#101410"
+  brand-strong: "#123524"
+  brand-muted: "#DCE8DE"
+  brand-ring: "#123524"
+  destructive: "#B42318"
+  destructive-foreground: "#FFFFFF"
+  destructive-strong: "#B42318"
   warning: "oklch(0.769 0.188 70.08)"
   warning-foreground: "oklch(0.279 0.077 45.635)"
   warning-strong: "oklch(0.555 0.163 48.998)"
   warning-muted: "oklch(0.962 0.059 95.617)"
-  success: "oklch(0.62 0.15 155)"
-  success-foreground: "oklch(0.25 0.06 155)"
-  success-strong: "oklch(0.48 0.13 155)"
-  success-muted: "oklch(0.95 0.05 155)"
+  success: "#123524"
+  success-foreground: "#FFFFFF"
+  success-strong: "#123524"
+  success-muted: "#DCE8DE"
   chart-1: "#2a78d6"
   chart-2: "#eb6834"
   chart-3: "#1baf7a"
@@ -198,53 +198,64 @@ components:
 
 freehire is a tool people use for long sessions while job hunting: scanning hundreds of
 listings, tracking applications, filling in profiles. The interface stays out of the way.
-One near-white canvas, black ink, thin grey borders, and the system font stack for instant
-paint. Separation comes from spacing and hairlines, not from tinted panels or heavy shadow.
+One paper canvas, ink text, line hairlines, and the system font stack for instant paint.
+Separation comes from spacing and hairlines, not from tinted panels or heavy shadow.
 
-Colour is scarce and therefore meaningful. The neutral greys carry almost everything; the
-olive "oats" green (`brand`) marks the action that moves the user forward, and the status
-colours (`success`, `warning`, `destructive`) appear only when they carry a state.
+Colour is rationed to the canonical HireMeToday homepage palette: paper `#EDF1EA`, ink
+`#101410`, deep `#123524`, lime `#C9F24E`, muted `#4E5A51`, line `#D8DCD2`, white
+`#FFFFFF`, on-deep `#DCE8DE`, answer `#E7EDE8`, error `#B42318`. Lime (`brand`) marks the
+action that moves the user forward and always carries ink text; it is never text on paper
+or white. Deep carries structure, links and the light focus ring. The status colours
+(`success`, `warning`, `destructive`) appear only when they carry a state; warning, chart
+and LinkedIn tokens keep their semantic/provider colours.
 
 **Key Characteristics:**
 - Neutral, high-contrast, information-dense; light and dark themes with identical structure.
-- One brand voice: oats green, used for the primary action and small brand tints.
+- One brand voice: lime with ink text, used for the primary action and small brand tints.
 - Flat surfaces with hairline borders; shadow only as a faint lift.
 - Every value comes from a token; WCAG contrast is measured, not assumed.
 
 ## Colors
 
-A neutral grey scale with a single olive-green accent and a small, semantic status palette.
-Values are OKLCH except the brand family (hex). Each status colour comes as four roles:
+The canonical homepage palette mapped onto the semantic tokens, plus a small status
+palette. Values are hex except warning/chart/dark destructive-strong (OKLCH, kept for
+legibility) and the dark hairlines (line at alpha). Each status colour comes as four roles:
 the **fill**, the **-foreground** text on that fill, the **-strong** tone for text and
 borders on the page, and the **-muted** soft tint behind `-strong` text.
 
 ### Primary
-- **Oats Green** (`brand`, #5b6f00): the fill of the primary and CTA buttons, the active-tab
-  marker, the focus ring (`ring`). Clears 3:1 on every light surface.
-- **Deep Oats** (`brand-strong`, #4c5c00): brand-coloured text and links where the fill would be
-  too light to read.
-- **Oat Milk** (`brand-muted`, #e5eacd): soft tint behind `brand-strong` text in brand badges
+- **Lime** (`brand`, #C9F24E): the fill of the primary and CTA buttons and the active-tab
+  marker, always with ink text (14.4:1). On paper it is 1.1:1, so it is never text or a
+  focus ring on light surfaces.
+- **Deep** (`brand-strong`, `ring`, `brand-ring`, #123524): brand-coloured text and links,
+  and the light focus ring — the homepage focus outline on light, 11.8:1 on paper and
+  10.4:1 on lime.
+- **On-deep** (`brand-muted`, #DCE8DE): soft tint behind `brand-strong` text in brand badges
   and chips.
-- **Pale Oats** (`brand-ring`, #b2c248): in light, an outline on brand surfaces only; too pale
-  for a focus ring on the page (1.9:1). In dark, `ring` and `brand-ring` share one value,
-  oklch(0.6 0.09 118), so the dark focus ring is this colour.
+- In dark, `brand-strong`, `ring` and `brand-ring` are lime: the homepage focus outline on
+  dark, 14.4:1 on ink.
 
 ### Neutral
-- **Canvas** (`background`, oklch(0.997 0.003 130)): the single page fill, a hair warm.
-- **Paper** (`card`, `popover`, pure white): cards, popovers, the secondary button.
-- **Ink** (`foreground`, `primary`, oklch(0.13 0 0)): body text and the high-contrast neutral fill.
-- **Pencil** (`muted-foreground`, oklch(0.43 0 0)): captions, placeholders, section labels.
-- **Fog** (`secondary`, `muted`, oklch(0.955 0 0)) and **Mist** (`accent`, oklch(0.93 0 0)):
-  quiet fills and hover states.
-- **Hairline** (`border`, oklch(0.92 0 0)): dividers and container edges.
-- **Field Edge** (`input`, oklch(0.66 0 0)): input borders — dark enough (3.1:1) that an empty
-  field reads as a control (WCAG 1.4.11).
+- **Paper** (`background`, #EDF1EA): the single page fill.
+- **White** (`card`, `popover`, #FFFFFF): cards, popovers, the secondary button.
+- **Ink** (`foreground`, `primary`, #101410): body text and the high-contrast neutral fill.
+- **Muted** (`muted-foreground`, #4E5A51): captions, placeholders, section labels (6.3:1
+  on paper).
+- **Answer** (`secondary`, `muted`, #E7EDE8) and **On-deep** (`accent`, #DCE8DE): quiet
+  fills and hover states.
+- **Line** (`border`, #D8DCD2): dividers and container edges.
+- **Field Edge** (`input`, #4E5A51): input borders — canonical muted, dark enough (6.3:1
+  on paper) that an empty field reads as a control (WCAG 1.4.11); the line hairline alone
+  measured 1.2:1.
 
 ### Status
-- **Destructive** (oklch(0.577 0.245 27.325)) / **destructive-strong**: irreversible actions,
-  errors, "missing" badges.
+- **Destructive** (#B42318, canonical error) / **destructive-strong**: irreversible actions,
+  errors, "missing" badges. Errors only. In dark, `-strong` keeps a lighter red because
+  #B42318 as text on ink is 2.8:1.
 - **Warning** (oklch(0.769 0.188 70.08)) with `-strong` / `-muted`: something needs attention.
-- **Success** (oklch(0.62 0.15 155)) with `-strong` / `-muted`: a gain, a pass, a connected state.
+  Kept amber: the canonical palette has no caution hue.
+- **Success** (#123524 deep in light, #C9F24E lime in dark) with `-strong` / `-muted`: a
+  gain, a pass, a connected state. Status reads by shape, label and brightness before hue.
 
 ### Charts
 `chart-1` … `chart-5` (blue, orange, aqua, yellow, magenta) are categorical slots used **in
@@ -254,11 +265,12 @@ figures.
 
 ### Dark theme
 `.dark` on `<html>` overrides only the colour tokens (`design-system/dist/tokens-dark.css`):
-background oklch(0.16 0.006 110), cards oklch(0.155 0 0), ink oklch(0.985 0 0), borders at
-`white / 8%`, and a calmer olive brand oklch(0.72 0.095 121) with dark ink on it.
+ink background (#101410), deep cards/panels (#123524), answer text (#E7EDE8), on-deep
+secondary text (#DCE8DE), borders at line 16% alpha, and the lime brand (#C9F24E) with ink
+text and the lime focus ring.
 
 ### Named Rules
-**The One Voice Rule.** Brand green is for the action that moves the user forward and for
+**The One Voice Rule.** Brand lime is for the action that moves the user forward and for
 small brand tints. It is not decoration, not a section background, not a heading colour.
 
 **The Four Roles Rule.** Text on a status fill uses `-foreground`; status text on the page or
@@ -325,17 +337,17 @@ App code imports every primitive from `#lib/ui`, never from `freehire-design-sys
   32px square icon button.
 - **Secondary (default):** white with a hairline border and a faint lift; hover fills with `accent`.
   The one look for every non-primary action.
-- **Primary:** brand-green fill with `brand-foreground` text; hover drops to 90% opacity.
+- **Primary:** lime `brand` fill with ink `brand-foreground` text; hover drops to 90% opacity.
 - **CTA:** primary plus a soft shadow. **One per view**: create the account,
   show the results, pay, apply.
 - **Outline / Ghost:** for tertiary actions and toolbars; hover fills with `accent`.
 - **Destructive:** red fill, only for an irreversible action (account deletion). A reversible
   remove is a ghost button with destructive text.
-- **Focus:** 2px `ring` (brand green) with a 2px offset in the page colour. Disabled is 50% opacity.
+- **Focus:** 2px `ring` (deep on light, lime on dark) with a 2px offset in the page colour. Disabled is 50% opacity.
 
 ### Badges and Chips
-- **Badge:** 8px radius, 12px medium. `secondary` (grey), `outline`, `brand` (oat-milk tint
-  with deep-oats text), `missing` (faint destructive tint).
+- **Badge:** 8px radius, 12px medium. `secondary` (answer tint), `outline`, `brand` (on-deep
+  tint with deep text), `missing` (faint destructive tint).
 - **Chip:** fully round, 12px medium. `default`, `primary`, `secondary`, `brand`, `destructive`.
 
 ### Cards / Containers

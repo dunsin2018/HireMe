@@ -36,6 +36,19 @@ API code, design-system/src) get only the rename transforms: their
 freehire prose and protocol identifiers (freehire.profile, apply_mode
 "freehire") are upstream identity and must not be rewritten, but a
 HireMe left by an earlier manual edit still becomes HireMeToday.
+
+The canonical HireMeToday homepage palette (paper #EDF1EA, ink
+#101410, deep #123524, lime #C9F24E, muted #4E5A51, line #D8DCD2,
+white #FFFFFF, on-deep #DCE8DE, answer #E7EDE8, error #B42318) is
+part of the same replay: config.json "palette" maps each visible
+theme file to ordered exact [upstream, canonical] colour
+replacements, context-scoped first where one upstream value maps two
+ways (dark primary vs foreground, light ring vs brand). Palette-only
+files (DESIGN.md, design-system tokens and dist) get no brand
+transforms. Warning, chart, LinkedIn and dark destructive-strong
+keep their semantic/provider tones for legibility. Colour values are
+never internal identifiers or protocol strings, and the protected
+list still wins over every brand transform.
 """
 
 import argparse
@@ -48,6 +61,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text())
 PROTECTED = CONFIG["protected"]
+PALETTE = CONFIG.get("palette", {})
+PALETTE_FILES = PALETTE.get("files", {})
 PLACEHOLDER = "\x00PROTECTED{}\x00"
 
 # A bare brand word: not glued to an identifier, path, handle or domain
@@ -151,14 +166,33 @@ def unprotect(text, saved):
     return text
 
 
-def transform(text, rename_only=False):
+def transform(text, rename_only=False, rel=None):
+    # rename_only is True (rename transforms only), False (full
+    # rebrand) or "palette" (no brand transforms; palette files that
+    # sit outside the brand scope, e.g. DESIGN.md and the tokens).
     text, saved = protect(text)
     counts = {}
-    for name, pattern, repl in RENAME_TRANSFORMS if rename_only else TRANSFORMS:
+    transforms = (
+        []
+        if rename_only == "palette"
+        else RENAME_TRANSFORMS
+        if rename_only
+        else TRANSFORMS
+    )
+    for name, pattern, repl in transforms:
         text, n = pattern.subn(repl, text)
         if n:
             counts[name] = n
-    return unprotect(text, saved), counts
+    text = unprotect(text, saved)
+    # Palette replacements are exact colour values, applied after the
+    # brand transforms so context strings match the final text. They
+    # are idempotent: no canonical value contains an upstream one.
+    for old, new in PALETTE_FILES.get(rel, []):
+        n = text.count(old)
+        if n:
+            text = text.replace(old, new)
+            counts[f"palette:{rel}"] = counts.get(f"palette:{rel}", 0) + n
+    return text, counts
 
 
 def iter_files(root):
@@ -188,6 +222,13 @@ def iter_files(root):
             ):
                 continue
             add(p, False)
+    # Palette files outside every brand root still need their colour
+    # replacements; files already in scope keep their brand mode and
+    # pick the palette up in transform() by path.
+    for rel in PALETTE_FILES:
+        p = root / rel
+        if p.is_file() and p not in seen:
+            add(p, "palette")
     # Rename-only roots are explicit, so exclude_prefixes (which keep
     # generated code out of the full rebrand) do not apply to them.
     for rel in CONFIG.get("rename_only_roots", []):
@@ -220,7 +261,8 @@ def main():
             original = p.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
-        new, counts = transform(original, rename_only=rename_only)
+        rel = p.relative_to(root).as_posix()
+        new, counts = transform(original, rename_only=rename_only, rel=rel)
         if new != original:
             changed.append(p.relative_to(root).as_posix())
             for k, n in counts.items():
@@ -257,6 +299,7 @@ def main():
     manifest = {
         "upstream": CONFIG["upstream"],
         "brand": CONFIG["brand"],
+        "palette": PALETTE.get("canonical", {}),
         "files_changed": changed,
         "files_deleted": deleted,
         "assets_copied": copied,

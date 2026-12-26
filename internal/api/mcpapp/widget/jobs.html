@@ -9,14 +9,14 @@
      copied from design-system/dist/tokens-{light,dark}.css. */
   :root {
     color-scheme: light dark;
-    --fh-bg: var(--color-background-primary, light-dark(oklch(0.997 0.003 130), oklch(0.16 0.006 110)));
-    --fh-fg: var(--color-text-primary, light-dark(oklch(0.13 0 0), oklch(0.985 0 0)));
-    --fh-muted-fg: var(--color-text-secondary, light-dark(oklch(0.43 0 0), oklch(0.72 0 0)));
-    --fh-muted: var(--color-background-secondary, light-dark(oklch(0.955 0 0), oklch(0.24 0 0)));
-    --fh-border: var(--color-border-primary, light-dark(oklch(0.92 0 0), oklch(1 0 0 / 8%)));
-    --fh-good: light-dark(oklch(0.52 0.14 150), oklch(0.78 0.15 150));
+    --fh-bg: var(--color-background-primary, light-dark(#EDF1EA, #101410));
+    --fh-fg: var(--color-text-primary, light-dark(#101410, #E7EDE8));
+    --fh-muted-fg: var(--color-text-secondary, light-dark(#4E5A51, #DCE8DE));
+    --fh-muted: var(--color-background-secondary, light-dark(#E7EDE8, #123524));
+    --fh-border: var(--color-border-primary, light-dark(#D8DCD2, rgb(216 220 210 / 16%)));
+    --fh-good: light-dark(#123524, #C9F24E);
     --fh-warn: light-dark(oklch(0.55 0.15 70), oklch(0.83 0.19 84));
-    --fh-bad: light-dark(oklch(0.577 0.245 27.3), oklch(0.704 0.191 22.2));
+    --fh-bad: light-dark(#B42318, oklch(0.704 0.191 22.2));
     --fh-radius: var(--border-radius-md, 10px);
     --fh-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
   }
@@ -55,7 +55,7 @@
   .account-actions[data-state="failed"] .action-status, .account-actions[data-state="unknown"] .action-status { color: var(--fh-bad); }
   .match { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--fh-border); }
   .match-track { flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: color-mix(in oklch, var(--fh-bad) 15%, transparent); }
-  .match-fill { height: 100%; border-radius: inherit; background: light-dark(#5b6f00, oklch(0.72 0.095 121)); }
+  .match-fill { height: 100%; border-radius: inherit; background: light-dark(#123524, #C9F24E); }
   .match-text { flex: none; color: var(--fh-muted-fg); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
   .source { margin-left: auto; color: var(--fh-muted-fg); font-size: 12px; }

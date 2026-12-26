@@ -59,7 +59,7 @@ export function revealField(
   const open = outlined.get(el);
   if (open) clearTimeout(open.timer);
   const borrowed = open ? open.borrowed : el.getAttribute('style');
-  el.style.outline = '2px solid #4f46e5';
+  el.style.outline = '2px solid #123524';
   el.style.outlineOffset = '2px';
   const timer = setTimeout(() => {
     outlined.delete(el);

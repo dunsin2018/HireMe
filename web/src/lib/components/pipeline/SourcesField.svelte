@@ -55,11 +55,11 @@
       const ctx = document.createElement('canvas').getContext('2d');
       const readCssColor = (name: string) => {
         const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-        if (!ctx || !raw) return new THREE.Color(0x5b6f00);
+        if (!ctx || !raw) return new THREE.Color(0xc9f24e);
         ctx.fillStyle = raw;
         ctx.fillRect(0, 0, 1, 1);
         const pixel = ctx.getImageData(0, 0, 1, 1).data;
-        return new THREE.Color((pixel[0] ?? 91) / 255, (pixel[1] ?? 111) / 255, (pixel[2] ?? 0) / 255);
+        return new THREE.Color((pixel[0] ?? 201) / 255, (pixel[1] ?? 242) / 255, (pixel[2] ?? 78) / 255);
       };
 
       const scene = new THREE.Scene();

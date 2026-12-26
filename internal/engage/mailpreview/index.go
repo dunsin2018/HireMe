@@ -56,7 +56,7 @@ var indexTemplate = template.Must(template.New("index").Parse(`<!DOCTYPE html>
     font: inherit; font-size: 13px; padding: 6px 14px; cursor: pointer;
     background: #fff; color: #070707; border: 1px solid #e4e4e4; border-radius: 8px;
   }
-  .toolbar button[aria-pressed='true'] { background: #5b6f00; border-color: #5b6f00; color: #f3f6e2; }
+  .toolbar button[aria-pressed='true'] { background: #C9F24E; border-color: #C9F24E; color: #101410; }
 </style>
 </head>
 <body>

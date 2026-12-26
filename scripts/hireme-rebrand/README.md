@@ -34,6 +34,27 @@ python3 scripts/hireme-rebrand/rebrand.py --check  # exit 1 if changes pending
   API code, design-system/src) get only the HireMe -> HireMeToday
   rename: their freehire prose and protocol identifiers
   (`freehire.profile`, apply_mode `"freehire"`) stay upstream.
+- Canonical homepage palette is part of the replay: `palette` in
+  `config.json` (paper `#EDF1EA`, ink `#101410`, deep `#123524`, lime
+  `#C9F24E`, muted `#4E5A51`, line `#D8DCD2`, white `#FFFFFF`,
+  on-deep `#DCE8DE`, answer `#E7EDE8`, error `#B42318`) maps each
+  visible theme file (design-system tokens + dist, `DESIGN.md`,
+  `web/src/app.html` theme-color, consent page, MCP widget, email
+  palette constants, three.js fallback, extension reveal outline) to
+  ordered exact colour replacements, context-scoped first where one
+  upstream value maps two ways. Light: paper background, ink
+  foreground/primary, white cards, answer secondary/muted, on-deep
+  accent, line border, muted input/muted-foreground, deep
+  ring/brand-strong, lime brand with ink text, error destructive.
+  Dark: ink background/popover, deep cards/secondary/muted/accent,
+  answer foreground, on-deep muted-foreground, lime
+  primary/brand/ring, line-at-alpha border/input. Warning, chart,
+  LinkedIn and dark destructive-strong keep semantic/provider tones
+  (canonical error as text on ink is 2.8:1). Colour values are never
+  internal identifiers or protocol strings; the protected list still
+  wins (e.g. upstream repo `name: 'freehire'` in
+  `web/scripts/build-contributors.mjs`, now in scope so the ChatGPT
+  schema source rebrands with its generated yaml).
 - Removed: upstream store listings, Discord/Product Hunt/Trendshift/
   Glama/Telegram/LinkedIn operator links, upstream blog posts,
   one-line CLI installer, ads/verification files, upstream operator
@@ -47,9 +68,13 @@ python3 scripts/hireme-rebrand/rebrand.py --check  # exit 1 if changes pending
 - Post-rebrand steps (the text-only rename lengthens strings, so
   formatting and generated files drift): after applying, run
   `gofmt -w` on changed Go files, `make gen-contracts`, the
-  design-system formatter, and `node scripts/check-file-size.mjs
+  design-system formatter, `pnpm --dir design-system build` (tokens
+  -> dist), `go run ./cmd/mail-preview` (email previews carry the
+  palette by value), and `node scripts/check-file-size.mjs
   --all` (a longer brand can push a near-limit file over), then
-  re-run `--check`. Internal package names (`freehire`,
+  re-run `--check`. Token `$description` prose and `DESIGN.md`
+  colour names are not rewritten by the palette replacements;
+  refresh them in the same review. Internal package names (`freehire`,
   `freehire-web`, `freehire-extension`, `freehire-design-system`)
   are protected identifiers: renaming them without the lockfiles
   breaks every frozen pnpm install.

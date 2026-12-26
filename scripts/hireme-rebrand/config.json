@@ -55,6 +55,7 @@
   "include_roots": [
     "web/src",
     "web/static",
+    "web/scripts",
     "extension/entrypoints",
     "extension/lib",
     "extension/public",
@@ -127,7 +128,8 @@
     "apply_mode is \"freehire\"",
     "hooks/freehire",
     "HireMe.profile",
-    "X-HireMe-"
+    "X-HireMe-",
+    "name: 'freehire'"
   ],
   "text_extensions": [
     ".ts",
@@ -161,5 +163,672 @@
     "design-system/src",
     "web/src/lib/generated",
     "internal/api/apigen"
-  ]
+  ],
+  "palette": {
+    "canonical": {
+      "paper": "#EDF1EA",
+      "ink": "#101410",
+      "deep": "#123524",
+      "lime": "#C9F24E",
+      "muted": "#4E5A51",
+      "line": "#D8DCD2",
+      "white": "#FFFFFF",
+      "on-deep": "#DCE8DE",
+      "answer": "#E7EDE8",
+      "error": "#B42318"
+    },
+    "note": "Canonical HireMeToday homepage palette mapped onto the visible theme. files maps a path to ordered exact [upstream, canonical] replacements; context-scoped entries come before generic value entries where one upstream value maps two ways. Warning, chart, LinkedIn and dark destructive-strong keep semantic/provider tones for legibility. Internal identifiers and protocol strings are never colour values and stay untouched.",
+    "files": {
+      "design-system/tokens/color.tokens.json": [
+        [
+          "\"accent-foreground\": {\n    \"$value\": \"oklch(0.13 0 0)\"",
+          "\"accent-foreground\": {\n    \"$value\": \"#123524\""
+        ],
+        [
+          "\"ring\": {\n    \"$value\": \"{brand}\"",
+          "\"ring\": {\n    \"$value\": \"#123524\""
+        ],
+        [
+          "oklch(0.997 0.003 130)",
+          "#EDF1EA"
+        ],
+        [
+          "oklch(0.13 0 0)",
+          "#101410"
+        ],
+        [
+          "oklch(1 0 0)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.955 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.43 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "oklch(0.93 0 0)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.577 0.245 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.52 0.22 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.92 0 0)",
+          "#D8DCD2"
+        ],
+        [
+          "oklch(0.66 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "#5b6f00",
+          "#C9F24E"
+        ],
+        [
+          "#f3f6e2",
+          "#101410"
+        ],
+        [
+          "#4c5c00",
+          "#123524"
+        ],
+        [
+          "#e5eacd",
+          "#DCE8DE"
+        ],
+        [
+          "#b2c248",
+          "#123524"
+        ],
+        [
+          "oklch(0.62 0.15 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.25 0.06 155)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.48 0.13 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.95 0.05 155)",
+          "#DCE8DE"
+        ]
+      ],
+      "design-system/tokens/color-dark.tokens.json": [
+        [
+          "\"primary\": {\n    \"$value\": \"oklch(0.985 0 0)\"",
+          "\"primary\": {\n    \"$value\": \"#C9F24E\""
+        ],
+        [
+          "\"secondary-foreground\": {\n    \"$value\": \"oklch(0.985 0 0)\"",
+          "\"secondary-foreground\": {\n    \"$value\": \"#DCE8DE\""
+        ],
+        [
+          "\"card\": {\n    \"$value\": \"oklch(0.155 0 0)\"",
+          "\"card\": {\n    \"$value\": \"#123524\""
+        ],
+        [
+          "\"primary-foreground\": {\n    \"$value\": \"oklch(0.155 0 0)\"",
+          "\"primary-foreground\": {\n    \"$value\": \"#101410\""
+        ],
+        [
+          "\"destructive\": {\n    \"$value\": \"oklch(0.704 0.191 22.216)\"",
+          "\"destructive\": {\n    \"$value\": \"#B42318\""
+        ],
+        [
+          "\"ring\": {\n    \"$value\": \"{brand-ring}\"",
+          "\"ring\": {\n    \"$value\": \"#C9F24E\""
+        ],
+        [
+          "oklch(0.16 0.006 110)",
+          "#101410"
+        ],
+        [
+          "oklch(0.985 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.21 0 0)",
+          "#101410"
+        ],
+        [
+          "oklch(0.31 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.24 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.72 0 0)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.27 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.16 0 0)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(1 0 0 / 8%)",
+          "oklch(0.889 0.014 124.6 / 16%)"
+        ],
+        [
+          "oklch(1 0 0 / 35%)",
+          "oklch(0.889 0.014 124.6 / 45%)"
+        ],
+        [
+          "oklch(0.72 0.095 121)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.18 0.02 120)",
+          "#101410"
+        ],
+        [
+          "oklch(0.79 0.1 118)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.31 0.045 118)",
+          "#123524"
+        ],
+        [
+          "oklch(0.6 0.09 118)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.72 0.16 155)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.2 0.05 155)",
+          "#101410"
+        ],
+        [
+          "oklch(0.8 0.15 155)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.3 0.06 155)",
+          "#123524"
+        ]
+      ],
+      "design-system/dist/tokens-light.css": [
+        [
+          "--accent-foreground: oklch(0.13 0 0)",
+          "--accent-foreground: #123524"
+        ],
+        [
+          "--ring: #5b6f00",
+          "--ring: #123524"
+        ],
+        [
+          "oklch(0.997 0.003 130)",
+          "#EDF1EA"
+        ],
+        [
+          "oklch(0.13 0 0)",
+          "#101410"
+        ],
+        [
+          "oklch(1 0 0)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.955 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.43 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "oklch(0.93 0 0)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.577 0.245 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.52 0.22 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.92 0 0)",
+          "#D8DCD2"
+        ],
+        [
+          "oklch(0.66 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "#5b6f00",
+          "#C9F24E"
+        ],
+        [
+          "#f3f6e2",
+          "#101410"
+        ],
+        [
+          "#4c5c00",
+          "#123524"
+        ],
+        [
+          "#e5eacd",
+          "#DCE8DE"
+        ],
+        [
+          "#b2c248",
+          "#123524"
+        ],
+        [
+          "oklch(0.62 0.15 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.25 0.06 155)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.48 0.13 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.95 0.05 155)",
+          "#DCE8DE"
+        ]
+      ],
+      "design-system/dist/tokens-dark.css": [
+        [
+          "--primary: oklch(0.985 0 0)",
+          "--primary: #C9F24E"
+        ],
+        [
+          "--secondary-foreground: oklch(0.985 0 0)",
+          "--secondary-foreground: #DCE8DE"
+        ],
+        [
+          "--card: oklch(0.155 0 0)",
+          "--card: #123524"
+        ],
+        [
+          "--primary-foreground: oklch(0.155 0 0)",
+          "--primary-foreground: #101410"
+        ],
+        [
+          "--destructive: oklch(0.704 0.191 22.216)",
+          "--destructive: #B42318"
+        ],
+        [
+          "--ring: oklch(0.6 0.09 118)",
+          "--ring: #C9F24E"
+        ],
+        [
+          "oklch(0.16 0.006 110)",
+          "#101410"
+        ],
+        [
+          "oklch(0.985 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.21 0 0)",
+          "#101410"
+        ],
+        [
+          "oklch(0.31 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.24 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.72 0 0)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.27 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.16 0 0)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(1 0 0 / 8%)",
+          "oklch(0.889 0.014 124.6 / 16%)"
+        ],
+        [
+          "oklch(1 0 0 / 35%)",
+          "oklch(0.889 0.014 124.6 / 45%)"
+        ],
+        [
+          "oklch(0.72 0.095 121)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.18 0.02 120)",
+          "#101410"
+        ],
+        [
+          "oklch(0.79 0.1 118)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.31 0.045 118)",
+          "#123524"
+        ],
+        [
+          "oklch(0.6 0.09 118)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.72 0.16 155)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.2 0.05 155)",
+          "#101410"
+        ],
+        [
+          "oklch(0.8 0.15 155)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.3 0.06 155)",
+          "#123524"
+        ]
+      ],
+      "DESIGN.md": [
+        [
+          "accent-foreground: \"oklch(0.13 0 0)\"",
+          "accent-foreground: \"#123524\""
+        ],
+        [
+          "ring: \"#5b6f00\"",
+          "ring: \"#123524\""
+        ],
+        [
+          "destructive-foreground: \"oklch(0.985 0 0)\"",
+          "destructive-foreground: \"#FFFFFF\""
+        ],
+        [
+          "oklch(0.997 0.003 130)",
+          "#EDF1EA"
+        ],
+        [
+          "oklch(0.13 0 0)",
+          "#101410"
+        ],
+        [
+          "oklch(1 0 0)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.955 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.43 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "oklch(0.93 0 0)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.577 0.245 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.52 0.22 27.325)",
+          "#B42318"
+        ],
+        [
+          "oklch(0.92 0 0)",
+          "#D8DCD2"
+        ],
+        [
+          "oklch(0.66 0 0)",
+          "#4E5A51"
+        ],
+        [
+          "#5b6f00",
+          "#C9F24E"
+        ],
+        [
+          "#f3f6e2",
+          "#101410"
+        ],
+        [
+          "#4c5c00",
+          "#123524"
+        ],
+        [
+          "#e5eacd",
+          "#DCE8DE"
+        ],
+        [
+          "#b2c248",
+          "#123524"
+        ],
+        [
+          "oklch(0.62 0.15 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.25 0.06 155)",
+          "#FFFFFF"
+        ],
+        [
+          "oklch(0.48 0.13 155)",
+          "#123524"
+        ],
+        [
+          "oklch(0.95 0.05 155)",
+          "#DCE8DE"
+        ],
+        [
+          "oklch(0.16 0.006 110)",
+          "#101410"
+        ],
+        [
+          "oklch(0.155 0 0)",
+          "#123524"
+        ],
+        [
+          "oklch(0.985 0 0)",
+          "#E7EDE8"
+        ],
+        [
+          "oklch(0.72 0.095 121)",
+          "#C9F24E"
+        ],
+        [
+          "oklch(0.6 0.09 118)",
+          "#C9F24E"
+        ]
+      ],
+      "web/src/app.html": [
+        [
+          "<meta name=\"theme-color\" content=\"#fdfefc\" />",
+          "<meta name=\"theme-color\" content=\"#EDF1EA\" />"
+        ],
+        [
+          "setAttribute('content', '#0d0e0b')",
+          "setAttribute('content', '#101410')"
+        ]
+      ],
+      "internal/api/handler/consent_page.go": [
+        [
+          ":root{--bg:oklch(.997 .003 130);--fg:oklch(.13 0 0);--card:oklch(1 0 0);--muted:oklch(.43 0 0);--border:oklch(.92 0 0);--brand:#5b6f00;--brand-fg:#fff;--tile:oklch(.96 0 0);color-scheme:light dark}",
+          ":root{--bg:#EDF1EA;--fg:#101410;--card:#FFFFFF;--muted:#4E5A51;--border:#D8DCD2;--brand:#C9F24E;--brand-fg:#101410;--ring:#123524;--tile:#E7EDE8;color-scheme:light dark}"
+        ],
+        [
+          "@media (prefers-color-scheme:dark){:root{--bg:oklch(.16 .006 110);--fg:oklch(.985 0 0);--card:oklch(.2 0 0);--muted:oklch(.72 0 0);--border:oklch(1 0 0/10%);--brand:oklch(.72 .095 121);--brand-fg:oklch(.16 .006 110);--tile:oklch(1 0 0/6%)}}",
+          "@media (prefers-color-scheme:dark){:root{--bg:#101410;--fg:#E7EDE8;--card:#123524;--muted:#DCE8DE;--border:rgb(216 220 210/16%);--brand:#C9F24E;--brand-fg:#101410;--ring:#C9F24E;--tile:#123524}}"
+        ],
+        [
+          "button:focus-visible,.btn:focus-visible{outline:2px solid var(--brand);outline-offset:2px}",
+          "button:focus-visible,.btn:focus-visible{outline:2px solid var(--ring);outline-offset:2px}"
+        ],
+        [
+          ".ok{stroke:var(--brand)}",
+          ".ok{stroke:var(--ring)}"
+        ]
+      ],
+      "internal/api/mcpapp/widget/jobs.html": [
+        [
+          "light-dark(oklch(0.997 0.003 130), oklch(0.16 0.006 110))",
+          "light-dark(#EDF1EA, #101410)"
+        ],
+        [
+          "light-dark(oklch(0.13 0 0), oklch(0.985 0 0))",
+          "light-dark(#101410, #E7EDE8)"
+        ],
+        [
+          "light-dark(oklch(0.43 0 0), oklch(0.72 0 0))",
+          "light-dark(#4E5A51, #DCE8DE)"
+        ],
+        [
+          "light-dark(oklch(0.955 0 0), oklch(0.24 0 0))",
+          "light-dark(#E7EDE8, #123524)"
+        ],
+        [
+          "light-dark(oklch(0.92 0 0), oklch(1 0 0 / 8%))",
+          "light-dark(#D8DCD2, rgb(216 220 210 / 16%))"
+        ],
+        [
+          "--fh-good: light-dark(oklch(0.52 0.14 150), oklch(0.78 0.15 150));",
+          "--fh-good: light-dark(#123524, #C9F24E);"
+        ],
+        [
+          "--fh-bad: light-dark(oklch(0.577 0.245 27.3), oklch(0.704 0.191 22.2));",
+          "--fh-bad: light-dark(#B42318, oklch(0.704 0.191 22.2));"
+        ],
+        [
+          "background: light-dark(#5b6f00, oklch(0.72 0.095 121));",
+          "background: light-dark(#123524, #C9F24E);"
+        ]
+      ],
+      "internal/engage/mailtpl/mailtpl.go": [
+        [
+          "colorPage   = \"#f0f0f0\" // --muted: the canvas behind the card",
+          "colorPage   = \"#EDF1EA\" // --background: canonical paper, the canvas behind the card"
+        ],
+        [
+          "colorCard   = \"#ffffff\" // --card",
+          "colorCard   = \"#FFFFFF\" // --card: canonical white"
+        ],
+        [
+          "colorInk    = \"#070707\" // --foreground",
+          "colorInk    = \"#101410\" // --foreground: canonical ink"
+        ],
+        [
+          "colorMuted  = \"#505050\" // --muted-foreground",
+          "colorMuted  = \"#4E5A51\" // --muted-foreground: canonical muted"
+        ],
+        [
+          "colorBorder = \"#e4e4e4\" // --border",
+          "colorBorder = \"#D8DCD2\" // --border: canonical line"
+        ],
+        [
+          "colorBrand       = \"#5b6f00\" // --brand: CTA fill",
+          "colorBrand       = \"#C9F24E\" // --brand: canonical lime CTA fill"
+        ],
+        [
+          "colorBrandFg     = \"#f3f6e2\" // --brand-foreground: text on the CTA",
+          "colorBrandFg     = \"#101410\" // --brand-foreground: canonical ink on lime"
+        ],
+        [
+          "colorBrandStrong = \"#4c5c00\" // --brand-strong: links, which need the contrast",
+          "colorBrandStrong = \"#123524\" // --brand-strong: canonical deep links, which need the contrast"
+        ],
+        [
+          "colorBrandMuted  = \"#e5eacd\" // --brand-muted: soft tint behind a code block",
+          "colorBrandMuted  = \"#DCE8DE\" // --brand-muted: canonical on-deep tint behind a code block"
+        ],
+        [
+          "darkPage        = \"#0d0e0b\" // --background",
+          "darkPage        = \"#101410\" // --background: canonical ink"
+        ],
+        [
+          "darkCard        = \"#161616\" // --card, lifted off the page so the card still reads as a card",
+          "darkCard        = \"#123524\" // --card: canonical deep panel on ink"
+        ],
+        [
+          "darkInk         = \"#fafafa\" // --foreground",
+          "darkInk         = \"#E7EDE8\" // --foreground: canonical answer"
+        ],
+        [
+          "darkMuted       = \"#a4a4a4\" // --muted-foreground",
+          "darkMuted       = \"#DCE8DE\" // --muted-foreground: canonical on-deep"
+        ],
+        [
+          "darkBorder      = \"#2a2a2a\" // --border is rgba white 8% in the tokens; email needs an opaque value",
+          "darkBorder      = \"#30342F\" // --border is canonical line at 16% in the tokens; email needs the opaque composite over ink"
+        ],
+        [
+          "darkBrand       = \"#9cae69\" // --brand",
+          "darkBrand       = \"#C9F24E\" // --brand: canonical lime"
+        ],
+        [
+          "darkBrandFg     = \"#101309\" // --brand-foreground",
+          "darkBrandFg     = \"#101410\" // --brand-foreground: canonical ink"
+        ],
+        [
+          "darkBrandStrong = \"#b5c478\" // --brand-strong",
+          "darkBrandStrong = \"#C9F24E\" // --brand-strong: canonical lime"
+        ],
+        [
+          "darkBrandMuted  = \"#2e3318\" // --brand-muted",
+          "darkBrandMuted  = \"#123524\" // --brand-muted: canonical deep"
+        ]
+      ],
+      "internal/engage/mailpreview/index.go": [
+        [
+          "background: #5b6f00; border-color: #5b6f00; color: #f3f6e2;",
+          "background: #C9F24E; border-color: #C9F24E; color: #101410;"
+        ]
+      ],
+      "web/src/lib/components/pipeline/SourcesField.svelte": [
+        [
+          "return new THREE.Color(0x5b6f00);",
+          "return new THREE.Color(0xc9f24e);"
+        ],
+        [
+          "(pixel[0] ?? 91) / 255, (pixel[1] ?? 111) / 255, (pixel[2] ?? 0) / 255",
+          "(pixel[0] ?? 201) / 255, (pixel[1] ?? 242) / 255, (pixel[2] ?? 78) / 255"
+        ]
+      ],
+      "extension/lib/revealField.ts": [
+        [
+          "el.style.outline = '2px solid #4f46e5';",
+          "el.style.outline = '2px solid #123524';"
+        ]
+      ],
+      "design-system/src/theme.css": [
+        [
+          "/* Brand accent (Granola \"oats green\"). One family: --brand is the solid CTA\n     fill, --brand-strong the readable text/link tone, --brand-muted the soft\n     tint for chips/badges, --brand-ring the focus outline. */",
+          "/* Brand accent (canonical HireMeToday lime/deep). One family: --brand is the\n     solid CTA fill (lime, ink text), --brand-strong the readable text/link tone\n     (deep on light, lime on dark), --brand-muted the soft tint for chips/badges,\n     --brand-ring the focus outline. */"
+        ]
+      ]
+    }
+  }
 }

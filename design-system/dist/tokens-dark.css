@@ -1,37 +1,37 @@
 .dark {
-  --background: oklch(0.16 0.006 110);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.155 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.21 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.985 0 0);
-  --primary-foreground: oklch(0.155 0 0);
-  --secondary: oklch(0.31 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.24 0 0);
-  --muted-foreground: oklch(0.72 0 0);
-  --accent: oklch(0.27 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.16 0 0);
-  --destructive-strong: oklch(0.704 0.191 22.216); /** Same as the action color: on the dark background it already clears 4.5:1. */
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 35%);
-  --ring: oklch(0.6 0.09 118);
-  --brand: oklch(0.72 0.095 121); /** Oats green on dark — calmer olive (not neon) with dark ink. */
-  --brand-foreground: oklch(0.18 0.02 120);
-  --brand-strong: oklch(0.79 0.1 118);
-  --brand-muted: oklch(0.31 0.045 118);
-  --brand-ring: oklch(0.6 0.09 118);
+  --background: #101410; /** Dark page background: canonical ink. */
+  --foreground: #e7ede8; /** Dark default text: canonical answer (15.7:1 on ink). */
+  --card: #123524; /** Dark card surface: canonical deep panel on ink. */
+  --card-foreground: #e7ede8; /** Text on dark card: canonical answer (11.3:1 on deep). */
+  --popover: #101410; /** Dark popover surface: canonical ink, distinct from deep cards beneath it. */
+  --popover-foreground: #e7ede8; /** Text on dark popover: canonical answer. */
+  --primary: #c9f24e; /** Dark primary fill: canonical lime with ink text. */
+  --primary-foreground: #101410; /** Text/icon on dark primary: canonical ink on lime (14.4:1). */
+  --secondary: #123524; /** Dark secondary surface: canonical deep. */
+  --secondary-foreground: #dce8de; /** Text on dark secondary: canonical on-deep (10.7:1). */
+  --muted: #123524; /** Dark muted surface: canonical deep. */
+  --muted-foreground: #dce8de; /** Dark low-emphasis text: canonical on-deep (14.7:1 on ink, 10.7:1 on deep). */
+  --accent: #123524; /** Dark accent surface (hover states, highlights): canonical deep. */
+  --accent-foreground: #e7ede8; /** Text on dark accent: canonical answer. */
+  --destructive: #b42318; /** Dark destructive fill: canonical error red with white text (6.6:1). */
+  --destructive-foreground: #ffffff; /** Text/icon on a filled dark destructive surface: canonical white. */
+  --destructive-strong: oklch(0.704 0.191 22.216); /** Destructive text on dark: a lighter red than the canonical error fill, because #B42318 as text on ink measures 2.8:1 and fails 4.5:1. This tone clears it. */
+  --border: oklch(0.889 0.014 124.6 / 16%); /** Dark hairline: canonical line (#D8DCD2) at 16% over ink; solid line would out-shout every card edge. */
+  --input: oklch(0.889 0.014 124.6 / 45%); /** Dark input edge: canonical line (#D8DCD2) at 45% over ink, clearing 3:1 so a field reads as a control (WCAG 1.4.11). */
+  --ring: #c9f24e; /** Dark focus ring: canonical lime, the homepage focus outline on dark (14.4:1 on ink). */
+  --brand: #c9f24e; /** Brand CTA fill on dark: canonical lime with ink text. */
+  --brand-foreground: #101410; /** Text/icon on dark brand surface: canonical ink. */
+  --brand-strong: #c9f24e; /** Brand text/links on dark: canonical lime (14.4:1 on ink, 10.4:1 on deep). */
+  --brand-muted: #123524; /** Soft brand tint on dark: canonical deep behind lime text. */
+  --brand-ring: #c9f24e; /** Focus outline on dark brand surfaces: canonical lime. */
   --warning: oklch(0.828 0.189 84.429); /** Caution fill. The solid block that marks something as needing attention. */
   --warning-foreground: oklch(0.279 0.077 45.635); /** Text on the caution fill. */
   --warning-strong: oklch(0.828 0.189 84.429); /** Caution text and borders on the page background, where the fill is not legible. */
   --warning-muted: oklch(0.279 0.077 45.635); /** Soft caution tint. A background that carries the meaning without the weight. */
-  --success: oklch(0.72 0.16 155); /** Success fill: a gain, a pass, a connected state. The solid block. */
-  --success-foreground: oklch(0.2 0.05 155); /** Text on the success fill. */
-  --success-strong: oklch(0.8 0.15 155); /** Success text and borders on the page background and on the success tint. */
-  --success-muted: oklch(0.3 0.06 155); /** Soft success tint behind success-strong text. */
+  --success: #c9f24e; /** Dark success fill: canonical lime; status is shown by shape, label and brightness before hue. */
+  --success-foreground: #101410; /** Text on the dark success fill: canonical ink. */
+  --success-strong: #c9f24e; /** Dark success text and borders: canonical lime on ink and on the deep tint. */
+  --success-muted: #123524; /** Dark soft success tint: canonical deep behind lime text. */
   --chart-1: #3987e5; /** Chart series, categorical slots 1-5 in fixed order (blue, orange, aqua, yellow, magenta), never cycled. Validated as a set for colour-vision deficiency and contrast against the dark surface, where all five clear 3:1. */
   --chart-2: #d95926;
   --chart-3: #199e70;
