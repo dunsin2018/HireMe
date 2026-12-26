@@ -9,7 +9,6 @@ import (
 	"github.com/strelov1/freehire/internal/api/handler/jobs"
 
 	"github.com/strelov1/freehire/internal/ai/assistant"
-	"github.com/strelov1/freehire/internal/ai/browsertools"
 	"github.com/strelov1/freehire/internal/ai/enrich"
 	"github.com/strelov1/freehire/internal/ai/llmkey"
 	"github.com/strelov1/freehire/internal/ai/plan"
@@ -34,7 +33,6 @@ import (
 	"github.com/strelov1/freehire/internal/engage/reminder"
 	"github.com/strelov1/freehire/internal/engage/webhooknotify"
 	"github.com/strelov1/freehire/internal/identity/accountdelete"
-	"github.com/strelov1/freehire/internal/identity/auth"
 	"github.com/strelov1/freehire/internal/identity/billing"
 	"github.com/strelov1/freehire/internal/identity/promo"
 	"github.com/strelov1/freehire/internal/identity/userprofile"
@@ -54,22 +52,8 @@ import (
 // the cookie rides along with no CORS; the CORS allowlist is not credentialed and permits
 // only cross-origin reads of the public endpoints.
 func Register(app *fiber.App, cfg Config) {
-	// S-03: refuse Content-Encoding before any route can decompress a bomb.
-	app.Use(rejectEncodedBodies)
 	queries := db.New(cfg.Pool)
-	a := &API{
-		pool:         cfg.Pool,
-		queries:      queries,
-		issuer:       auth.NewIssuer(cfg.JWTSecret, cfg.JWTTTL),
-		browserTools: browsertools.New(),
-		features:     featuresFromConfig(cfg),
-	}
-	app.Use(externalCaller(cfg.AuthIntrospectionSecret))
-	if cfg.APIUsage != nil {
-		app.Use(countAPIUsage(cfg.APIUsage))
-	}
-	app.Get("/internal/auth/introspect", newAuthIntrospection(queries, a.issuer, cfg.AuthIntrospectionSecret))
-
+	a := newAPI(app, cfg, queries)
 	authH := newConfiguredAuthHandlers(cfg, queries, a.issuer)
 	// Shared by the jobs surface and the submission queue, so built here.
 	moderationSvc := moderation.New(moderation.NewQueriesRepository(queries, cfg.Pool, enrich.Version))

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Bookmark, Check, FileText, Paperclip, SquarePen, TriangleAlert } from '@lucide/svelte';
-  import { Button, Card, CountryFlag } from 'HireMe-design-system';
+  import { Button, Card, CountryFlag } from 'freehire-design-system';
   import { browser } from 'wxt/browser';
   import type { RuntimeMessage } from '../../lib/protocol';
   import { getToken, HIRE_ORIGIN } from '../../lib/auth';

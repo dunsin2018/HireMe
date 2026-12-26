@@ -4,7 +4,7 @@
 /* Tokens, the design-system source scan, and the Tailwind theme bridge. Owned
    by the package (design-system/src/theme.css) so Storybook and the app render
    from one definition — see design-system/AGENTS.md. */
-@import "HireMe-design-system/theme.css";
+@import "freehire-design-system/theme.css";
 
 /* Typography plugin: the `prose` classes style the mdsvex-rendered blog post body
    (web/src/routes/blog/[slug]). Opt-in, so no other page is affected. */

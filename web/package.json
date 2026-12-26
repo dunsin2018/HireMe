@@ -1,5 +1,5 @@
 {
-  "name": "HireMe-web",
+  "name": "freehire-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -74,7 +74,7 @@
     "@scalar/types": "0.36.0",
     "easymde": "^2.21.0",
     "flag-icons": "^7.6.0",
-    "HireMe-design-system": "link:../design-system",
+    "freehire-design-system": "link:../design-system",
     "isomorphic-dompurify": "^4.10.0",
     "maplibre-gl": "^5.24.1",
     "marked": "^18.4.2",

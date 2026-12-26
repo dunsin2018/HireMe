@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Card } from 'HireMe-design-system';
+  import { Button, Card } from 'freehire-design-system';
   import { track } from '../../lib/analytics';
   import { getToken } from '../../lib/auth';
   import { markApplied, type FreehireJob } from '../../lib/HireMe';

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
-  import { Button, Card } from 'HireMe-design-system';
+  import { Button, Card } from 'freehire-design-system';
   import type { AnswerOffer } from '../../lib/answerOffer';
 
   /**

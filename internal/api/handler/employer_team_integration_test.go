@@ -81,6 +81,7 @@ func TestEmployerTeamEndToEnd(t *testing.T) {
 	employerSvc := employer.New(employerRepo, accountsSvc, nil, employerRepo, moderationSvc).
 		WithTeam(employerRepo, invites, "https://HireMe.test/my/employer/join")
 	h := newEmployerHandlers(queries, employerSvc)
+	h.inboxEnabled = true // employer inbox gate: on for this harness, off by default in production config
 	h.inbox = directapply.NewInbox(repo, employerSvc, &recordingStatusMailer{}, directapply.NewApplicationMoves(queries, pool))
 
 	iss := auth.NewIssuer("test-secret", time.Hour)

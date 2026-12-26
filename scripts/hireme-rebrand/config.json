@@ -113,7 +113,11 @@
     "apply_mode` is \\\"HireMe\\\"",
     "--uid\"); !ok || got != \"HireMe\"",
     "\"HireMe:\"",
-    "'HireMe:'"
+    "'HireMe:'",
+    "\"name\": \"freehire\"",
+    "freehire-design-system",
+    "freehire-web",
+    "freehire-extension"
   ],
   "text_extensions": [
     ".ts",

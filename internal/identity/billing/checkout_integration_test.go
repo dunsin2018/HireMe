@@ -162,7 +162,15 @@ func TestCheckoutURLUpdatesAnExistingSubscriptionInPlace(t *testing.T) {
 	// A discount is offered but must never be applied to an in-place update — design.md's
 	// own stated Non-Goal — and the coupon endpoint must never even be called.
 	offered := Discount{PercentOff: 20, Label: "invite", Key: "k1"}
-	url, applied, err := s.CheckoutURL(ctx, userID, ultraPrice, offered, nil)
+	// E-01: an unconfirmed in-place plan change is refused before the provider
+	// is touched, because it prorates a charge the caller never agreed to.
+	if _, _, err := s.CheckoutURL(ctx, userID, ultraPrice, offered, nil); err != ErrProrationConfirmationRequired {
+		t.Fatalf("unconfirmed CheckoutURL err = %v, want ErrProrationConfirmationRequired", err)
+	}
+	if router.updateCalled || router.checkoutCalled {
+		t.Fatal("an unconfirmed plan change reached the provider")
+	}
+	url, applied, err := s.CheckoutURLConfirmed(ctx, userID, ultraPrice, offered, nil, true)
 	if err != nil {
 		t.Fatalf("CheckoutURL: %v", err)
 	}

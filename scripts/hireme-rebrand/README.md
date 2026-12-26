@@ -44,3 +44,12 @@ python3 scripts/hireme-rebrand/rebrand.py --check  # exit 1 if changes pending
   pending, do not publish placeholders), new upstream surfaces
   (gate off by default, `docs/hireme-feature-gates.md`), and any
   empty-link follow-ups the script creates.
+- Post-rebrand steps (the text-only rename lengthens strings, so
+  formatting and generated files drift): after applying, run
+  `gofmt -w` on changed Go files, `make gen-contracts`, the
+  design-system formatter, and `node scripts/check-file-size.mjs
+  --all` (a longer brand can push a near-limit file over), then
+  re-run `--check`. Internal package names (`freehire`,
+  `freehire-web`, `freehire-extension`, `freehire-design-system`)
+  are protected identifiers: renaming them without the lockfiles
+  breaks every frozen pnpm install.

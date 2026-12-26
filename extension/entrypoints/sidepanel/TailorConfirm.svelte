@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, TriangleAlert } from '@lucide/svelte';
-  import { ConfirmDialog } from 'HireMe-design-system';
+  import { ConfirmDialog } from 'freehire-design-system';
   import {
     allowanceRefuses,
     allowanceRemaining,

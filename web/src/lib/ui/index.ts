@@ -3,4 +3,4 @@
 // primitive — an enumerated list is a second copy of the package's export surface,
 // and it drifted once already, leaving eleven of the fifteen primitives built,
 // tested, storybooked and unreachable from here with every check still green.
-export * from 'HireMe-design-system';
+export * from 'freehire-design-system';

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, EmptyState, Skeleton } from 'HireMe-design-system';
+  import { Button, EmptyState, Skeleton } from 'freehire-design-system';
   import type { FreehireJob, JobMatch } from '../../lib/HireMe';
   import AddJobOffer from './AddJobOffer.svelte';
   import MatchCard from './MatchCard.svelte';

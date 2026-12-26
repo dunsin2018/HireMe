@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Skeleton } from 'HireMe-design-system';
+  import { Skeleton } from 'freehire-design-system';
   import JobDeckCard from './JobDeckCard.svelte';
   import type { DeckSlot } from '../../lib/assistant/deck';
 

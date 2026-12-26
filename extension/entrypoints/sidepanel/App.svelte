@@ -25,7 +25,7 @@
   import ChatPanel from './ChatPanel.svelte';
   import MatchTab from './MatchTab.svelte';
   import PanelHeader from './PanelHeader.svelte';
-  import { TabStrip, tabStripId } from 'HireMe-design-system';
+  import { TabStrip, tabStripId } from 'freehire-design-system';
 
   let chat = $state<ChatState>(initChat());
   // Local action feedback (autofill results, errors) — not part of a turn.

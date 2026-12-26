@@ -101,7 +101,8 @@ TRANSFORMS = [
     ("brand-camel", bare("FreeHire"), "HireMeToday"),
     ("brand-lower", bare("freehire"), "HireMeToday"),
     ("brand-upper", bare("FREEHIRE"), "HIREMETODAY"),
-] + RENAME_TRANSFORMS
+    *RENAME_TRANSFORMS,
+]
 
 
 def protect(text):

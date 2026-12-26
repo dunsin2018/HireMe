@@ -49,6 +49,10 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      POSTGRES_PASSWORD: ci-only-postgres-password
+      MEILI_MASTER_KEY: ci-only-meili-master-key-0123456789
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,10 +85,8 @@ jobs:
 
       - name: Build the search index
         env:
-          DATABASE_URL: postgres://hire:hire@localhost:5432/hire?sslmode=disable
           MEILI_URL: http://localhost:7700
-          MEILI_MASTER_KEY: dev-insecure-meili-key
-        run: go run ./cmd/reindex
+        run: DATABASE_URL="postgres://hire:${POSTGRES_PASSWORD}@localhost:5432/hire?sslmode=disable" go run ./cmd/reindex
 
       - name: Fuzz the contract
         run: |
@@ -103,6 +105,10 @@ jobs:
   mcp-conformance:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: ci-only-postgres-password
+      MEILI_MASTER_KEY: ci-only-meili-master-key-0123456789
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -93,6 +93,7 @@ func TestEmployerApplicationsEndToEnd(t *testing.T) {
 	employerSvc := employer.New(employerRepo, accountsSvc, nil, employerRepo, moderationSvc).WithTeam(employerRepo, nil, "")
 	notifier := &recordingStatusMailer{}
 	h := newEmployerHandlers(queries, employerSvc)
+	h.inboxEnabled = true // employer inbox gate: on for this harness, off by default in production config
 	h.inbox = directapply.NewInbox(repo, employerSvc, notifier, directapply.NewApplicationMoves(queries, pool))
 	candidateMail := &candidateMessageTransport{}
 	h.messages = directapply.NewApplicationMessages(queries, candidateMail, "mail.example.test")
@@ -365,6 +366,7 @@ func TestEmployerApplicationsWithoutMail(t *testing.T) {
 	pool := startPostgres(t)
 	queries := db.New(pool)
 	h := newEmployerHandlers(queries, nil)
+	h.inboxEnabled = true // gate on, so the nil inbox answers 501 rather than the gate 404
 	iss := auth.NewIssuer("test-secret", time.Hour)
 	cookie, _ := iss.Issue(1, testTokenVersion)
 	app := fiber.New(fiber.Config{ErrorHandler: RenderError})

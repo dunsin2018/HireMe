@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Plus } from '@lucide/svelte';
-  import { Button, Card } from 'HireMe-design-system';
+  import { Button, Card } from 'freehire-design-system';
 
   // The Match tab's offer on a vacancy HireMeToday does not carry yet: add it in one click.
   let { adding, onAdd }: { adding: boolean; onAdd: () => void } = $props();

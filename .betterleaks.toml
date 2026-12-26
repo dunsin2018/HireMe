@@ -77,6 +77,9 @@ matchesAny(finding.line, [
 
 // Test passwords, API examples, UI strings and local MinIO/perf defaults.
 (finding.rule_id == "generic-password" && crypto.sha256(finding.secret) in [
+  "de0f16542eb53e59c1086526b6de6277f26d4b04dc13af8a6e029773f6c4d6ca", // CI-only dummy compose credential (perf/contract workflows)
+  "f2aad6c67192d78784beb4955854512b4c5f535520c4c588083324f72e8ae889", // CI-only dummy compose credential (perf/contract workflows)
+  "efa523cfadf43aa01d2ebfe23a0a8637e070a2eddc5e59706fe73051b6649797", // CI-only dummy compose credential (perf/contract workflows)
   "1817cf31da74e02a9902eaa3b99a54ccd9465624db7f987ea7eb0a36908cc514",
   "1c3007ebfc27403d4575584ad410316887e9a094ca88afa1fffcd1f7edea90d9",
   "2621c4f88e30975ca35c88a41adbdc36ece641d8f1e673be8d65a1addc3c0bf6",
@@ -136,6 +139,7 @@ matchesAny(finding.line, [
   "83c14906d65d4fad25a3d72e2f0d871410704499",
   "9f16502b289c9ed01e4473f79b33121ba1362f47",
   "eafd220b02ae2c51e41f56364a7cb280facf18cc",
+  "27a6c3335ed2d01017d90e5e4ab4bb6698ace062", // HireMeToday re-fork squash of the same upstream fixtures
 ] && crypto.sha256(finding.secret) in [
   "039cb9f52e01886f0c1003361e86faa9278d8e8f6223e604cccef7aed32d43d7",
   "0df9c1afcb208168f62e550087f75ee8ad002650a21d8c0a2fbc89643f8bf1b4",

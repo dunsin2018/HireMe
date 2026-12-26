@@ -1,5 +1,5 @@
 {
-  "name": "HireMe-extension",
+  "name": "freehire-extension",
   "description": "Browser extension: a job-application agent side panel, on any page.",
   "private": true,
   "version": "0.1.16",
@@ -26,7 +26,7 @@
     "@opentelemetry/resources": "^3.1.2",
     "@opentelemetry/sdk-logs": "^3.1.2",
     "flag-icons": "^7.8.0",
-    "HireMe-design-system": "file:../design-system",
+    "freehire-design-system": "file:../design-system",
     "svelte": "^5.61.0"
   },
   "overrides": {

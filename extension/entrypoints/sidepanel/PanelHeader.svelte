@@ -1,6 +1,6 @@
 <script lang="ts">
   import { browser } from 'wxt/browser';
-  import { Alert, Badge, Button } from 'HireMe-design-system';
+  import { Alert, Badge, Button } from 'freehire-design-system';
   import type { HireUser } from '../../lib/auth';
 
   // The side panel's header: the brand and build, whether the agent is working, and the

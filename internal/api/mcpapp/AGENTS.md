@@ -15,7 +15,7 @@ Read [`next` on `search_jobs` and `get_job`](AGENT-REFERENCE.md#next-on-search_j
 
 ## A session the HireMeToday CLI opened
 
-Read [A session the HireMeToday CLI opened](AGENT-REFERENCE.md#a-session-the-HireMe-cli-opened) before work involving this topic.
+Read [A session the HireMeToday CLI opened](AGENT-REFERENCE.md#a-session-the-hiremetoday-cli-opened) before work involving this topic.
 
 ## Why there are two MCP servers
 
