@@ -75,7 +75,7 @@ export default defineConfig({
             'self',
             // Anti-FOUC script in app.html — theme + CLI promo strip + onboarding
             // nudge (see WARNING above).
-            'sha256-U29gkK6BsLUWwrd3ascTYuVkif/7eGypC6sqOZIQY/o=',
+            'sha256-7mxcKa8sZMzzNqnPmio2RXFAKDR4YBihbl6dep2vPPk=',
             // Google Analytics: the gtag.js host. GA now loads from the same-origin
             // bundle (#lib/analytics, consent-gated), so no inline-script hash is
             // needed — only the external host it injects.

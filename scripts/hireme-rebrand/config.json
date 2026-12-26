@@ -828,6 +828,12 @@
           "/* Brand accent (Granola \"oats green\"). One family: --brand is the solid CTA\n     fill, --brand-strong the readable text/link tone, --brand-muted the soft\n     tint for chips/badges, --brand-ring the focus outline. */",
           "/* Brand accent (canonical HireMeToday lime/deep). One family: --brand is the\n     solid CTA fill (lime, ink text), --brand-strong the readable text/link tone\n     (deep on light, lime on dark), --brand-muted the soft tint for chips/badges,\n     --brand-ring the focus outline. */"
         ]
+      ],
+      "web/vite.config.ts": [
+        [
+          "sha256-U29gkK6BsLUWwrd3ascTYuVkif/7eGypC6sqOZIQY/o=",
+          "sha256-7mxcKa8sZMzzNqnPmio2RXFAKDR4YBihbl6dep2vPPk="
+        ]
       ]
     }
   }
