@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 enum DirectApplyQuestionType {
   text,
@@ -75,7 +75,7 @@ model DirectApplySent {
  * whether you uploaded one; an API key never sees those. `open` is false once the vacancy
  * closed. `501` when this deployment cannot deliver applications.
  */
-@summary("The application form of a vacancy that takes applications on freehire.")
+@summary("The application form of a vacancy that takes applications on HireMeToday.")
 @useAuth(NoAuth)
 @tag("DirectApply")
 @opExample(#{
@@ -122,7 +122,7 @@ op getDirectApplyForm(/** The job `public_slug`. (e.g. `platform-engineer-acme-9
  * unverified, `410` closed, `429` past the daily limit, `502` when delivery failed —
  * applying again retries it.
  */
-@summary("Apply on freehire: the employer receives your CV and answers by email.")
+@summary("Apply on HireMeToday: the employer receives your CV and answers by email.")
 @opExample(#{
   parameters: #{
     slug: "platform-engineer-acme-9f3c",

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The per-job match surfaces: the deterministic skill match, the on-demand LLM fit
 // analysis (cached read and run) and the caller's list of analysed jobs. The run is a paid

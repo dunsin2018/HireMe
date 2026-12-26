@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Corrections people propose about two companies (the same employer, or one the
 // subsidiary of another) and the moderator queue that decides them.

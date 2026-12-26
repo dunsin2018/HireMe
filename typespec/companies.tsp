@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The public company catalogue. The detail, hiring and closed-jobs reads stay hand-written
 // because a retired slug answers with a redirect to the canonical one.

@@ -5889,7 +5889,7 @@ type ChangeWebhookCreated struct {
 	// delivers.
 	DisabledAt     NilDateTime `json:"disabled_at"`
 	DisabledReason string      `json:"disabled_reason"`
-	// The HMAC key for `X-Freehire-Signature`. Store it now: it cannot be read again.
+	// The HMAC key for `X-HireMe-Signature`. Store it now: it cannot be read again.
 	Secret string `json:"secret"`
 }
 
@@ -10678,7 +10678,7 @@ func (s *EmployerActivity) SetOccurredAt(val time.Time) {
 	s.OccurredAt = val
 }
 
-// One application sent on freehire to one of the caller's vacancies.
+// One application sent on HireMeToday to one of the caller's vacancies.
 // Ref: #/components/schemas/EmployerApplication
 type EmployerApplication struct {
 	ID int64 `json:"id"`
@@ -11913,7 +11913,7 @@ func (s *EmployerOutboundCount) SetClicks(val int64) {
 type EmployerOutboundDay struct {
 	// UTC day, `YYYY-MM-DD`.
 	Day string `json:"day"`
-	// Human clicks through the freehire redirect to the employer's site that day.
+	// Human clicks through the HireMeToday redirect to the employer's site that day.
 	Clicks int64 `json:"clicks"`
 	// Distinct visitors that day.
 	Visitors int64 `json:"visitors"`
@@ -12382,7 +12382,7 @@ type EmployerVacancyAnalytics struct {
 	Views int64 `json:"views"`
 	// Apply button clicks on the vacancy page.
 	ApplyClicks int64 `json:"apply_clicks"`
-	// Applications delivered through Freehire.
+	// Applications delivered through HireMeToday.
 	Applications int64 `json:"applications"`
 }
 
@@ -12416,7 +12416,7 @@ func (s *EmployerVacancyAnalytics) SetApplications(val int64) {
 	s.Applications = val
 }
 
-// `title` is required, and `url` too unless `apply_mode` is "freehire".
+// `title` is required, and `url` too unless `apply_mode` is "HireMeToday".
 // Ref: #/components/schemas/EmployerVacancyCreate
 type EmployerVacancyCreate struct {
 	ApplyMode      OptString          `json:"apply_mode"`
@@ -17228,7 +17228,7 @@ func (s *JobFacetsOK) SetMeta(val OptIgnoredMeta) {
 
 // Ref: #/components/schemas/JobFindMeta
 type JobFindMeta struct {
-	// Whether the URL sits on an ATS board freehire knows how to crawl.
+	// Whether the URL sits on an ATS board HireMeToday knows how to crawl.
 	AtsBoard bool `json:"ats_board"`
 }
 
@@ -26658,7 +26658,7 @@ func (s *ReferralCVOptions) SetHasResume(val bool) {
 	s.HasResume = val
 }
 
-// `original` attaches the uploaded CV; `built` one tailored in freehire.
+// `original` attaches the uploaded CV; `built` one tailored in HireMeToday.
 // Ref: #/components/schemas/ReferralCvKind
 type ReferralCvKind string
 

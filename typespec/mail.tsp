@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's mail: the Gmail connection, the unified inbox, the link between a message
 // and an application, the follow-up draft, the mail recall sweep and the hosted mailbox.
@@ -425,7 +425,7 @@ op restoreEmail(/** The message id. */ @path id: string): NoContentResponse | Pr
 // `body_text`, `body_html` and `received_at`. The mail service validates the batch and
 // refuses it whole with a 400.
 /**
- * Stored under source `external`. freehire provides no transport here and never
+ * Stored under source `external`. HireMeToday provides no transport here and never
  * classifies this mail — that is the point of the tier. `external_id` (the Message-ID in
  * practice) is the dedup key: re-pushing the same id updates that message instead of
  * storing a copy, so a nightly re-sync is safe. Content columns are refreshed; your read,
@@ -633,7 +633,7 @@ op linkRecalledMail(/** The job `public_slug`. */ @path slug: string, @body body
  * `address` is null until you claim one; `available` is false when the instance runs
  * without a mailbox domain.
  */
-@summary("Your hosted freehire address, and whether the feature is configured.")
+@summary("Your hosted HireMeToday address, and whether the feature is configured.")
 @useAuth(SessionOrKey)
 @opExample(#{
   returnType: #{

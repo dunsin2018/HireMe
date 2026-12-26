@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's CVs, continued from cv.tsp: what the tailoring workspace reads beside a
 // tailored CV — the tailoring context, the cover letter and its evidence, the edit

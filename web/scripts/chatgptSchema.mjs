@@ -1,5 +1,5 @@
-// web/static/openapi.yaml: the narrow public schema served at freehire.me/openapi.yaml, which
-// the freehire custom GPT imports as an Action (docs/chatgpt-actions.md). Built by
+// web/static/openapi.yaml: the narrow public schema served at hiremetoday.ca/openapi.yaml, which
+// the HireMeToday custom GPT imports as an Action (docs/chatgpt-actions.md). Built by
 // gen-api-docs.mjs from the same merged contract as the API reference, cut down to the
 // public read operations below and written as OpenAPI 3.0.3, the version the file has
 // always been served in.
@@ -224,10 +224,10 @@ export function renderChatGptSchema(doc, filters, description) {
   return downgrade({
     openapi: '3.0.3',
     info: {
-      title: 'freehire public API',
+      title: 'HireMeToday public API',
       version: '1.1.0',
       description,
-      license: { name: 'freehire API data licence', url: 'https://freehire.me/terms#data-licence' },
+      license: { name: 'HireMeToday API data licence', url: 'https://hiremetoday.ca/terms#data-licence' },
     },
     servers: [{ url: doc.servers[0].url }],
     // Every operation answers without a key; a key only selects the API plan's budget.

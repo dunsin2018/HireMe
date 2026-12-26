@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model WatchedCompany {
   slug: string;

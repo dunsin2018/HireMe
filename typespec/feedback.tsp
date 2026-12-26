@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // What a signed-in person tells about a job or a company: a vote, or a report that a job
 // went silent after they applied. With a session or an API key. An unknown slug is a 404.

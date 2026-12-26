@@ -1416,7 +1416,7 @@ export interface paths {
         };
         /**
          * Read a vacancy's outbound clicks by day, country and source.
-         * @description Human clicks that freehire sent to the employer's site for the team's own vacancy; bots are excluded.
+         * @description Human clicks that HireMeToday sent to the employer's site for the team's own vacancy; bots are excluded.
          */
         get: operations["getEmployerVacancyOutboundClicks"];
         put?: never;
@@ -1907,7 +1907,7 @@ export interface paths {
          * @description Answers `{"data": null}` when the posting cannot be identified, rather than 404 — "we
          *     do not carry this" is a normal answer here. Used by the extension to tell whether the
          *     page you are on is a job we already have. A miss also carries `meta.ats_board`: true
-         *     when the URL sits on an ATS board freehire knows how to crawl, so a client can tell a
+         *     when the URL sits on an ATS board HireMeToday knows how to crawl, so a client can tell a
          *     posting worth adding from an arbitrary page.
          */
         get: operations["findJob"];
@@ -1929,7 +1929,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Hand freehire a link: import the posting, and the board behind it.
+         * Hand HireMeToday a link: import the posting, and the board behind it.
          * @description Five outcomes in one shape, distinguished by status: **200 found** — the catalogue
          *     already carries the vacancy. Either the URL itself is stored (nothing is fetched or
          *     written), or the page turned out to be a second copy of a posting we already carry
@@ -2134,7 +2134,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The application form of a vacancy that takes applications on freehire.
+         * The application form of a vacancy that takes applications on HireMeToday.
          * @description Only for a posting whose `direct_apply` is true — its employer published it here and
          *     receives applications by email. Any other posting is a `404`. Signed in with the
          *     browser session, the response also carries `applied`, a `prefill` of your earlier
@@ -2145,7 +2145,7 @@ export interface paths {
         get: operations["getDirectApplyForm"];
         put?: never;
         /**
-         * Apply on freehire: the employer receives your CV and answers by email.
+         * Apply on HireMeToday: the employer receives your CV and answers by email.
          * @description Needs a verified email. The employer gets the chosen CV as a PDF, the answers, the note
          *     and your address as Reply-To. One application per vacancy: `409` once it was sent (or
          *     while it is being sent), `400` naming the first unanswered or invalid question, `403`
@@ -3998,7 +3998,7 @@ export interface paths {
         put?: never;
         /**
          * Push a batch your own mail client fetched.
-         * @description Stored under source `external`. freehire provides no transport here and never
+         * @description Stored under source `external`. HireMeToday provides no transport here and never
          *     classifies this mail — that is the point of the tier. `external_id` (the Message-ID in
          *     practice) is the dedup key: re-pushing the same id updates that message instead of
          *     storing a copy, so a nightly re-sync is safe. Content columns are refreshed; your read,
@@ -4532,7 +4532,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Your hosted freehire address, and whether the feature is configured.
+         * Your hosted HireMeToday address, and whether the feature is configured.
          * @description `address` is null until you claim one; `available` is false when the instance runs
          *     without a mailbox domain.
          */
@@ -5142,7 +5142,7 @@ export interface paths {
         };
         /**
          * Export your profile and experience bank as JSON.
-         * @description The whole profile as one JSON document (`format: "freehire.profile"`, `version: 1`), to keep
+         * @description The whole profile as one JSON document (`format: "HireMe.profile"`, `version: 1`), to keep
          *     or to load back with `POST /me/profile/import`. Save the value of `data` as the import
          *     document. Three sections:
          *
@@ -5636,7 +5636,7 @@ export interface paths {
         put?: never;
         /**
          * Subscribe a saved search to a digest channel.
-         * @description Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the freehire
+         * @description Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the HireMeToday
          *     mobile app has registered (`GET /me/push-tokens`) — without one the request is refused
          *     with 409.
          */
@@ -8171,7 +8171,7 @@ export interface components {
             /** @description Set when the subscription was switched off after sustained failure or a `410`; null while it delivers. */
             disabled_at: string | null;
             disabled_reason: string;
-            /** @description The HMAC key for `X-Freehire-Signature`. Store it now: it cannot be read again. */
+            /** @description The HMAC key for `X-HireMe-Signature`. Store it now: it cannot be read again. */
             secret: string;
         };
         /**
@@ -8837,7 +8837,7 @@ export interface components {
             /** Format: date-time */
             occurred_at: string;
         };
-        /** @description One application sent on freehire to one of the caller's vacancies. */
+        /** @description One application sent on HireMeToday to one of the caller's vacancies. */
         EmployerApplication: {
             /** Format: int64 */
             id: number;
@@ -9054,7 +9054,7 @@ export interface components {
             day: string;
             /**
              * Format: int64
-             * @description Human clicks through the freehire redirect to the employer's site that day.
+             * @description Human clicks through the HireMeToday redirect to the employer's site that day.
              */
             clicks: number;
             /**
@@ -9150,11 +9150,11 @@ export interface components {
             apply_clicks: number;
             /**
              * Format: int64
-             * @description Applications delivered through Freehire.
+             * @description Applications delivered through HireMeToday.
              */
             applications: number;
         };
-        /** @description `title` is required, and `url` too unless `apply_mode` is "freehire". */
+        /** @description `title` is required, and `url` too unless `apply_mode` is "HireMeToday". */
         EmployerVacancyCreate: {
             apply_mode?: string;
             questions?: components["schemas"]["EmployerQuestion"][];
@@ -9634,11 +9634,11 @@ export interface components {
             /**
              * @description Where to send an applicant: a HireMeToday redirect (`https://hiremetoday.ca/api/v1/go/{public_slug}?src=...`)
              *     that counts the click and forwards to the employer's page. Set `src` to the surface handing the link out:
-             *     `web`, `mcp`, `ojcp`, `assistant`, `email`, `telegram` or `api`. Absent for a vacancy taking applications on freehire.
+             *     `web`, `mcp`, `ojcp`, `assistant`, `email`, `telegram` or `api`. Absent for a vacancy taking applications on HireMeToday.
              */
             apply_url?: string;
             /**
-             * @description True for a vacancy its employer published on freehire that takes applications only on
+             * @description True for a vacancy its employer published on HireMeToday that takes applications only on
              *     its HireMeToday page (`https://hiremetoday.ca/jobs/{slug}`). Absent for every other posting.
              */
             direct_apply?: boolean;
@@ -9733,7 +9733,7 @@ export interface components {
              */
             ai_interview_reports?: number;
             /**
-             * @description Present and `true` only when the posting's ATS provider is one freehire's auto-apply
+             * @description Present and `true` only when the posting's ATS provider is one HireMeToday's auto-apply
              *     feature can currently attempt to fill and submit for. Absent otherwise — a best-effort
              *     provider-eligibility signal, never a guarantee of successful submission.
              */
@@ -9741,9 +9741,9 @@ export interface components {
             /**
              * @description How many questions the posting's application form REQUIRES beyond the standard fields
              *     every form asks for (name, contact details, CV, cover letter), counted from the form
-             *     freehire captured from the employer's ATS. Optional questions, the equal-opportunity
+             *     HireMeToday captured from the employer's ATS. Optional questions, the equal-opportunity
              *     survey and consent boxes are not counted. `0` means no REQUIRED question beyond the
-             *     basics. Absent when freehire holds no form for the posting — "not known", never
+             *     basics. Absent when HireMeToday holds no form for the posting — "not known", never
              *     "long". Served by search hits and the job detail; a list read straight from the
              *     database may omit it.
              */
@@ -9792,12 +9792,12 @@ export interface components {
             /** @description The employer's own site as its company record states it. Served by `getJob` only; absent when none is on record. */
             company_website?: string;
             /**
-             * @description The employer's logo through freehire's logo proxy, resolved by the site's domain. The
+             * @description The employer's logo through HireMeToday's logo proxy, resolved by the site's domain. The
              *     proxy answers 404 when it has no mark. Served by `getJob` only, beside `company_website`.
              */
             company_logo?: string;
             posted_at?: string | null;
-            /** @description When freehire first saw the posting. */
+            /** @description When HireMeToday first saw the posting. */
             created_at?: string | null;
             updated_at?: string | null;
             /** @description When a re-crawl last confirmed the posting was still live. */
@@ -10047,7 +10047,7 @@ export interface components {
             top_companies?: components["schemas"]["TopCompany"][];
         };
         JobFindMeta: {
-            /** @description Whether the URL sits on an ATS board freehire knows how to crawl. */
+            /** @description Whether the URL sits on an ATS board HireMeToday knows how to crawl. */
             ats_board: boolean;
         };
         /** @description `data` is null when the posting cannot be identified, and then `meta` says whether the board is crawlable. */
@@ -10983,7 +10983,7 @@ export interface components {
             has_resume: boolean;
         };
         /**
-         * @description `original` attaches the uploaded CV; `built` one tailored in freehire.
+         * @description `original` attaches the uploaded CV; `built` one tailored in HireMeToday.
          * @enum {string}
          */
         ReferralCvKind: "original" | "built";
@@ -25301,7 +25301,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "data": {
-                     *         "format": "freehire.profile",
+                     *         "format": "HireMe.profile",
                      *         "version": 1,
                      *         "exported_at": "2026-12-09T10:00:00Z",
                      *         "profile": {

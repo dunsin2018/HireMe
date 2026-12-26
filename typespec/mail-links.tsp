@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's mail, continued from mail.tsp: triaging a message, linking it to an
 // application or unlinking it, confirming or rejecting a suggested link, recording an

@@ -488,8 +488,8 @@ type Handler interface {
 	CreateSubmission(ctx context.Context, req *SubmissionRequest) (*CreateSubmissionCreated, error)
 	// CreateSubscription implements createSubscription operation.
 	//
-	// Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the freehire mobile app has
-	// registered (`GET /me/push-tokens`) — without one the request is refused with 409.
+	// Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the HireMeToday mobile app
+	// has registered (`GET /me/push-tokens`) — without one the request is refused with 409.
 	//
 	// POST /me/subscriptions
 	CreateSubscription(ctx context.Context, req *SubscriptionCreate) (*CreateSubscriptionCreated, error)
@@ -692,7 +692,7 @@ type Handler interface {
 	ExcludeCompany(ctx context.Context, req *ExcludeCompanyRequest) (*ExcludeCompanyOK, error)
 	// ExportProfile implements exportProfile operation.
 	//
-	// The whole profile as one JSON document (`format: "freehire.profile"`, `version: 1`), to keep or to
+	// The whole profile as one JSON document (`format: "HireMe.profile"`, `version: 1`), to keep or to
 	// load back with `POST /me/profile/import`. Save the value of `data` as the import document. Three
 	// sections:
 	//
@@ -720,8 +720,8 @@ type Handler interface {
 	//
 	// Answers `{"data": null}` when the posting cannot be identified, rather than 404 — "we do not carry
 	// this" is a normal answer here. Used by the extension to tell whether the page you are on is a job we
-	// already have. A miss also carries `meta.ats_board`: true when the URL sits on an ATS board freehire
-	// knows how to crawl, so a client can tell a posting worth adding from an arbitrary page.
+	// already have. A miss also carries `meta.ats_board`: true when the URL sits on an ATS board
+	// HireMeToday knows how to crawl, so a client can tell a posting worth adding from an arbitrary page.
 	//
 	// GET /jobs/find
 	FindJob(ctx context.Context, params FindJobParams) (*JobFindResult, error)
@@ -971,7 +971,7 @@ type Handler interface {
 	GetEmployerVacancyAnalytics(ctx context.Context, params GetEmployerVacancyAnalyticsParams) (*GetEmployerVacancyAnalyticsOK, error)
 	// GetEmployerVacancyOutboundClicks implements getEmployerVacancyOutboundClicks operation.
 	//
-	// Human clicks that freehire sent to the employer's site for the team's own vacancy; bots are
+	// Human clicks that HireMeToday sent to the employer's site for the team's own vacancy; bots are
 	// excluded.
 	//
 	// GET /employer/jobs/{slug}/outbound-clicks
@@ -1321,8 +1321,8 @@ type Handler interface {
 	ImportWatchlist(ctx context.Context, req *WatchlistImport) (*ImportWatchlistOK, error)
 	// IngestEmails implements ingestEmails operation.
 	//
-	// Stored under source `external`. freehire provides no transport here and never classifies this mail
-	// — that is the point of the tier. `external_id` (the Message-ID in practice) is the dedup key:
+	// Stored under source `external`. HireMeToday provides no transport here and never classifies this
+	// mail — that is the point of the tier. `external_id` (the Message-ID in practice) is the dedup key:
 	// re-pushing the same id updates that message instead of storing a copy, so a nightly re-sync is safe.
 	// Content columns are refreshed; your read, deleted and triage state is not, so a re-sync cannot
 	// resurrect deleted mail or wipe a verdict. At most 100 messages per call, applied as one transaction

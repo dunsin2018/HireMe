@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model ResolveJobRequest {
   /** The job page the caller is on; anything not http(s) is a 422. */
@@ -76,7 +76,7 @@ model Contribution {
  * through any source — independent of what became of the board. A URL that is not http(s)
  * is a 422.
  */
-@summary("Hand freehire a link: import the posting, and the board behind it.")
+@summary("Hand HireMeToday a link: import the posting, and the board behind it.")
 @useAuth(SessionOrKey)
 @tag("Contributions")
 @opExample(#{

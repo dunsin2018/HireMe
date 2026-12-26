@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The mentorship marketplace: the public directory and its slots, the seeker's bookings,
 // the mentor's own cabinet, and the moderation queue. The two photo routes (images) stay

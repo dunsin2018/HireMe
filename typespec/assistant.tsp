@@ -3,7 +3,7 @@ import "./common.tsp";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The in-app assistant's JSON routes and auto-apply management. The routes that stream
 // (messages, retry, opening, sync, autopilot), the attachment upload and the queue-scoped

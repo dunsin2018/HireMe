@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** Reads a vacancy link into draft values for the publish form; writes nothing. A vacancy already in the catalogue returns its stored fields. */
 @tag("Employer")

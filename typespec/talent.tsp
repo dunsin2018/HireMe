@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** A year, with a month when the CV gives one. */
 model PeriodDate {

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The payloads a verified employer sends to publish and edit its own vacancies (employer.tsp
 // holds the routes that take them).
@@ -17,7 +17,7 @@ model EmployerQuestion {
   options?: string[];
 }
 
-/** `title` is required, and `url` too unless `apply_mode` is "freehire". */
+/** `title` is required, and `url` too unless `apply_mode` is "HireMeToday". */
 model EmployerVacancyCreate {
   apply_mode?: string;
   questions?: EmployerQuestion[];

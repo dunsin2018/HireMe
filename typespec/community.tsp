@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Anonymous discussion threads attached to a company or vacancy. Reads are public and
 // carry only pseudonymous persona handles, never a user id; writing needs a session

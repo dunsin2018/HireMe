@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // A signed-in person's rating of a company, shown under their site-wide pseudonymous
 // persona, and the reader-report / moderator-hide lever. Reads are public; writes are

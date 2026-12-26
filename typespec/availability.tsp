@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // One availability calendar per user, read by mentorship, buddy mocks and booking links. The
 // rule shapes are BuddyMockRule and BuddyMockRuleOut (buddies.tsp); the older mentorship and

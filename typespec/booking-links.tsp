@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // A candidate's booking link: one unguessable public page per application where a recruiter,
 // with no account, books a 30-minute slot. The slots reuse the models buddies.tsp and

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The signed-in account's own settings and the auth reads. What sets or clears a session
 // cookie (register, login, logout, password change, email change confirm, account delete),

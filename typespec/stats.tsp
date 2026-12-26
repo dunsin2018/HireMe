@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The public transparency and market-insight reads: aggregate-only, no record-level
 // field and no user identifier, served from snapshots and rollups. Caching is decided

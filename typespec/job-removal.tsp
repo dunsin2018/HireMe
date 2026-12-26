@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Paid removal of one job posting (the /job-removal page). Public: the payer is usually an
 // employer with no account. The posting is hidden once Stripe reports the payment, through the

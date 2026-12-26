@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model CityMatch {
   /** Canonical city name — pass it verbatim to the `cities` facet, which matches nothing on a near miss. */

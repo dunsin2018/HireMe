@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The verified-employer surface (session cookie only): claiming a company, editing its
 // curated profile, publishing and closing its own vacancies, and the moderator/admin
@@ -200,7 +200,7 @@ op rejectEmployerClaim(@path user_id: string): Data<EmployerRejected> | Problem;
 op revokeEmployerAccount(@path user_id: string): Data<EmployerAccount> | Problem;
 
 // ── The applicant inbox ─────────────────────────────────────────────────────────────
-// The applications sent on freehire to the caller's own vacancies, and the caller's
+// The applications sent on HireMeToday to the caller's own vacancies, and the caller's
 // hiring pipeline over them. Only delivered applications are listed. Every stage shows in
 // the candidate's own tracking (new as applied, reviewing as screening, hired as
 // accepted), and `interview`, `offer` and `rejected` email the candidate (Reply-To the
@@ -231,7 +231,7 @@ model EmployerApplicationAnswer {
   answer: string;
 }
 
-/** One application sent on freehire to one of the caller's vacancies. */
+/** One application sent on HireMeToday to one of the caller's vacancies. */
 model EmployerApplication {
   id: int64;
 
@@ -548,7 +548,7 @@ model EmployerVacancyAnalytics {
   views: int64;
   /** Apply button clicks on the vacancy page. */
   apply_clicks: int64;
-  /** Applications delivered through Freehire. */
+  /** Applications delivered through HireMeToday. */
   applications: int64;
 }
 
@@ -570,7 +570,7 @@ model EmployerOutboundDay {
   /** UTC day, `YYYY-MM-DD`. */
   day: string;
 
-  /** Human clicks through the freehire redirect to the employer's site that day. */
+  /** Human clicks through the HireMeToday redirect to the employer's site that day. */
   clicks: int64;
 
   /** Distinct visitors that day. */
@@ -601,7 +601,7 @@ model EmployerOutboundClicks {
   visitors: int64;
 }
 
-/** Human clicks that freehire sent to the employer's site for the team's own vacancy; bots are excluded. */
+/** Human clicks that HireMeToday sent to the employer's site for the team's own vacancy; bots are excluded. */
 @summary("Read a vacancy's outbound clicks by day, country and source.")
 @opExample(#{
   parameters: #{ slug: "platform-engineer-acme-9f3c", from: "2026-11-01", to: "2026-11-30" },

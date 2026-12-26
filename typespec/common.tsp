@@ -2,7 +2,7 @@ import "@typespec/openapi";
 
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** A single item: `{"data": ...}`. */
 model Data<T> {

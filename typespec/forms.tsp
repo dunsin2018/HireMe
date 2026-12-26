@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Two saved forms of a signed-in account: the standing answers to screening questions an
 // application form asks, and the onboarding survey. A save is a patch: an absent field

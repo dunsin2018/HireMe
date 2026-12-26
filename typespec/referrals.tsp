@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Employee referrals (session cookie or API key). Not here: the offer upload (multipart)
 // and the two proof/CV PDF streams stay hand-written. An id that is not a UUID answers 404,
@@ -22,7 +22,7 @@ enum ReferralRequestStatus {
   declined,
 }
 
-/** `original` attaches the uploaded CV; `built` one tailored in freehire. */
+/** `original` attaches the uploaded CV; `built` one tailored in HireMeToday. */
 enum ReferralCvKind {
   original,
   built,

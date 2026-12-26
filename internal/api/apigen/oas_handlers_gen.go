@@ -8079,8 +8079,8 @@ func (s *Server) handleCreateSubmissionRequest(args [0]string, argsEscaped bool,
 
 // handleCreateSubscriptionRequest handles createSubscription operation.
 //
-// Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the freehire mobile app has
-// registered (`GET /me/push-tokens`) — without one the request is refused with 409.
+// Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the HireMeToday mobile app
+// has registered (`GET /me/push-tokens`) — without one the request is refused with 409.
 //
 // POST /me/subscriptions
 func (s *Server) handleCreateSubscriptionRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -11232,7 +11232,7 @@ func (s *Server) handleExcludeCompanyRequest(args [0]string, argsEscaped bool, w
 
 // handleExportProfileRequest handles exportProfile operation.
 //
-// The whole profile as one JSON document (`format: "freehire.profile"`, `version: 1`), to keep or to
+// The whole profile as one JSON document (`format: "HireMe.profile"`, `version: 1`), to keep or to
 // load back with `POST /me/profile/import`. Save the value of `data` as the import document. Three
 // sections:
 //
@@ -11461,8 +11461,8 @@ func (s *Server) handleFileProcessReportRequest(args [1]string, argsEscaped bool
 //
 // Answers `{"data": null}` when the posting cannot be identified, rather than 404 — "we do not carry
 // this" is a normal answer here. Used by the extension to tell whether the page you are on is a job we
-// already have. A miss also carries `meta.ats_board`: true when the URL sits on an ATS board freehire
-// knows how to crawl, so a client can tell a posting worth adding from an arbitrary page.
+// already have. A miss also carries `meta.ats_board`: true when the URL sits on an ATS board
+// HireMeToday knows how to crawl, so a client can tell a posting worth adding from an arbitrary page.
 //
 // GET /jobs/find
 func (s *Server) handleFindJobRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -13956,7 +13956,7 @@ func (s *Server) handleGetDirectApplyFormRequest(args [1]string, argsEscaped boo
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    GetDirectApplyFormOperation,
-			OperationSummary: "The application form of a vacancy that takes applications on freehire.",
+			OperationSummary: "The application form of a vacancy that takes applications on HireMeToday.",
 			OperationID:      "getDirectApplyForm",
 			Body:             nil,
 			RawBody:          rawBody,
@@ -14764,7 +14764,7 @@ func (s *Server) handleGetEmployerVacancyAnalyticsRequest(args [1]string, argsEs
 
 // handleGetEmployerVacancyOutboundClicksRequest handles getEmployerVacancyOutboundClicks operation.
 //
-// Human clicks that freehire sent to the employer's site for the team's own vacancy; bots are
+// Human clicks that HireMeToday sent to the employer's site for the team's own vacancy; bots are
 // excluded.
 //
 // GET /employer/jobs/{slug}/outbound-clicks
@@ -15620,7 +15620,7 @@ func (s *Server) handleGetMailboxRequest(args [0]string, argsEscaped bool, w htt
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    GetMailboxOperation,
-			OperationSummary: "Your hosted freehire address, and whether the feature is configured.",
+			OperationSummary: "Your hosted HireMeToday address, and whether the feature is configured.",
 			OperationID:      "getMailbox",
 			Body:             nil,
 			RawBody:          rawBody,
@@ -19085,8 +19085,8 @@ func (s *Server) handleImportWatchlistRequest(args [0]string, argsEscaped bool, 
 
 // handleIngestEmailsRequest handles ingestEmails operation.
 //
-// Stored under source `external`. freehire provides no transport here and never classifies this mail
-// — that is the point of the tier. `external_id` (the Message-ID in practice) is the dedup key:
+// Stored under source `external`. HireMeToday provides no transport here and never classifies this
+// mail — that is the point of the tier. `external_id` (the Message-ID in practice) is the dedup key:
 // re-pushing the same id updates that message instead of storing a copy, so a nightly re-sync is safe.
 // Content columns are refreshed; your read, deleted and triage state is not, so a re-sync cannot
 // resurrect deleted mail or wipe a verdict. At most 100 messages per call, applied as one transaction
@@ -33453,7 +33453,7 @@ func (s *Server) handleResolveJobRequest(args [0]string, argsEscaped bool, w htt
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    ResolveJobOperation,
-			OperationSummary: "Hand freehire a link: import the posting, and the board behind it.",
+			OperationSummary: "Hand HireMeToday a link: import the posting, and the board behind it.",
 			OperationID:      "resolveJob",
 			Body:             request,
 			RawBody:          rawBody,
@@ -36089,7 +36089,7 @@ func (s *Server) handleSendDirectApplyRequest(args [1]string, argsEscaped bool, 
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    SendDirectApplyOperation,
-			OperationSummary: "Apply on freehire: the employer receives your CV and answers by email.",
+			OperationSummary: "Apply on HireMeToday: the employer receives your CV and answers by email.",
 			OperationID:      "sendDirectApply",
 			Body:             request,
 			RawBody:          rawBody,

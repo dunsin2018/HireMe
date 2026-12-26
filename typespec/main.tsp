@@ -1,4 +1,4 @@
-// The freehire HTTP API contract. Go handlers implement what ogen generates from it
+// The HireMeToday HTTP API contract. Go handlers implement what ogen generates from it
 // (internal/api/apigen), so a handler that answers anything else does not compile.
 // Routes move here one group at a time; the rest are still hand-written Fiber.
 import "@typespec/http";
@@ -71,7 +71,7 @@ using Http;
 @service(#{ title: "HireMeToday API" })
 @server("https://hiremetoday.ca/api/v1", "Production")
 @useAuth(CookieSession)
-namespace Freehire;
+namespace HireMeToday;
 
 // Who may call an operation, as the Fiber middleware in front of it decides (mw.cookie,
 // mw.key, none). ogen never sees this: `make api-contract` strips it from the copy ogen

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The public job catalogue reads and the moderator-authored job writes. A job is the
 // `Job` model (job-wire.tsp, the jobview wire shape of internal/job/jobview), shared with
@@ -16,7 +16,7 @@ model JobFoundPosting {
 }
 
 model JobFindMeta {
-  /** Whether the URL sits on an ATS board freehire knows how to crawl. */
+  /** Whether the URL sits on an ATS board HireMeToday knows how to crawl. */
   ats_board: boolean;
 }
 
@@ -265,7 +265,7 @@ op listJobChanges(
  * Answers `{"data": null}` when the posting cannot be identified, rather than 404 — "we
  * do not carry this" is a normal answer here. Used by the extension to tell whether the
  * page you are on is a job we already have. A miss also carries `meta.ats_board`: true
- * when the URL sits on an ATS board freehire knows how to crawl, so a client can tell a
+ * when the URL sits on an ATS board HireMeToday knows how to crawl, so a client can tell a
  * posting worth adding from an arbitrary page.
  */
 @summary("Resolve a posting URL to a catalogue slug.")

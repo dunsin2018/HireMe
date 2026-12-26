@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** One finished bulk snapshot of the catalogue. */
 model CatalogueSnapshot {

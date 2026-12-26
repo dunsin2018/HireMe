@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Job reports: a signed-in person (cookie or API key) flags a problem with a live
 // vacancy, and moderators review them. Resolving may soft-close the reported job.

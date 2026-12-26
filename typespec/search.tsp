@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The job search surfaces over the Meilisearch index. A job is the `Job` model
 // (job-wire.tsp, the jobview wire shape of internal/job/jobview), shared with the MCP tools.

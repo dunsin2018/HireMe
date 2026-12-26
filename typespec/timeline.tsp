@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's application ledger over a dated range, and the meetings arranged in it.
 // With a session or an API key. Both bounds are required RFC3339 instants; they are read

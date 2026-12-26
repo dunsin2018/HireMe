@@ -74,7 +74,7 @@ An example response, cut to one hit and the fields most clients read:
 - **No key means personal and non-commercial use.** Showing or storing the postings in a product you offer to others needs an API or Data plan and a full-access key, sent as `Authorization: Bearer <key>`. Limits and terms are under API plans, below; current prices are at https://hiremetoday.ca/pricing.
 - **Send a `User-Agent` that names your project,** like `acme/job-sync/1.4 (+https://github.com/acme/job-sync)`, as the examples above do.
 
-Ready-made clients: the MCP server, hosted at https://hiremetoday.ca/api/v1/mcp with OAuth sign-in or run locally with `npx -y HireMe-mcp` and an API key (setup: https://hiremetoday.ca/mcp), and the CLI (https://hiremetoday.ca/cli). The machine-readable schema is https://hiremetoday.ca/openapi.yaml.
+Ready-made clients: the MCP server, hosted at https://hiremetoday.ca/api/v1/mcp with OAuth sign-in (setup: https://hiremetoday.ca/mcp). The machine-readable schema is https://hiremetoday.ca/openapi.yaml.
 
 ## Base URL
 

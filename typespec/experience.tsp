@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The owner's view of their experience bank: the places (jobs, projects) and the
 // achievements recorded under them. An entry's shape belongs to the bank, so entries travel

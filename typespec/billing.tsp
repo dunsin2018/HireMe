@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** What to buy, and the page the purchase was started on. */
 model BillingCheckoutRequest {

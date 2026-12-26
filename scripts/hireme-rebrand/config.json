@@ -62,7 +62,8 @@
     "cmd",
     "docs",
     "design-system/static",
-    "design-system/src/email"
+    "design-system/src/email",
+    "typespec"
   ],
   "protected": [
     "github.com/strelov1/freehire",
@@ -122,7 +123,11 @@
     "../freehire",
     "lib/freehire",
     "$state<EmployerApplyMode>('HireMe')",
-    "? 'HireMe' : 'external'"
+    "? 'HireMe' : 'external'",
+    "apply_mode is \"freehire\"",
+    "hooks/freehire",
+    "HireMe.profile",
+    "X-HireMe-"
   ],
   "text_extensions": [
     ".ts",
@@ -152,7 +157,6 @@
     "web/src/posts/*.svx"
   ],
   "rename_only_roots": [
-    "typespec",
     "openapi",
     "design-system/src",
     "web/src/lib/generated",

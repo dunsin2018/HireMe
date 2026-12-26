@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model SearchIntentRequest {
   /** The description of the search; refused over the length limit. */

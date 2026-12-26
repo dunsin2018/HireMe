@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** What one tier allows for one feature in a UTC day. */
 model PlanTierAllowance {

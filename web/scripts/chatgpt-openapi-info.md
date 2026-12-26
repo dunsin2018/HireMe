@@ -1,4 +1,4 @@
-Public, read-only freehire API: search IT jobs, read the live filter
+Public, read-only HireMeToday API: search IT jobs, read the live filter
 vocabulary, inspect job and company details, and find similar jobs. Every
 operation here answers without a key (300 requests per minute per IP); a
 full-access key moves that to the account's budget: 300 on a free account, 1,200
@@ -6,7 +6,7 @@ on the API or Data plan, with up to 100 results per page. The Data plan's
 `/data/jobs/search` and `/data/jobs/{slug}` have their own budget of 6,000 per minute,
 counted apart from those 1,200. Keyless use is for personal and non-commercial use — showing the
 postings in a product you offer to others needs an API plan (see the
-[data licence](https://freehire.me/terms#data-licence)). The authenticated tracking surface
+[data licence](https://hiremetoday.ca/terms#data-licence)). The authenticated tracking surface
 (saved jobs, application stages, CV tooling) is deliberately excluded — this
 schema is the integration contract for search, and is also what the freehire
 custom GPT imports as an Action.
@@ -58,7 +58,7 @@ Unknown values are not an error; they simply match nothing.
 
 The read API is available without a key for personal and non-commercial use.
 An API plan licenses the data for use in your product — see the
-[data licence](https://freehire.me/terms#data-licence).
+[data licence](https://hiremetoday.ca/terms#data-licence).
 A full-access API key (`fhk_…`) or OAuth access token (`fhm_…`) identifies
 your account when sent as `Authorization: Bearer <token>`.
 

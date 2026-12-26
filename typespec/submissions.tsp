@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The public link-submission queue: any signed-in user (cookie or API key) submits a
 // vacancy for review and reads their own queue; the pending queue, approve and reject

@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** The kinds of change a webhook can ask for; the same as the change feed's. */
 enum ChangeWebhookKind {
@@ -39,7 +39,7 @@ model ChangeWebhook {
 model ChangeWebhookCreated {
   ...ChangeWebhook;
 
-  /** The HMAC key for `X-Freehire-Signature`. Store it now: it cannot be read again. */
+  /** The HMAC key for `X-HireMe-Signature`. Store it now: it cannot be read again. */
   secret: string;
 }
 

@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The interview-buddy network and its mock interviews. Every route is cookie-only.
 

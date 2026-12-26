@@ -2,7 +2,7 @@ import "@typespec/openapi";
 
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The wire shapes the job operations answer with: the job (internal/job/jobview, shared
 // with the MCP tools), the facet distribution and the company detail. The models are the
@@ -33,12 +33,12 @@ model Job {
   /**
    * Where to send an applicant: a HireMeToday redirect (`https://hiremetoday.ca/api/v1/go/{public_slug}?src=...`)
    * that counts the click and forwards to the employer's page. Set `src` to the surface handing the link out:
-   * `web`, `mcp`, `ojcp`, `assistant`, `email`, `telegram` or `api`. Absent for a vacancy taking applications on freehire.
+   * `web`, `mcp`, `ojcp`, `assistant`, `email`, `telegram` or `api`. Absent for a vacancy taking applications on HireMeToday.
    */
   apply_url?: string;
 
   /**
-   * True for a vacancy its employer published on freehire that takes applications only on
+   * True for a vacancy its employer published on HireMeToday that takes applications only on
    * its HireMeToday page (`https://hiremetoday.ca/jobs/{slug}`). Absent for every other posting.
    */
   direct_apply?: boolean;
@@ -146,7 +146,7 @@ model Job {
   ai_interview_reports?: integer;
 
   /**
-   * Present and `true` only when the posting's ATS provider is one freehire's auto-apply
+   * Present and `true` only when the posting's ATS provider is one HireMeToday's auto-apply
    * feature can currently attempt to fill and submit for. Absent otherwise — a best-effort
    * provider-eligibility signal, never a guarantee of successful submission.
    */
@@ -155,9 +155,9 @@ model Job {
   /**
    * How many questions the posting's application form REQUIRES beyond the standard fields
    * every form asks for (name, contact details, CV, cover letter), counted from the form
-   * freehire captured from the employer's ATS. Optional questions, the equal-opportunity
+   * HireMeToday captured from the employer's ATS. Optional questions, the equal-opportunity
    * survey and consent boxes are not counted. `0` means no REQUIRED question beyond the
-   * basics. Absent when freehire holds no form for the posting — "not known", never
+   * basics. Absent when HireMeToday holds no form for the posting — "not known", never
    * "long". Served by search hits and the job detail; a list read straight from the
    * database may omit it.
    */
@@ -223,14 +223,14 @@ model Job {
   company_website?: string;
 
   /**
-   * The employer's logo through freehire's logo proxy, resolved by the site's domain. The
+   * The employer's logo through HireMeToday's logo proxy, resolved by the site's domain. The
    * proxy answers 404 when it has no mark. Served by `getJob` only, beside `company_website`.
    */
   company_logo?: string;
 
   posted_at?: utcDateTime | null;
 
-  /** When freehire first saw the posting. */
+  /** When HireMeToday first saw the posting. */
   created_at?: utcDateTime | null;
 
   updated_at?: utcDateTime | null;

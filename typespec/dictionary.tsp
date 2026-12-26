@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model DictionaryGap {
   /** `specialization`, `skill` or `industry`; anything else is a 400. */

@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's job tracking board: save, dismiss, apply, stage and notes, the listing that
 // joins them with the jobs, the slug sets the web app dims its cards with, the pipeline

@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** Exactly one of `job_slug`, `url` and `text`; anything else is a 400. */
 model JobDescriptionSource {

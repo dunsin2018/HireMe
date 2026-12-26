@@ -16006,7 +16006,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								switch method {
 								case "POST":
 									r.name = ResolveJobOperation
-									r.summary = "Hand freehire a link: import the posting, and the board behind it."
+									r.summary = "Hand HireMeToday a link: import the posting, and the board behind it."
 									r.operationID = "resolveJob"
 									r.operationGroup = ""
 									r.pathPattern = "/jobs/resolve"
@@ -16306,7 +16306,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 										switch method {
 										case "GET":
 											r.name = GetDirectApplyFormOperation
-											r.summary = "The application form of a vacancy that takes applications on freehire."
+											r.summary = "The application form of a vacancy that takes applications on HireMeToday."
 											r.operationID = "getDirectApplyForm"
 											r.operationGroup = ""
 											r.pathPattern = "/jobs/{slug}/direct-apply"
@@ -16315,7 +16315,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											return r, true
 										case "POST":
 											r.name = SendDirectApplyOperation
-											r.summary = "Apply on freehire: the employer receives your CV and answers by email."
+											r.summary = "Apply on HireMeToday: the employer receives your CV and answers by email."
 											r.operationID = "sendDirectApply"
 											r.operationGroup = ""
 											r.pathPattern = "/jobs/{slug}/direct-apply"
@@ -20398,7 +20398,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 											return r, true
 										case "GET":
 											r.name = GetMailboxOperation
-											r.summary = "Your hosted freehire address, and whether the feature is configured."
+											r.summary = "Your hosted HireMeToday address, and whether the feature is configured."
 											r.operationID = "getMailbox"
 											r.operationGroup = ""
 											r.pathPattern = "/me/mailbox"

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** A tech event: a hackathon, conference, CTF, programming contest or competition. */
 model TechEvent {

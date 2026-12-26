@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** Usage against a limit for one metered feature today. */
 model PlanAllowance {

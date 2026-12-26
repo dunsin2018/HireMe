@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** One email digest subscription the switches govern. */
 model EmailPrefsSearch {

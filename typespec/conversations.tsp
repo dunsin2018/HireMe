@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The messaging core: every conversation of every kind, its messages, read state, blocks
 // and reports. Every route is session-cookie only; the report queue is moderators only.

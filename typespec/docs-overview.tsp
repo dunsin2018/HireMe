@@ -1,7 +1,7 @@
 // The overview every API reference opens with, applied to the namespace by docs.tsp.
 // web/scripts/gen-api-docs.mjs renders it into /docs/api and docs/API.md.
 
-namespace Freehire;
+namespace HireMeToday;
 
 const ApiOverview = """
 ## Base URL
@@ -46,12 +46,12 @@ Send a full-access key as `Authorization: Bearer <token>`, or use the OAuth acce
 | --- | --- | --- | --- | --- | --- | --- |
 | Guest | none | none | no | 300 per IP for ordinary reads (`/jobs/search`, `/jobs/{slug}` and the rest), plus a separate 300 per IP for `/agent/jobs/search` | 100 | free |
 | Free account | full-access key or OAuth (without one, the request is a guest's) | free sign-up | no | 300 per account, shared by ordinary reads and agent search | 100 | free |
-| API plan | full-access key or OAuth | any freehire account | yes, under the data licence | 1,200 per account, shared by ordinary reads and agent search; the original-link endpoints are counted apart, also at 1,200 | 100 | $39 / month, or $372 / year |
-| Data plan | full-access key or OAuth | any freehire account | yes, under the data licence | 6,000 per account on the original-link endpoints (`/data/jobs/search`, `/data/jobs/{slug}`), counted apart; the API plan's 1,200 everywhere else | 100 | $129 / month, or $1,236 / year |
+| API plan | full-access key or OAuth | any HireMeToday account | yes, under the data licence | 1,200 per account, shared by ordinary reads and agent search; the original-link endpoints are counted apart, also at 1,200 | 100 | $39 / month, or $372 / year |
+| Data plan | full-access key or OAuth | any HireMeToday account | yes, under the data licence | 6,000 per account on the original-link endpoints (`/data/jobs/search`, `/data/jobs/{slug}`), counted apart; the API plan's 1,200 everywhere else | 100 | $129 / month, or $1,236 / year |
 
 Pro and Ultra accounts (the AI job-search plans, which do not license the data) read at 800 and 1,000 requests per 60 seconds. Every tier gets the same filters, and no paid or free tier has a daily request cap. Prices are in US dollars; [hiremetoday.ca/pricing](https://hiremetoday.ca/pricing) shows what is charged today.
 
-Job reads do not carry the employer's own links: `url` is empty and `source_url` absent wherever `apply_url`, the freehire redirect to the same page, is set. Adzuna postings keep both, for the attribution Adzuna requires: Adzuna's own page is `source_url` when present, otherwise `url`. The `/data/jobs` endpoints serve both to either paid API plan. The account shares one budget across its full-access API keys and OAuth connections, including public REST reads and agent search. A browser session cookie does not select the paid API rate.
+Job reads do not carry the employer's own links: `url` is empty and `source_url` absent wherever `apply_url`, the HireMeToday redirect to the same page, is set. Adzuna postings keep both, for the attribution Adzuna requires: Adzuna's own page is `source_url` when present, otherwise `url`. The `/data/jobs` endpoints serve both to either paid API plan. The account shares one budget across its full-access API keys and OAuth connections, including public REST reads and agent search. A browser session cookie does not select the paid API rate.
 
 The limit counts HTTP requests, not returned listings or unique vacancies. A page containing 100 listings costs one request. Re-fetching the same page or vacancy costs another request, including when the data has not changed. There is no separate cooldown for refreshing a vacancy.
 
@@ -70,14 +70,14 @@ A posting is **open** until something closes it. A closed posting carries `close
 - Two consecutive liveness reads find the page expired, or the source answers that it is gone: `probe_expired`.
 - A source with no close signal at all is closed by age (`expired`), and so is a posting whose application deadline has passed. The age rule is a guess, which is why the reason says so.
 - A board whose crawl has failed for a long time (`board_unreachable`, `board_gone`) or has listed nothing for a long time (`feed_empty`), or a board that was retired (`board_retired`).
-- An aggregator's copy of a posting whose employer's own board freehire already crawls closes in favour of that copy (`ats_covered`).
-- A post that only relays another site's vacancy (a Telegram post linking to an employer's ATS page) closes once the catalogue's own posting for that vacancy has been closed on evidence (`twin_closed`). This needs the link to name the posting's id on a platform freehire can read it from (Ashby, Lever, Greenhouse, SmartRecruiters, Teamtailor); when it does not, or the catalogue holds no such posting, the relay stays open until another closer (the age rule) reaches it.
+- An aggregator's copy of a posting whose employer's own board HireMeToday already crawls closes in favour of that copy (`ats_covered`).
+- A post that only relays another site's vacancy (a Telegram post linking to an employer's ATS page) closes once the catalogue's own posting for that vacancy has been closed on evidence (`twin_closed`). This needs the link to name the posting's id on a platform HireMeToday can read it from (Ashby, Lever, Greenhouse, SmartRecruiters, Teamtailor); when it does not, or the catalogue holds no such posting, the relay stays open until another closer (the age rule) reaches it.
 - A moderator (`moderated`), or the employer on a posting they published themselves (`employer_closed`).
 - The employer deleting a posting they published themselves (`employer_deleted`). Unlike every other closer this is final: the posting leaves every list and `GET /jobs/{slug}` answers 404. The row is kept for the applications that reference it.
 
 Postings closed before the reason was recorded carry an empty `closed_reason`. A closed posting can **reopen**: when its source lists it again, or a moderator reopens it, `closed_at` is cleared.
 
-How often a posting is re-checked is set by each source's crawl schedule, and it differs by source; this API does not promise a figure. Every posting states its own age: `last_seen_at` is when a crawl last confirmed it live (an unchanged posting still gets it stamped; a posting no crawl has seen, such as a manually added one, carries the time freehire created it), `updated_at` is when the record last changed (content, or opening or closing) and `created_at` is when freehire first saw it. `GET /jobs/{slug}` serves the current `last_seen_at`; a search hit carries the value from when its document was last written, which a crawl that changed nothing does not rewrite, so it can be older. Search also withholds an open posting its source has not shown for 14 days, but only for sources where a missing listing is evidence: some sources have a longer window of their own, and self-closing, liveness-probed and manually added sources are excluded. An old `last_seen_at` alone does not prove a posting is out of search. Such a posting stays open and `GET /jobs/{slug}` serves it.
+How often a posting is re-checked is set by each source's crawl schedule, and it differs by source; this API does not promise a figure. Every posting states its own age: `last_seen_at` is when a crawl last confirmed it live (an unchanged posting still gets it stamped; a posting no crawl has seen, such as a manually added one, carries the time HireMeToday created it), `updated_at` is when the record last changed (content, or opening or closing) and `created_at` is when HireMeToday first saw it. `GET /jobs/{slug}` serves the current `last_seen_at`; a search hit carries the value from when its document was last written, which a crawl that changed nothing does not rewrite, so it can be older. Search also withholds an open posting its source has not shown for 14 days, but only for sources where a missing listing is evidence: some sources have a longer window of their own, and self-closing, liveness-probed and manually added sources are excluded. An old `last_seen_at` alone does not prove a posting is out of search. Such a posting stays open and `GET /jobs/{slug}` serves it.
 
 Closed postings never appear in `GET /jobs`, in search or in a company's open postings. `GET /jobs/{slug}` keeps serving them, with `closed_at` set, so a link you stored still resolves. A company's recent closed postings are at `GET /companies/{slug}/closed-jobs`. Interview prep also serves a closed public posting when the caller has a signed-in session and an application at the interview stage.
 
@@ -107,10 +107,10 @@ A delivery is a `POST` with a JSON body and these headers:
 
 | Header | Value |
 |---|---|
-| `X-Freehire-Timestamp` | Unix seconds when it was signed. |
-| `X-Freehire-Signature` | `v1=` plus the hex HMAC-SHA256, keyed by your secret, of the timestamp, a `.`, and the raw body. |
-| `X-Freehire-Delivery` | An id, the same for a retry of the same batch. |
-| `X-Freehire-Event` | `job.changes`, or `webhook.test` for a test. |
+| `X-HireMe-Timestamp` | Unix seconds when it was signed. |
+| `X-HireMe-Signature` | `v1=` plus the hex HMAC-SHA256, keyed by your secret, of the timestamp, a `.`, and the raw body. |
+| `X-HireMe-Delivery` | An id, the same for a retry of the same batch. |
+| `X-HireMe-Event` | `job.changes`, or `webhook.test` for a test. |
 
 ```json
 {"id": "7-4821-90210", "type": "job.changes", "changes": [
@@ -149,5 +149,5 @@ This reference covers every endpoint you can call. A handful are deliberately le
 
 Managing API keys (`POST`, `GET` and `DELETE` on `/me/api-keys`) is not documented here, because no API client can call it. Those endpoints accept only the browser session cookie, and additionally require a freshly proven identity — a password re-entry or a sign-in-provider check — that a script has no way to supply. Create and revoke keys in your account instead, at [hiremetoday.ca/my/integrations/api-keys](https://hiremetoday.ca/my/integrations/api-keys); the plaintext token is shown exactly once, at creation, so store it then.
 
-Most of this API is also a CLI. If you are writing an agent rather than an integration, `freehire` covers the same surface with less ceremony — search, tracking, the inbox and CV tailoring — over one API key.
+Most of this API is also a CLI. If you are writing an agent rather than an integration, `HireMeToday` covers the same surface with less ceremony — search, tracking, the inbox and CV tailoring — over one API key.
 """;

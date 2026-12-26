@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's single profile: what they are looking for. Readable with a session or an
 // API key; written and cleared with the session cookie only. A save replaces the whole
@@ -295,7 +295,7 @@ op deleteProfile(): {
 } | Problem;
 
 /**
- * The whole profile as one JSON document (`format: "freehire.profile"`, `version: 1`), to keep
+ * The whole profile as one JSON document (`format: "HireMe.profile"`, `version: 1`), to keep
  * or to load back with `POST /me/profile/import`. Save the value of `data` as the import
  * document. Three sections:
  *
@@ -319,7 +319,7 @@ op deleteProfile(): {
   parameters: #{ sections: "profile,experience" },
   returnType: #{
     data: #{
-      format: "freehire.profile",
+      format: "HireMe.profile",
       version: 1,
       exported_at: "2026-12-09T10:00:00Z",
       profile: #{

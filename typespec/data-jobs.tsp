@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The paid API plans' job reads: the same answers as `/jobs/search` and `/jobs/{slug}`, plus the
 // employer's own links (`url`, `source_url`) that every other surface leaves out.

@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The support agent. Open to every signed-in account and cookie only. Posting a message
 // is Server-Sent Events and stays hand-written.

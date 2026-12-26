@@ -6282,7 +6282,7 @@ curl "https://hiremetoday.ca/api/v1/me/mailbox" -H "Authorization: Bearer $FREEH
 {
   "data": {
     "available": true,
-    "address": "team@hiremetoday.ca"
+    "address": "you@mail.hiremetoday.ca"
   }
 }
 ```
@@ -6303,7 +6303,7 @@ curl -X POST "https://hiremetoday.ca/api/v1/me/mailbox" -H "Authorization: Beare
 {
   "data": {
     "available": true,
-    "address": "team@hiremetoday.ca"
+    "address": "you@mail.hiremetoday.ca"
   }
 }
 ```
@@ -7482,7 +7482,7 @@ curl "https://hiremetoday.ca/api/v1/me/change-webhooks" -H "Authorization: Beare
   "data": [
     {
       "id": 7,
-      "url": "https://mirror.example.com/hooks/HireMe",
+      "url": "https://mirror.example.com/hooks/freehire",
       "company_slugs": [
         "acme"
       ],
@@ -7522,14 +7522,14 @@ about the time of this call.
 | `kinds` | ChangeWebhookKind[] | no | Absent or empty: all three. |
 
 ```bash
-curl -X POST "https://hiremetoday.ca/api/v1/me/change-webhooks" -H "Authorization: Bearer $FREEHIRE_API_KEY" -H 'Content-Type: application/json' -d '{"url":"https://mirror.example.com/hooks/HireMe","company_slugs":["acme"],"kinds":["opened","closed"]}'
+curl -X POST "https://hiremetoday.ca/api/v1/me/change-webhooks" -H "Authorization: Bearer $FREEHIRE_API_KEY" -H 'Content-Type: application/json' -d '{"url":"https://mirror.example.com/hooks/freehire","company_slugs":["acme"],"kinds":["opened","closed"]}'
 ```
 
 ```json
 {
   "data": {
     "id": 7,
-    "url": "https://mirror.example.com/hooks/HireMe",
+    "url": "https://mirror.example.com/hooks/freehire",
     "company_slugs": [
       "acme"
     ],

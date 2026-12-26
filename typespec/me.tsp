@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 model AgentPermissions {
   /** Whether an agent acting for the account may submit applications. */

@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's canonical form fields, all empty bar the account email when no source
 // states a contact. Keys are the profile's own and the set grows with it.

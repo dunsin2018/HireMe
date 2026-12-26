@@ -1,7 +1,7 @@
 // Builds the logo and flag stacks the /collections hub draws beside each collection,
 // and writes them to the snapshot the hub reads. Run by hand, from web/:
 //
-//   pnpm gen:collection-stacks                              # against https://freehire.me
+//   pnpm gen:collection-stacks                              # against https://hiremetoday.ca
 //   API_BASE=http://localhost:8080 pnpm gen:collection-stacks
 //
 // A snapshot rather than a request-time lookup: who leads a collection moves over
@@ -18,7 +18,7 @@ import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
-const API_BASE = (process.env.API_BASE ?? 'https://freehire.me').replace(/\/$/, '');
+const API_BASE = (process.env.API_BASE ?? 'https://hiremetoday.ca').replace(/\/$/, '');
 const SNAPSHOT_PATH = fileURLToPath(new URL('../src/lib/data/collectionStacks.json', import.meta.url));
 
 // How many logos or flags a stack shows.

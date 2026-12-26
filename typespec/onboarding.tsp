@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The CV-first onboarding's match search. The CV read itself (POST /onboarding/cv) is
 // multipart and stays hand-written Fiber, like its siblings /cv/roast and

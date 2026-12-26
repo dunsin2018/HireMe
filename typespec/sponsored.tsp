@@ -4,7 +4,7 @@ import "@typespec/openapi";
 using Http;
 using TypeSpec.OpenAPI;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // Pay-per-click sponsored jobs: a buyer promotes one open job, pays in through Stripe
 // Checkout, a moderator approves it, and clicks on the sponsored link are charged. Money is

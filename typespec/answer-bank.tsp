@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** An answer to a free-text screening question, saved for the next form that asks it. */
 model BankedAnswer {

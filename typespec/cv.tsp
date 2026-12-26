@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The CV builder and the AI tailoring cycle. The CV document and every part of it
 // (templates, appearance, revisions, the fit context, ATS and match results) belong to

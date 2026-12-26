@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // The caller's stored CV and what is derived from it. The verdict, the ATS report, the
 // structured CV, the contacts and the coverage reading are derivation or model output

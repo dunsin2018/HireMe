@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 // A signed-in person's saved searches and the alert subscriptions on them (session cookie
 // only). Everything is owner-scoped: an id that is not the caller's is a 404. A numeric id
@@ -168,7 +168,7 @@ op listSubscriptions(): SubscriptionList | Problem;
 
 // A non-owned saved search is a 404, a duplicate a 409.
 /**
- * Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the freehire
+ * Channels: `telegram`, `email`, `push`, `webhook`. `push` needs a device the HireMeToday
  * mobile app has registered (`GET /me/push-tokens`) — without one the request is refused
  * with 409.
  */

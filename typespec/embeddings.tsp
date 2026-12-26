@@ -2,7 +2,7 @@ import "@typespec/http";
 
 using Http;
 
-namespace Freehire;
+namespace HireMeToday;
 
 /** Every figure is null until it has been measured. */
 model EmbeddingProgress {
