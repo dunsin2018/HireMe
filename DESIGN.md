@@ -29,7 +29,7 @@ colors:
   destructive-strong: "#B42318"
   warning: "oklch(0.769 0.188 70.08)"
   warning-foreground: "oklch(0.279 0.077 45.635)"
-  warning-strong: "oklch(0.555 0.163 48.998)"
+  warning-strong: "oklch(0.53 0.163 48.998)"
   warning-muted: "oklch(0.962 0.059 95.617)"
   success: "#123524"
   success-foreground: "#FFFFFF"

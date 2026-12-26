@@ -118,8 +118,8 @@
     "$description": "Text on the caution fill."
   },
   "warning-strong": {
-    "$value": "oklch(0.555 0.163 48.998)",
-    "$description": "Caution text and borders on the page background, where the fill is not legible."
+    "$value": "oklch(0.53 0.163 48.998)",
+    "$description": "Caution text and borders on the page background, where the fill is not legible. Darkened from the upstream tone so it clears 4.5:1 on canonical paper (4.9:1) and answer (4.7:1), not only on white."
   },
   "warning-muted": {
     "$value": "oklch(0.962 0.059 95.617)",
