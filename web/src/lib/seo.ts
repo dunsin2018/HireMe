@@ -12,7 +12,7 @@ export const SITE = 'HireMeToday';
 // Site-level facts reused across the homepage WebSite/Organization schema.
 const SITE_DESCRIPTION =
   'HireMeToday helps job seekers find roles, tailor a resume honestly, and walk in ready. A fork of the open-source freehire project.';
-const SITE_GITHUB = 'https://github.com/strelov1/freehire';
+const SITE_GITHUB = 'https://github.com/dunsin2018/HireMe';
 // HireMeToday's own profiles on other sites. LinkedIn is the page's canonical address: the
 // HireMe-dev one the footer links redirects to it.
 const SITE_PROFILES = [SITE_GITHUB];

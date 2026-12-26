@@ -128,7 +128,6 @@ describe('organizationJsonLd', () => {
 describe('siteOrganizationJsonLd', () => {
   const ld = siteOrganizationJsonLd(ORIGIN) as {
     legalName: string;
-    address: { addressLocality: string; addressCountry: string };
     disambiguatingDescription: string;
     sameAs: string[];
   };
@@ -144,16 +143,17 @@ describe('siteOrganizationJsonLd', () => {
     for (const page of ['terms', 'privacy']) {
       const source = legalPage(page);
       expect(source, page).toContain(`operated by ${ld.legalName}`);
-      expect(source, page).toContain(`${ld.address.addressLocality}, Brazil`);
     }
-    expect(ld.address.addressCountry).toBe('BR');
+    // No mailing address is published yet, so the schema must not invent one.
+    expect(ld).not.toHaveProperty('address');
   });
 
   // sameAs identifies the entity, so each entry is a bare profile address: no tracking
   // query like the one the footer's Product Hunt badge carries.
   it('lists bare https profile URLs, the App Store one from the shared constant', () => {
-    expect(ld.sameAs).toContain('https://github.com/strelov1/freehire');
-    expect(ld.sameAs).toContain(APP_STORE_URL);
+    expect(ld.sameAs).toContain('https://github.com/dunsin2018/HireMe');
+    expect(APP_STORE_URL).toBe('');
+    expect(ld.sameAs).not.toContain(APP_STORE_URL);
     expect(new Set(ld.sameAs).size).toBe(ld.sameAs.length);
     for (const href of ld.sameAs) {
       const url = new URL(href);

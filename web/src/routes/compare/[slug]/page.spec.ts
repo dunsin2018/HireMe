@@ -78,7 +78,7 @@ describe('/compare/[slug]', () => {
     expect(screen.queryByText('Pro: $3 a week or $9 a month')).toBeNull();
     expect(screen.getByText('Pro: see the pricing page')).toBeTruthy();
     expect(screen.queryByRole('rowheader', { name: /^HireMeToday Pro/ })).toBeNull();
-    expect(screen.getByText(/HireMe Pro's current price is on/)).toBeTruthy();
+    expect(screen.getByText(/HireMeToday Pro's current price is on/)).toBeTruthy();
   });
 
   it('links every footnote to a numbered source on the page', () => {

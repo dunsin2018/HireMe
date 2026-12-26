@@ -6,14 +6,12 @@ const url = vi.hoisted(() => new URL('https://hiremetoday.ca/mcp'));
 vi.mock('$app/state', () => ({ page: { url } }));
 
 describe('McpSetup', () => {
-  it('opens Grok Build from the existing Cursor link and offers the new directory listing', () => {
+  it('opens Grok Build from the existing Cursor link without an upstream directory listing', () => {
     url.search = '?host=cursor';
     render(McpSetup);
 
     expect(screen.getByRole('button', { name: 'Grok Build' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('link', { name: /Add to Grok Build/ }).getAttribute('href')).toBe(
-      'https://grok-build.directory/plugins/HireMe-mcp',
-    );
+    expect(screen.queryByRole('link', { name: /Add to Grok Build/ })).toBeNull();
     expect(screen.getByText('~/.cursor/mcp.json')).toBeTruthy();
   });
 

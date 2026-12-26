@@ -11,7 +11,7 @@ const job = {
   slug: 'senior-go-engineer-acme-abc123',
   title: 'Senior Go Engineer',
   company: 'Acme',
-  url: 'https://freehire.me/jobs/senior-go-engineer-acme-abc123',
+  url: 'https://hiremetoday.ca/jobs/senior-go-engineer-acme-abc123',
   official_job_url: 'https://careers.acme.example/go',
   source: 'Acme careers',
 };
@@ -70,7 +70,7 @@ describe('MCP job-card actions over the host bridge', () => {
       ...job,
       source: 'cerulean',
       source_url: sourceURL,
-      apply_url: 'https://freehire.me/api/v1/go/test?src=mcp',
+      apply_url: 'https://hiremetoday.ca/api/v1/go/test?src=mcp',
     };
     const ui = mount({ posting });
     for (const result of [{ jobs: [posting] }, { ...posting, description: 'Full description from the listing' }]) {
@@ -78,7 +78,7 @@ describe('MCP job-card actions over the host bridge', () => {
       await ui.tick();
       const anchors = [...ui.window.document.querySelectorAll('.card a')];
       expect(anchors.find((a) => a.textContent === 'via Cerulean')?.href).toBe(sourceURL);
-      expect(anchors.find((a) => a.textContent === 'Open on freehire')?.href).toBe(job.url);
+      expect(anchors.find((a) => a.textContent === 'Open on HireMeToday')?.href).toBe(job.url);
       expect(anchors.find((a) => a.textContent === 'Apply')?.href).toBe(posting.apply_url);
     }
   });
@@ -100,7 +100,7 @@ describe('MCP job-card actions over the host bridge', () => {
     });
     await ui.tick();
     expect(ui.button('Saved')?.disabled).toBe(true);
-    expect(ui.status()).toBe('Saved to your freehire board.');
+    expect(ui.status()).toBe('Saved to your HireMeToday board.');
   });
 
   it('keeps stage changes out of the widget', async () => {

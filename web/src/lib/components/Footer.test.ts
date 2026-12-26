@@ -44,7 +44,7 @@ describe('Footer compact mode', () => {
   });
 
   it('skips the store buttons when compact — they sit in the same guarded block', () => {
-    const eachAt = SOURCE.indexOf('{#each stores as store');
+    const eachAt = SOURCE.indexOf('{#each stores.filter((s) => s.href) as store');
     // Asserted before the comparison, not folded into it: indexOf answers -1 when the
     // block is gone, and -1 is less than any offset — so deleting the store buttons
     // outright would have satisfied "they are inside the guard".
@@ -89,7 +89,7 @@ describe('Footer store buttons', () => {
   });
 
   it('opens both in a new tab with a safe rel', () => {
-    const eachAt = SOURCE.indexOf('{#each stores as store');
+    const eachAt = SOURCE.indexOf('{#each stores.filter((s) => s.href) as store');
     const block = SOURCE.slice(eachAt, SOURCE.indexOf('{/each}', eachAt));
     expect(block).toContain('target="_blank"');
     expect(block).toContain('rel="noopener noreferrer"');
