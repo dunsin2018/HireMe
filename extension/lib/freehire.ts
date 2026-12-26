@@ -12,8 +12,7 @@ export function isFreehireOrigin(origin: string): boolean {
   try {
     const url = new URL(origin);
     return (
-      ['hiremetoday.ca', 'www.hiremetoday.ca'].includes(url.hostname) ||
-      url.origin === new URL(HIRE_ORIGIN).origin
+      ['hiremetoday.ca', 'www.hiremetoday.ca'].includes(url.hostname) || url.origin === new URL(HIRE_ORIGIN).origin
     );
   } catch {
     return false;

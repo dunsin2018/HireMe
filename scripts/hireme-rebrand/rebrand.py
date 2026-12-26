@@ -37,6 +37,7 @@ freehire prose and protocol identifiers (freehire.profile, apply_mode
 "freehire") are upstream identity and must not be rewritten, but a
 HireMe left by an earlier manual edit still becomes HireMeToday.
 """
+
 import argparse
 import json
 import re
@@ -62,7 +63,11 @@ def bare(word):
 
 # Rename of the previous brand, plus the API title that was never
 # rebranded. Applied on their own to rename_only_roots.
-DOMAIN_ESCAPED = ("domain-escaped", re.compile(r"(?:freehire|HireMe)\\\.me\b"), r"hiremetoday\\.ca")
+DOMAIN_ESCAPED = (
+    "domain-escaped",
+    re.compile(r"(?:freehire|HireMe)\\\.me\b"),
+    r"hiremetoday\\.ca",
+)
 
 RENAME_TRANSFORMS = [
     DOMAIN_ESCAPED,
@@ -79,18 +84,44 @@ RENAME_TRANSFORMS = [
 # must not re-match their own pattern (idempotence).
 TRANSFORMS = [
     # Upstream operator surfaces first: store listings, socials, badges.
-    ("extension-store-chrome", re.compile(r"https://chromewebstore\.google\.com/detail/[^'\"\s)]+"), ""),
-    ("extension-store-firefox", re.compile(r"https://addons\.mozilla\.org/[^'\"\s)]+"), ""),
+    (
+        "extension-store-chrome",
+        re.compile(r"https://chromewebstore\.google\.com/detail/[^'\"\s)]+"),
+        "",
+    ),
+    (
+        "extension-store-firefox",
+        re.compile(r"https://addons\.mozilla\.org/[^'\"\s)]+"),
+        "",
+    ),
     ("app-store", re.compile(r"https://apps\.apple\.com/[^'\"\s)]+"), ""),
     ("discord-invite", re.compile(r"https://discord\.gg/[A-Za-z0-9]+"), ""),
-    ("producthunt", re.compile(r"https://(?:www\.|api\.)?producthunt\.com/[^'\"\s)]+"), ""),
+    (
+        "producthunt",
+        re.compile(r"https://(?:www\.|api\.)?producthunt\.com/[^'\"\s)]+"),
+        "",
+    ),
     ("trendshift", re.compile(r"https://trendshift\.io/[^'\"\s)]+"), ""),
     ("glama", re.compile(r"https://glama\.ai/[^'\"\s)]+"), ""),
     ("telegram-upstream", re.compile(r"https://t\.me/freehiredev\b"), ""),
-    ("linkedin-upstream", re.compile(r"https://(?:www\.)?linkedin\.com/company/freehire[^'\"\s)]*"), ""),
-    ("github-upstream-org-repos", re.compile(r"https://github\.com/strelov1/(?!freehire(?:\.git)?(?:['\"\s)]|$))[^'\"\s)]+"), "https://hiremetoday.ca"),
+    (
+        "linkedin-upstream",
+        re.compile(r"https://(?:www\.)?linkedin\.com/company/freehire[^'\"\s)]*"),
+        "",
+    ),
+    (
+        "github-upstream-org-repos",
+        re.compile(
+            r"https://github\.com/strelov1/(?!freehire(?:\.git)?(?:['\"\s)]|$))[^'\"\s)]+"
+        ),
+        "https://hiremetoday.ca",
+    ),
     # Domains and email.
-    ("email-domain", re.compile(r"([\w.+-]+)@(?:[\w-]+\.)?freehire\.me\b"), r"team@hiremetoday.ca"),
+    (
+        "email-domain",
+        re.compile(r"([\w.+-]+)@(?:[\w-]+\.)?freehire\.me\b"),
+        r"team@hiremetoday.ca",
+    ),
     ("subdomain", re.compile(r"\b([\w-]+)\.freehire\.me\b"), r"\1.hiremetoday.ca"),
     ("domain", re.compile(r"\bfreehire\.me\b"), "hiremetoday.ca"),
     DOMAIN_ESCAPED,
@@ -123,7 +154,7 @@ def unprotect(text, saved):
 def transform(text, rename_only=False):
     text, saved = protect(text)
     counts = {}
-    for name, pattern, repl in (RENAME_TRANSFORMS if rename_only else TRANSFORMS):
+    for name, pattern, repl in RENAME_TRANSFORMS if rename_only else TRANSFORMS:
         text, n = pattern.subn(repl, text)
         if n:
             counts[name] = n
@@ -152,7 +183,9 @@ def iter_files(root):
             rel_posix = p.relative_to(root).as_posix()
             if any(rel_posix.startswith(x) for x in CONFIG["exclude_prefixes"]):
                 continue
-            if p.suffix not in CONFIG["text_extensions"] and p.name not in (".env.example",):
+            if p.suffix not in CONFIG["text_extensions"] and p.name not in (
+                ".env.example",
+            ):
                 continue
             add(p, False)
     # Rename-only roots are explicit, so exclude_prefixes (which keep
@@ -172,7 +205,11 @@ def iter_files(root):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--check", action="store_true", help="report only; exit 1 if changes are pending")
+    ap.add_argument(
+        "--check",
+        action="store_true",
+        help="report only; exit 1 if changes are pending",
+    )
     ap.add_argument("--root", default=str(HERE.parents[1]))
     args = ap.parse_args()
     root = Path(args.root).resolve()
@@ -209,7 +246,9 @@ def main():
     copied = []
     for item in CONFIG["asset_copies"]:
         src, dst = root / item["from"], root / item["to"]
-        if src.is_file() and (not dst.is_file() or src.read_bytes() != dst.read_bytes()):
+        if src.is_file() and (
+            not dst.is_file() or src.read_bytes() != dst.read_bytes()
+        ):
             copied.append(item["to"])
             if not args.check:
                 dst.parent.mkdir(parents=True, exist_ok=True)
@@ -225,7 +264,12 @@ def main():
     }
     if not args.check:
         (HERE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in manifest.items()}, indent=2))
+    print(
+        json.dumps(
+            {k: (len(v) if isinstance(v, list) else v) for k, v in manifest.items()},
+            indent=2,
+        )
+    )
     if args.check and (changed or deleted or copied):
         print("rebrand check: changes pending", file=sys.stderr)
         return 1
