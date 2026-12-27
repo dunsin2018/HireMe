@@ -76,7 +76,7 @@
     "flag-icons": "^7.6.0",
     "freehire-design-system": "link:../design-system",
     "isomorphic-dompurify": "^4.10.0",
-    "maplibre-gl": "^5.24.1",
+    "maplibre-gl": "^6.23.0",
     "marked": "^18.4.2",
     "posthog-js": "^1.456.5",
     "satori": "^0.67.1",
